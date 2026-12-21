@@ -28,7 +28,13 @@ import {
   getLastBackupAt,
   validateBackupJson,
 } from './export.js';
-import { CATEGORY_ICONS, renderCategoryIcon, renderUiIcon } from './icons.js';
+import {
+  CATEGORY_ICONS,
+  ICON_GROUPS,
+  ICON_MAP,
+  renderCategoryIcon,
+  renderUiIcon,
+} from './icons.js';
 import {
   MAX_CATEGORY_NAME_LENGTH,
   MAX_MEMO_LENGTH,
@@ -62,32 +68,41 @@ import {
 /**
  * アプリバージョン・更新履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 const CHANGELOG_ENTRIES = [
   {
+    version: '1.2.0',
+    date: '2026-12-22',
+    tag: '最新',
+    title: 'カテゴリアイコンを全100種へ拡充',
+    items: [
+      '70種の新規SVGアイコンを追加（全100種）',
+      'アイコン選択にジャンル別フィルタと名称ラベルを追加',
+    ],
+  },
+  {
     version: '1.1.0',
     date: '2026-12-21',
-    tag: '最新',
-    title: '設定メニュー整理・使い方ガイドと更新履歴の追加',
+    tag: '',
+    title: '設定画面の整理・ガイドと更新履歴を追加',
     items: [
-      '設定画面をシンプルなメニュー形式に整理し、バックアップ・出力を専用サブ画面に分離しました。',
-      '基本操作・ジェスチャー・集計ルール・ホーム画面追加手順をまとめた「使い方ガイド」を追加しました。',
-      'アプリのアップデート内容を確認できる「更新履歴」画面を追加しました。',
-      '入力シートを素早く連続開閉した際の表示競合と、シート下部フッターの余白表示を改善しました。',
+      '設定画面をメニュー形式に再構成し、バックアップ・出力を分離',
+      '「使い方ガイド」および「更新履歴」画面を追加',
+      '入力シート連続開閉時の表示競合とフッター余白を修正',
     ],
   },
   {
     version: '1.0.0',
     date: '2026-12-21',
     tag: '初回リリース',
-    title: '個人用PWA家計簿アプリをリリース',
+    title: '初回リリース',
     items: [
-      '端末内のIndexedDBのみで完結する高速・完全オフライン対応のPWA家計簿を実装しました。',
-      '月別ページに収支サマリー、自前SVGドーナツグラフ、カテゴリ別内訳、明細一覧、横スワイプ月切替を搭載しました。',
-      '4月始まりの年度フォルダ階層（年度→4月〜3月）と、12ヶ月推移棒グラフ・月平均算出付きの年度まとめ画面を実装しました。',
-      'カテゴリ管理（30種内蔵SVGアイコン・50色パレット＋カラーピッカー＋HEXコード同期・削除時の未分類自動移行）を実装しました。',
-      'JSON完全バックアップ/厳格バリデーション復元、Excel対応UTF-8（BOM付き）CSV出力、Service Workerによる安全な更新通知に対応しました。',
+      '端末内IndexedDB保存・完全オフライン対応のPWA家計簿を実装',
+      '月別収支サマリー・円グラフ・明細管理・横スワイプ切替に対応',
+      '4月始まり年度フォルダおよび年度まとめ（棒グラフ・月平均）を実装',
+      'カテゴリ管理（色・アイコン編集、削除時の未分類自動移行）を実装',
+      'JSONバックアップ/復元・BOM付きCSV出力・SW安全更新に対応',
     ],
   },
 ];
@@ -1872,7 +1887,7 @@ function renderChangelogView() {
         ${entriesHtml}
       </div>
       <p class="settings-help settings-help--page">
-        アプリのバージョンアップを行っても、端末内に保存されている家計簿データ（IndexedDB）はそのまま引き継がれます。
+        バージョンアップ後も端末内の家計簿データ（IndexedDB）はそのまま保持される。
       </p>
     </div>
   `;
@@ -2562,6 +2577,7 @@ function openCategorySheet(existingCat, type) {
     color: isEdit ? existingCat.color.toUpperCase() : '#3B82F6',
     hexInput: isEdit ? existingCat.color.toUpperCase() : '#3B82F6',
     iconId: isEdit ? existingCat.iconId : 'tag',
+    iconGroup: 'all',
   };
 
   state.sheet = { mode: 'category', form };
@@ -2601,21 +2617,44 @@ function renderCategorySheetContent() {
     `
   ).join('');
 
-  const iconsHtml = CATEGORY_ICONS.map((ic) => {
-    const selected = ic.id === form.iconId;
+  const renderFilteredIconsHtml = () => {
+    const filtered =
+      form.iconGroup === 'all'
+        ? CATEGORY_ICONS
+        : CATEGORY_ICONS.filter((ic) => ic.group === form.iconGroup);
+    return filtered
+      .map((ic) => {
+        const selected = ic.id === form.iconId;
+        return `
+          <button
+            type="button"
+            class="icon-picker__item ${selected ? 'is-selected' : ''}"
+            data-pick-icon="${escapeHtml(ic.id)}"
+            aria-label="${escapeHtml(ic.label)}"
+            aria-pressed="${selected}"
+            title="${escapeHtml(ic.label)}"
+          >
+            ${renderCategoryIcon(ic.id, 'icon-picker__svg')}
+            <span class="icon-picker__label">${escapeHtml(ic.label)}</span>
+          </button>
+        `;
+      })
+      .join('');
+  };
+
+  const iconGroupsHtml = ICON_GROUPS.map((grp) => {
+    const active = grp.id === form.iconGroup;
     return `
       <button
         type="button"
-        class="icon-picker__item ${selected ? 'is-selected' : ''}"
-        data-pick-icon="${escapeHtml(ic.id)}"
-        aria-label="${escapeHtml(ic.label)}"
-        aria-pressed="${selected}"
-        title="${escapeHtml(ic.label)}"
-      >
-        ${renderCategoryIcon(ic.id, 'icon-picker__svg')}
-      </button>
+        class="filter-chip ${active ? 'is-active' : ''}"
+        data-icon-group="${escapeHtml(grp.id)}"
+        aria-pressed="${active}"
+      >${escapeHtml(grp.label)}</button>
     `;
   }).join('');
+
+  const selectedIconLabel = ICON_MAP.get(form.iconId)?.label || 'その他';
 
   dom.sheetContent.innerHTML = `
     <div class="sheet-header">
@@ -2702,11 +2741,17 @@ function renderCategorySheetContent() {
         }</p>
       </div>
 
-      <!-- SVGアイコン選択 -->
+      <!-- SVGアイコン選択（全100種＋ジャンルフィルタ） -->
       <div class="field-group">
-        <span class="field-label">アイコン</span>
+        <div class="field-label-row">
+          <span class="field-label">アイコン（全${CATEGORY_ICONS.length}種）</span>
+          <span id="cat-icon-selected-label" class="char-count">${escapeHtml(selectedIconLabel)}</span>
+        </div>
+        <div class="filter-chip-row" id="cat-icon-groups" role="group" aria-label="アイコンジャンル絞込">
+          ${iconGroupsHtml}
+        </div>
         <div class="icon-picker-grid" id="cat-icon-grid">
-          ${iconsHtml}
+          ${renderFilteredIconsHtml()}
         </div>
       </div>
 
@@ -2804,16 +2849,41 @@ function renderCategorySheetContent() {
     }
   });
 
-  // アイコン選択
-  dom.sheetContent.querySelectorAll('[data-pick-icon]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      form.iconId = btn.getAttribute('data-pick-icon');
-      previewBadge.innerHTML = renderCategoryIcon(form.iconId, 'cat-badge__svg');
-      dom.sheetContent.querySelectorAll('[data-pick-icon]').forEach((el) => {
-        const sel = el.getAttribute('data-pick-icon') === form.iconId;
-        el.classList.toggle('is-selected', sel);
-        el.setAttribute('aria-pressed', String(sel));
+  // アイコン選択＆ジャンルフィルタ（スクロール位置を保ちつつ部分更新）
+  const iconGridEl = document.getElementById('cat-icon-grid');
+  const iconSelectedLabelEl = document.getElementById('cat-icon-selected-label');
+
+  const bindIconButtons = () => {
+    iconGridEl.querySelectorAll('[data-pick-icon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        form.iconId = btn.getAttribute('data-pick-icon');
+        previewBadge.innerHTML = renderCategoryIcon(form.iconId, 'cat-badge__svg');
+        if (iconSelectedLabelEl) {
+          iconSelectedLabelEl.textContent = ICON_MAP.get(form.iconId)?.label || '';
+        }
+        iconGridEl.querySelectorAll('[data-pick-icon]').forEach((el) => {
+          const sel = el.getAttribute('data-pick-icon') === form.iconId;
+          el.classList.toggle('is-selected', sel);
+          el.setAttribute('aria-pressed', String(sel));
+        });
       });
+    });
+  };
+  bindIconButtons();
+
+  dom.sheetContent.querySelectorAll('[data-icon-group]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const nextGroup = chip.getAttribute('data-icon-group');
+      if (nextGroup === form.iconGroup) return;
+      form.iconGroup = nextGroup;
+      dom.sheetContent.querySelectorAll('[data-icon-group]').forEach((el) => {
+        const active = el.getAttribute('data-icon-group') === nextGroup;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-pressed', String(active));
+      });
+      iconGridEl.innerHTML = renderFilteredIconsHtml();
+      iconGridEl.scrollTop = 0;
+      bindIconButtons();
     });
   });
 

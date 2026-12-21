@@ -2358,22 +2358,65 @@ ul {
   text-transform: uppercase;
 }
 
-/* アイコン選択グリッド */
+/* アイコン選択グリッド（ジャンルフィルタ＋ラベル付き） */
+.filter-chip-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.filter-chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-chip {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  transition: background-color 110ms ease, color 110ms ease, transform 100ms var(--ease-ios);
+}
+
+.filter-chip:active {
+  transform: scale(0.95);
+}
+
+.filter-chip.is-active {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
 .icon-picker-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+  max-height: 248px;
+  overflow-y: auto;
+  padding: 2px 1px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .icon-picker__item {
-  min-height: 46px;
+  min-height: 58px;
+  padding: 6px 3px 5px;
   border-radius: 12px;
   background: var(--bg-subtle);
   border: 1.5px solid transparent;
   color: var(--text-primary);
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   transition: transform 100ms var(--ease-ios), background-color 110ms ease, border-color 110ms ease;
 }
 
@@ -2388,8 +2431,25 @@ ul {
 }
 
 .icon-picker__svg {
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+}
+
+.icon-picker__label {
+  width: 100%;
+  text-align: center;
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-picker__item.is-selected .icon-picker__label {
+  color: var(--accent);
 }
 
 /* ==========================================================================
@@ -2571,6 +2631,6 @@ ul {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .icon-picker-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
