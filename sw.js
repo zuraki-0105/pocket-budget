@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v8';
+const CACHE_NAME = 'kakeibo-shell-v10';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -21,15 +21,52 @@ const APP_SHELL_ASSETS = [
   './guide/step-category.png',
 ];
 
+/**
+ * GitHub Pages 等の HTTP キャッシュ（max-age）を回避してネットワークから最新を取得しキャッシュへ保存する
+ */
+async function cacheFreshAppShell(cache) {
+  await Promise.all(
+    APP_SHELL_ASSETS.map(async (asset) => {
+      const req = new Request(asset, { cache: 'reload' });
+      const res = await fetch(req);
+      if (!res || !res.ok) {
+        throw new Error(`Failed to fetch fresh asset: ${asset}`);
+      }
+      await cache.put(asset, res.clone());
+    })
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cacheFreshAppShell(cache))
   );
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  if (!event.data) return;
+
+  if (event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+
+  // 設定右上の更新ボタンからの強制キャッシュ再取得リクエスト（IndexedDBには一切触れない）
+  if (event.data.type === 'FORCE_REFRESH') {
+    const port = event.ports && event.ports[0];
+    event.waitUntil(
+      (async () => {
+        try {
+          const cache = await caches.open(CACHE_NAME);
+          await cacheFreshAppShell(cache);
+          if (port) port.postMessage({ ok: true });
+        } catch (err) {
+          if (port) {
+            port.postMessage({ ok: false, error: String(err) });
+          }
+        }
+      })()
+    );
   }
 });
 

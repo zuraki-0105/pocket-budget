@@ -17,6 +17,7 @@ import {
   initDatabase,
   isQuotaExceededError,
   moveCategoryToTrash,
+  moveFiscalYearTransactionsToTrash,
   moveTransactionToTrash,
   permanentlyDeleteCategory,
   putCategoriesBatch,
@@ -75,13 +76,24 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '1.4.0',
+    version: '1.4.1',
     date: '2026-12-22',
     tag: '最新',
+    title: 'フォルダの任意年度追加・削除と更新処理を改善',
+    items: [
+      'フォルダ画面で任意の年度を追加・削除できるよう変更',
+      '初期化確認ダイアログの「キャンセル」と「次へ」ボタンをステップごとに交互配置',
+      'スマホブラウザ・PWA環境でのバージョン更新検知と手動リロード処理を改善',
+    ],
+  },
+  {
+    version: '1.4.0',
+    date: '2026-12-22',
+    tag: '',
     title: 'ゴミ箱機能を追加',
     items: [
       '設定の「管理・データ」にゴミ箱を追加',
@@ -167,6 +179,35 @@ const COLOR_PALETTE_ROWS = [
   ['#991B1B', '#9A3412', '#854D0E', '#166534', '#115E59', '#075985', '#1E40AF', '#3730A3', '#6B21A8', '#64748B'],
 ];
 
+const CUSTOM_FOLDER_YEARS_KEY = 'kakeibo_custom_folder_years';
+
+function loadCustomFolderYears() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_FOLDER_YEARS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter(
+        (y) => Number.isInteger(y) && y >= 1900 && y <= 2199
+      )
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCustomFolderYears(yearSet) {
+  try {
+    localStorage.setItem(
+      CUSTOM_FOLDER_YEARS_KEY,
+      JSON.stringify(Array.from(yearSet).sort((a, b) => b - a))
+    );
+  } catch {
+    // ストレージ制限時は無音スキップ
+  }
+}
+
 const state = {
   allCategories: [],
   allTransactions: [],
@@ -184,10 +225,11 @@ const state = {
   annualSelectedCategoryId: null,
   categoryManageType: 'expense',
   trashTab: 'transactions',
-  extraFolderYears: new Set(),
+  extraFolderYears: loadCustomFolderYears(),
   lastViewedAnnualFY: getTodayParts().fiscalYear,
   csvExportRange: 'all',
   changelogMajorTab: null,
+  swRegistration: null,
   waitingWorker: null,
   swReloading: false,
   storagePersisted: null,
@@ -341,32 +383,57 @@ async function requestPersistentStorage() {
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
-  window.addEventListener('load', async () => {
+  const watchInstallingWorker = (worker) => {
+    if (!worker) return;
+    worker.addEventListener('statechange', () => {
+      if (
+        worker.state === 'installed' &&
+        navigator.serviceWorker.controller
+      ) {
+        showUpdateBanner(worker);
+      }
+    });
+  };
+
+  const initRegistration = async () => {
     try {
       const reg = await navigator.serviceWorker.register('./sw.js', {
         scope: './',
+        updateViaCache: 'none',
       });
+      state.swRegistration = reg;
 
       if (reg.waiting && navigator.serviceWorker.controller) {
         showUpdateBanner(reg.waiting);
       }
+      if (reg.installing) {
+        watchInstallingWorker(reg.installing);
+      }
 
       reg.addEventListener('updatefound', () => {
-        const newWorker = reg.installing;
-        if (!newWorker) return;
-        newWorker.addEventListener('statechange', () => {
-          if (
-            newWorker.state === 'installed' &&
-            navigator.serviceWorker.controller
-          ) {
-            showUpdateBanner(newWorker);
-          }
-        });
+        watchInstallingWorker(reg.installing);
+      });
+
+      // 起動直後に最新バージョンの有無をネットワーク確認
+      reg.update().catch(() => {});
+
+      // ホーム画面PWAのフォアグラウンド復帰時にも自動チェック
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          reg.update().catch(() => {});
+        }
       });
     } catch (err) {
       console.warn('Service Worker registration skipped:', err);
     }
-  });
+  };
+
+  // キャッシュ起動で既に load 完了済みでも確実に登録・更新監視を開始する
+  if (document.readyState === 'complete') {
+    initRegistration();
+  } else {
+    window.addEventListener('load', initRegistration, { once: true });
+  }
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (state.swReloading) return;
@@ -576,7 +643,10 @@ function handleHashChange() {
     state.lastViewedAnnualFY = parsed.fiscalYear;
   }
   if (parsed.view === 'folderYear') {
-    state.extraFolderYears.add(parsed.fiscalYear);
+    if (!state.extraFolderYears.has(parsed.fiscalYear)) {
+      state.extraFolderYears.add(parsed.fiscalYear);
+      saveCustomFolderYears(state.extraFolderYears);
+    }
   }
 
   // 開いているシートがあれば閉じる
@@ -1114,14 +1184,18 @@ function getAvailableFiscalYears() {
 function renderFoldersView() {
   const today = getTodayParts();
   const years = getAvailableFiscalYears();
-  const maxYear = years[0] ?? today.fiscalYear;
-  const minYear = years[years.length - 1] ?? today.fiscalYear;
 
   dom.header.innerHTML = `
-    <div class="header-bar">
+    <div class="header-bar header-bar--sub">
+      <span class="header-spacer" aria-hidden="true"></span>
       <h1 class="header-title">フォルダ</h1>
+      <button type="button" class="header-text-btn" id="add-fy-btn">＋ 追加</button>
     </div>
   `;
+
+  document.getElementById('add-fy-btn').addEventListener('click', () => {
+    openAddFiscalYearDialog();
+  });
 
   const yearCardsHtml = years
     .map((fy) => {
@@ -1130,54 +1204,57 @@ function renderFoldersView() {
       const isCurrent = fy === today.fiscalYear;
 
       return `
-        <button type="button" class="card folder-year-card" data-folder-fy="${fy}">
-          <div class="folder-year-card__top">
-            <div class="folder-year-card__title-wrap">
+        <div class="card folder-year-card" data-folder-card="${fy}">
+          <div class="folder-year-card__head">
+            <button type="button" class="folder-year-card__open" data-folder-fy="${fy}">
               <span class="folder-icon-wrap">${renderUiIcon('folder', 'folder-icon-svg')}</span>
-              <div class="folder-year-card__titles">
+              <span class="folder-year-card__titles">
                 <span class="folder-year-card__title">
                   ${fy}年度
                   ${isCurrent ? '<span class="badge-pill">今年度</span>' : ''}
                 </span>
                 <span class="folder-year-card__period">${fy}年4月〜${fy + 1}年3月・${fyTxs.length}件</span>
-              </div>
-            </div>
-            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+              </span>
+              <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+            </button>
+            ${
+              isCurrent
+                ? ''
+                : `<button
+                    type="button"
+                    class="mini-icon-btn mini-icon-btn--danger folder-year-card__del"
+                    data-delete-fy="${fy}"
+                    aria-label="${fy}年度を削除"
+                  >${renderUiIcon('trash', 'mini-icon-btn__svg')}</button>`
+            }
           </div>
-          <div class="folder-year-card__metrics">
-            <div class="mini-metric">
+          <button type="button" class="folder-year-card__metrics" data-folder-fy="${fy}">
+            <span class="mini-metric">
               <span class="mini-metric__label">収入</span>
               <span class="mini-metric__val is-income tabular-nums">${formatCurrency(summary.income)}</span>
-            </div>
-            <div class="mini-metric">
+            </span>
+            <span class="mini-metric">
               <span class="mini-metric__label">支出</span>
               <span class="mini-metric__val is-expense tabular-nums">${formatCurrency(summary.expense)}</span>
-            </div>
-            <div class="mini-metric">
+            </span>
+            <span class="mini-metric">
               <span class="mini-metric__label">収支差</span>
               <span class="mini-metric__val ${summary.balance < 0 ? 'is-negative' : ''} tabular-nums">${formatCurrency(summary.balance)}</span>
-            </div>
-          </div>
-        </button>
+            </span>
+          </button>
+        </div>
       `;
     })
     .join('');
 
   dom.main.innerHTML = `
     <div class="page-container">
-      <div class="folder-expand-bar">
-        <button type="button" class="btn btn--ghost btn--sm" id="add-next-fy-btn">
-          ＋ ${maxYear + 1}年度を表示
-        </button>
-      </div>
       <div class="stack-list">
         ${yearCardsHtml}
       </div>
-      <div class="folder-expand-bar">
-        <button type="button" class="btn btn--ghost btn--sm" id="add-prev-fy-btn">
-          ＋ ${minYear - 1}年度を表示
-        </button>
-      </div>
+      <p class="settings-help settings-help--page">
+        右上の「＋ 追加」から任意の年度を追加できます。今年度以外のフォルダはゴミ箱アイコンから削除できます。
+      </p>
     </div>
   `;
 
@@ -1188,15 +1265,181 @@ function renderFoldersView() {
     });
   });
 
-  document.getElementById('add-next-fy-btn').addEventListener('click', () => {
-    state.extraFolderYears.add(maxYear + 1);
-    renderFoldersView();
+  dom.main.querySelectorAll('[data-delete-fy]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const fy = Number(btn.getAttribute('data-delete-fy'));
+      handleDeleteFiscalYear(fy);
+    });
+  });
+}
+
+function openAddFiscalYearDialog() {
+  if (state.dialogCloseTimer) {
+    clearTimeout(state.dialogCloseTimer);
+    state.dialogCloseTimer = null;
+  }
+
+  const today = getTodayParts();
+  const existingYears = new Set(getAvailableFiscalYears());
+  const quickCandidates = [
+    today.fiscalYear + 1,
+    today.fiscalYear - 1,
+    today.fiscalYear - 2,
+    today.fiscalYear - 3,
+  ].filter((y) => !existingYears.has(y));
+
+  state.dialogResolve = () => {};
+  dom.dialogPanel.classList.remove('dialog-panel--danger');
+  dom.dialogMessage.classList.remove('dialog-message--danger');
+  dom.dialogTitle.textContent = '年度を追加';
+  dom.dialogMessage.textContent = '追加したい年度（西暦4桁）を入力してください。';
+  dom.dialogExtra.hidden = false;
+  dom.dialogExtra.innerHTML = `
+    <div class="fy-add-box">
+      <div class="fy-add-input-row">
+        <label class="sr-only" for="fy-add-input">追加する年度</label>
+        <input
+          type="text"
+          id="fy-add-input"
+          class="text-input fy-add-input tabular-nums"
+          inputmode="numeric"
+          maxlength="4"
+          autocomplete="off"
+          placeholder="例: ${today.fiscalYear - 1}"
+          value="${quickCandidates[0] ?? ''}"
+        >
+        <span class="fy-add-suffix">年度</span>
+      </div>
+      <p id="fy-add-error" class="field-error" role="alert"></p>
+      ${
+        quickCandidates.length
+          ? `
+            <div class="fy-quick-row" aria-label="候補から選択">
+              ${quickCandidates
+                .map(
+                  (y) =>
+                    `<button type="button" class="filter-chip fy-quick-chip" data-quick-fy="${y}">${y}年度</button>`
+                )
+                .join('')}
+            </div>
+          `
+          : ''
+      }
+    </div>
+  `;
+  dom.dialogActions.innerHTML = `
+    <button type="button" class="btn btn--secondary" id="fy-cancel-btn">キャンセル</button>
+    <button type="button" class="btn btn--primary" id="fy-confirm-btn">追加する</button>
+  `;
+
+  dom.dialogOverlay.hidden = false;
+  requestAnimationFrame(() => {
+    dom.dialogOverlay.classList.add('is-open');
   });
 
-  document.getElementById('add-prev-fy-btn').addEventListener('click', () => {
-    state.extraFolderYears.add(minYear - 1);
-    renderFoldersView();
+  const inputEl = document.getElementById('fy-add-input');
+  const errorEl = document.getElementById('fy-add-error');
+  const confirmBtn = document.getElementById('fy-confirm-btn');
+
+  const validateYearInput = () => {
+    const cleaned = normalizeAmountInput(inputEl.value).slice(0, 4);
+    if (inputEl.value !== cleaned) inputEl.value = cleaned;
+    if (!cleaned) {
+      errorEl.textContent = '年度を入力してください';
+      confirmBtn.disabled = true;
+      return null;
+    }
+    const y = Number(cleaned);
+    if (cleaned.length < 4 || y < 1900 || y > 2199) {
+      errorEl.textContent = '1900〜2199の4桁で入力してください';
+      confirmBtn.disabled = true;
+      return null;
+    }
+    if (existingYears.has(y)) {
+      errorEl.textContent = `${y}年度はすでに表示されています`;
+      confirmBtn.disabled = true;
+      return null;
+    }
+    errorEl.textContent = '';
+    confirmBtn.disabled = false;
+    return y;
+  };
+
+  validateYearInput();
+
+  inputEl.addEventListener('input', validateYearInput);
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!confirmBtn.disabled) confirmBtn.click();
+    }
   });
+
+  dom.dialogExtra.querySelectorAll('[data-quick-fy]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      inputEl.value = chip.getAttribute('data-quick-fy');
+      validateYearInput();
+    });
+  });
+
+  document.getElementById('fy-cancel-btn').addEventListener('click', () => {
+    resolveDialog(false);
+  });
+
+  confirmBtn.addEventListener('click', () => {
+    const fy = validateYearInput();
+    if (!fy) return;
+    state.extraFolderYears.add(fy);
+    saveCustomFolderYears(state.extraFolderYears);
+    resolveDialog(true);
+    renderFoldersView();
+    showToast(`${fy}年度を追加しました`, 'success');
+  });
+
+  requestAnimationFrame(() => {
+    inputEl.focus();
+    inputEl.select();
+  });
+}
+
+async function handleDeleteFiscalYear(fiscalYear) {
+  const today = getTodayParts();
+  if (fiscalYear === today.fiscalYear) return;
+
+  const fyTxs = state.transactions.filter((t) => t.fiscalYear === fiscalYear);
+  const message =
+    fyTxs.length > 0
+      ? `${fiscalYear}年度には ${fyTxs.length} 件の記録があります。削除すると、この年度の記録はすべてゴミ箱へ移動され、フォルダが一覧から削除されます。削除しますか？`
+      : `${fiscalYear}年度フォルダを一覧から削除しますか？`;
+
+  const confirmed = await showConfirmDialog({
+    title: `${fiscalYear}年度を削除`,
+    message,
+    confirmLabel: fyTxs.length > 0 ? 'ゴミ箱へ移動して削除' : '削除する',
+    destructive: true,
+  });
+
+  if (!confirmed) return;
+
+  try {
+    let movedCount = 0;
+    if (fyTxs.length > 0) {
+      movedCount = await moveFiscalYearTransactionsToTrash(fiscalYear);
+      await reloadMemoryState();
+    }
+    state.extraFolderYears.delete(fiscalYear);
+    saveCustomFolderYears(state.extraFolderYears);
+    renderFoldersView();
+    showToast(
+      movedCount > 0
+        ? `${fiscalYear}年度を削除しました（${movedCount}件をゴミ箱へ移動）`
+        : `${fiscalYear}年度を削除しました`,
+      'success'
+    );
+  } catch (err) {
+    console.error(err);
+    showToast('年度の削除に失敗しました。', 'error');
+  }
 }
 
 function renderFolderYearView(fiscalYear) {
@@ -1729,6 +1972,51 @@ function renderSettingsView() {
   });
 }
 
+function waitForWorkerInstalled(worker, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    if (!worker || worker.state === 'installed' || worker.state === 'activated') {
+      resolve(true);
+      return;
+    }
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => done(false), timeoutMs);
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'installed' || worker.state === 'activated') {
+        done(true);
+      } else if (worker.state === 'redundant') {
+        done(false);
+      }
+    });
+  });
+}
+
+function requestSwForceRefresh(activeWorker, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    if (!activeWorker) {
+      resolve(false);
+      return;
+    }
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => resolve(false), timeoutMs);
+    channel.port1.onmessage = (event) => {
+      clearTimeout(timer);
+      resolve(Boolean(event.data && event.data.ok));
+    };
+    try {
+      activeWorker.postMessage({ type: 'FORCE_REFRESH' }, [channel.port2]);
+    } catch {
+      clearTimeout(timer);
+      resolve(false);
+    }
+  });
+}
+
 async function handleManualAppRefresh(btnEl) {
   if (btnEl) {
     btnEl.disabled = true;
@@ -1742,19 +2030,32 @@ async function handleManualAppRefresh(btnEl) {
     }
 
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration('./');
+      const reg =
+        state.swRegistration ||
+        (await navigator.serviceWorker.getRegistration('./'));
+
       if (reg) {
         if (reg.waiting) {
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           return;
         }
-        await Promise.race([
-          reg.update().catch(() => {}),
-          new Promise((resolve) => window.setTimeout(resolve, 800)),
-        ]);
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-          return;
+
+        if (navigator.onLine) {
+          await reg.update().catch(() => {});
+
+          if (reg.installing) {
+            await waitForWorkerInstalled(reg.installing, 8000);
+          }
+
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            return;
+          }
+
+          // SW更新がなくても、現在キャッシュ中の全アセットをHTTPキャッシュ無視で最新化
+          if (reg.active) {
+            await requestSwForceRefresh(reg.active, 8000);
+          }
         }
       }
     }
@@ -3977,6 +4278,7 @@ function openResetFlowDialog() {
       dom.dialogMessage.textContent =
         '本当に家計簿を初期化しますか？\nこれまでのすべての収支記録とカスタマイズしたカテゴリが完全に削除されます。';
       dom.dialogExtra.innerHTML = renderStepDots(1);
+      // ステップ1：左=キャンセル / 右=次へ
       dom.dialogActions.innerHTML = `
         <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
         <button type="button" class="btn btn--danger" id="reset-next-btn">次へ（1/3）</button>
@@ -3994,9 +4296,10 @@ function openResetFlowDialog() {
       dom.dialogMessage.textContent =
         '削除されたデータは二度と元に戻せません。\n必要な場合は、先に「バックアップ・CSV出力」からJSONバックアップを保存してください。';
       dom.dialogExtra.innerHTML = renderStepDots(2);
+      // ステップ2：左右交互（左=次へ / 右=キャンセル）
       dom.dialogActions.innerHTML = `
-        <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
         <button type="button" class="btn btn--danger" id="reset-next-btn">次へ（2/3）</button>
+        <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
       `;
       document.getElementById('reset-cancel-btn').addEventListener('click', closeFlow);
       document.getElementById('reset-next-btn').addEventListener('click', () => {
@@ -4010,6 +4313,7 @@ function openResetFlowDialog() {
       dom.dialogTitle.textContent = '家計簿の初期化（確認 3/3）';
       dom.dialogMessage.textContent = `本当に初期化を続行しますか？\n現在保存されている ${txCount.toLocaleString('ja-JP')} 件の記録とカテゴリ設定がすべて消去され、最初の状態に戻ります。`;
       dom.dialogExtra.innerHTML = renderStepDots(3);
+      // ステップ3：左右交互（左=キャンセル / 右=次へ）
       dom.dialogActions.innerHTML = `
         <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
         <button type="button" class="btn btn--danger" id="reset-next-btn">次へ（3/3）</button>
@@ -4022,7 +4326,7 @@ function openResetFlowDialog() {
       return;
     }
 
-    // ステップ4：特定のランダムアルファベット列を入力（コピーボタン付き）
+    // ステップ4：左右交互（左=初期化する / 右=キャンセル）＋ ランダムアルファベット列入力
     dom.dialogTitle.textContent = '最終確認：確認用文字列を入力';
     dom.dialogMessage.textContent =
       '初期化を実行するには、以下のアルファベット列をそのまま入力してください。';
@@ -4051,8 +4355,8 @@ function openResetFlowDialog() {
       </div>
     `;
     dom.dialogActions.innerHTML = `
-      <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
       <button type="button" class="btn btn--danger" id="reset-execute-btn" disabled>初期化する</button>
+      <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
     `;
 
     const copyBtn = document.getElementById('reset-copy-btn');
@@ -4099,6 +4403,7 @@ function openResetFlowDialog() {
         clearLastBackupAt();
         await reloadMemoryState();
         state.extraFolderYears.clear();
+        saveCustomFolderYears(state.extraFolderYears);
         state.csvExportRange = 'all';
         state.monthSelectedCategoryId = null;
         state.annualSelectedMonth = null;

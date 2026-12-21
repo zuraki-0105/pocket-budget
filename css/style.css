@@ -1297,37 +1297,40 @@ ul {
    フォルダ画面（年度一覧・月一覧）
    ========================================================================== */
 
-.folder-expand-bar {
-  display: flex;
-  justify-content: center;
-}
-
 .folder-year-card {
   width: 100%;
-  padding: 15px 16px;
-  text-align: left;
+  padding: 12px 12px 14px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  transition: transform 100ms var(--ease-ios), background-color 110ms ease;
-}
-
-.folder-year-card:active {
-  transform: scale(0.985);
-  background: var(--bg-pressed);
-}
-
-.folder-year-card__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 10px;
 }
 
-.folder-year-card__title-wrap {
+.folder-year-card__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.folder-year-card__open {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
   display: flex;
   align-items: center;
   gap: 12px;
+  text-align: left;
+  border-radius: 10px;
+  padding: 2px 4px 2px 2px;
+  transition: background-color 110ms ease, transform 100ms var(--ease-ios);
+}
+
+.folder-year-card__open:active {
+  background: var(--bg-pressed);
+  transform: scale(0.985);
+}
+
+.folder-year-card__del {
+  flex-shrink: 0;
 }
 
 .folder-icon-wrap {
@@ -1348,6 +1351,8 @@ ul {
 }
 
 .folder-year-card__titles {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1368,11 +1373,57 @@ ul {
 }
 
 .folder-year-card__metrics {
+  width: 100%;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
-  padding-top: 10px;
+  padding: 10px 4px 0;
   border-top: 1px solid var(--border-subtle);
+  text-align: left;
+  transition: opacity 110ms ease;
+}
+
+.folder-year-card__metrics:active {
+  opacity: 0.75;
+}
+
+/* 任意年度追加ダイアログ */
+.fy-add-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fy-add-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fy-add-input {
+  text-align: center;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.fy-add-suffix {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.fy-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.fy-quick-chip {
+  min-height: 34px;
+  font-size: 0.78rem;
 }
 
 .mini-metric {

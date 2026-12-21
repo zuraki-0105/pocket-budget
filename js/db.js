@@ -450,6 +450,29 @@ export async function permanentlyDeleteCategory(categoryId) {
 }
 
 /**
+ * 指定年度のアクティブなトランザクションをすべてゴミ箱へ移動する
+ */
+export async function moveFiscalYearTransactionsToTrash(fiscalYear) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_TRANSACTIONS);
+  const index = store.index('fiscalYear');
+  const rows = await requestToPromise(index.getAll(Number(fiscalYear)));
+  const now = Date.now();
+  let movedCount = 0;
+
+  for (const item of rows) {
+    if (!item.deletedAt) {
+      store.put({ ...item, deletedAt: now, updatedAt: now });
+      movedCount += 1;
+    }
+  }
+
+  await transactionToPromise(tx);
+  return movedCount;
+}
+
+/**
  * ゴミ箱内の全アイテム（明細・カテゴリ）を完全に削除する
  */
 export async function emptyTrashAll() {
