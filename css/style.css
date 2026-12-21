@@ -1806,64 +1806,76 @@ ul {
 }
 
 .settings-section--danger {
-  margin-top: 14px;
+  margin-top: 20px;
 }
 
 .danger-card {
-  padding: 16px;
-  border: 1.5px solid rgba(220, 38, 38, 0.32);
+  padding: 14px 15px;
+  border: 1px solid rgba(220, 38, 38, 0.24);
   background: #FFFFFF;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
-/* まがまがしいオーラを放つ初期化カード枠 */
+/* まがまがしいオーラを控えめに放つ初期化カード枠 */
 .danger-card--ominous {
   position: relative;
   z-index: 1;
   overflow: visible;
-  border: 2px solid #991B1B;
-  background: linear-gradient(165deg, #FFF6F6 0%, #FFE7EC 58%, #F6E2EE 100%);
+  border: 1.5px solid rgba(153, 27, 27, 0.45);
+  background: linear-gradient(
+    165deg,
+    rgba(255, 250, 250, 0.88) 0%,
+    rgba(255, 240, 243, 0.82) 58%,
+    rgba(247, 236, 244, 0.82) 100%
+  );
+  opacity: 0.74;
   box-shadow:
-    0 0 0 1px rgba(127, 29, 29, 0.35),
-    0 0 18px rgba(185, 28, 28, 0.42),
-    0 0 36px rgba(88, 28, 135, 0.24),
-    inset 0 0 22px rgba(185, 28, 28, 0.14);
-  animation: ominousCardGlow 3.2s ease-in-out infinite;
+    0 0 0 1px rgba(127, 29, 29, 0.16),
+    0 0 14px rgba(185, 28, 28, 0.24),
+    0 0 28px rgba(88, 28, 135, 0.14),
+    inset 0 0 14px rgba(185, 28, 28, 0.08);
+  transition: opacity 180ms ease;
+  animation: ominousCardGlow 3.6s ease-in-out infinite;
+}
+
+.danger-card--ominous:hover,
+.danger-card--ominous:focus-within {
+  opacity: 0.96;
 }
 
 .danger-card--ominous::before {
   content: "";
   position: absolute;
-  inset: -7px;
+  inset: -6px;
   z-index: -1;
-  border-radius: calc(var(--radius-lg) + 7px);
+  border-radius: calc(var(--radius-lg) + 6px);
   background: linear-gradient(
     130deg,
-    rgba(127, 29, 29, 0.72),
-    rgba(220, 38, 38, 0.65),
-    rgba(88, 28, 135, 0.62),
-    rgba(153, 27, 27, 0.75),
-    rgba(190, 18, 60, 0.6)
+    rgba(127, 29, 29, 0.48),
+    rgba(220, 38, 38, 0.42),
+    rgba(88, 28, 135, 0.4),
+    rgba(153, 27, 27, 0.5),
+    rgba(190, 18, 60, 0.38)
   );
   background-size: 240% 240%;
   filter: blur(11px);
-  opacity: 0.78;
+  opacity: 0.42;
   pointer-events: none;
-  animation: ominousAuraDrift 4.8s ease-in-out infinite;
+  animation: ominousAuraDrift 5.2s ease-in-out infinite;
 }
 
 @keyframes ominousAuraDrift {
   0%,
   100% {
-    opacity: 0.68;
+    opacity: 0.32;
     transform: scale(0.99);
     background-position: 0% 50%;
   }
   50% {
-    opacity: 0.95;
-    transform: scale(1.015);
+    opacity: 0.54;
+    transform: scale(1.012);
     background-position: 100% 50%;
   }
 }
@@ -1872,45 +1884,54 @@ ul {
   0%,
   100% {
     box-shadow:
-      0 0 0 1px rgba(127, 29, 29, 0.35),
-      0 0 16px rgba(185, 28, 28, 0.38),
-      0 0 32px rgba(88, 28, 135, 0.2),
-      inset 0 0 18px rgba(185, 28, 28, 0.12);
+      0 0 0 1px rgba(127, 29, 29, 0.14),
+      0 0 12px rgba(185, 28, 28, 0.2),
+      0 0 24px rgba(88, 28, 135, 0.12),
+      inset 0 0 12px rgba(185, 28, 28, 0.06);
   }
   50% {
     box-shadow:
-      0 0 0 1px rgba(127, 29, 29, 0.55),
-      0 0 24px rgba(220, 38, 38, 0.52),
-      0 0 46px rgba(88, 28, 135, 0.32),
-      inset 0 0 26px rgba(185, 28, 28, 0.2);
+      0 0 0 1px rgba(127, 29, 29, 0.28),
+      0 0 18px rgba(220, 38, 38, 0.3),
+      0 0 34px rgba(88, 28, 135, 0.2),
+      inset 0 0 18px rgba(185, 28, 28, 0.11);
   }
 }
 
 .danger-card__body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .danger-card__title {
   margin: 0;
-  font-size: 0.98rem;
-  font-weight: 800;
-  color: #991B1B;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: rgba(153, 27, 27, 0.82);
 }
 
 .danger-card__desc {
   margin: 0;
-  font-size: 0.8125rem;
-  line-height: 1.55;
-  color: #5B2331;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: rgba(91, 35, 49, 0.78);
 }
 
 .danger-card__btn {
-  border: 1.5px solid rgba(185, 28, 28, 0.38);
-  background: rgba(255, 255, 255, 0.86);
+  min-height: 44px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  border: 1px solid rgba(185, 28, 28, 0.22);
+  background: rgba(255, 255, 255, 0.52);
+  color: rgba(185, 28, 28, 0.72);
+}
+
+.danger-card__btn:hover:not(:disabled),
+.danger-card__btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.82);
   color: #B91C1C;
-  font-weight: 700;
+  border-color: rgba(185, 28, 28, 0.42);
 }
 
 /* ゴミ箱リスト */
