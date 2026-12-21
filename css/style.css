@@ -1732,48 +1732,149 @@ ul {
   font-weight: 500;
 }
 
-/* 使い方ガイド・更新履歴カード */
-.info-card {
+/* 使い方ガイド（ビジュアルカード・図解） */
+.guide-toc {
+  margin-bottom: 2px;
+}
+
+.guide-toc__chip {
+  background: #FFFFFF;
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.guide-toc__chip:active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.guide-card {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
-.info-card__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.info-card__step {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 0.8125rem;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.info-card__title {
+.guide-card__title {
   margin: 0;
-  font-size: 0.98rem;
-  font-weight: 700;
+  font-size: 1rem;
+  font-weight: 800;
   color: var(--text-primary);
 }
 
-.info-card__lead {
+.guide-figure {
+  margin: 0;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #F4F5F9;
+  border: 1px solid var(--border-subtle);
+}
+
+.guide-figure__img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.guide-card__text {
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.6;
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
+.guide-card__text strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.guide-diagram {
+  background: #F4F5F9;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.guide-diagram__block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-diagram__os {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.guide-diagram__divider {
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.guide-flow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.guide-flow--triple {
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.guide-flow__step {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  min-width: 0;
+}
+
+.guide-flow__icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.guide-flow__icon svg,
+.guide-flow__svg {
+  width: 22px;
+  height: 22px;
+}
+
+.guide-flow__icon--green {
+  color: var(--income-text);
+}
+
+.guide-flow__label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.guide-flow__arrow {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #9A9AA0;
+  flex-shrink: 0;
+}
+
+/* バージョン履歴カード */
 .info-list {
   margin: 0;
   padding-left: 18px;

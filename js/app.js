@@ -66,15 +66,26 @@ import {
 } from './utils.js';
 
 /**
- * アプリバージョン・更新履歴（新しいバージョンを先頭に追加）
+ * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '1.2.0',
+    version: '1.2.1',
     date: '2026-12-22',
     tag: '最新',
+    title: '使い方ガイドの刷新・バージョン履歴へ改称',
+    items: [
+      '実画面スクリーンショットと図解を用いた使い方ガイドへ刷新',
+      'ガイド内のもくじチップによるジャンプ移動に対応',
+      '「更新履歴」の名称を「バージョン履歴」へ変更',
+    ],
+  },
+  {
+    version: '1.2.0',
+    date: '2026-12-22',
+    tag: '',
     title: 'カテゴリアイコンを全100種へ拡充',
     items: [
       '70種の新規SVGアイコンを追加（全100種）',
@@ -85,10 +96,10 @@ const CHANGELOG_ENTRIES = [
     version: '1.1.0',
     date: '2026-12-21',
     tag: '',
-    title: '設定画面の整理・ガイドと更新履歴を追加',
+    title: '設定画面の整理・ガイドとバージョン履歴を追加',
     items: [
       '設定画面をメニュー形式に再構成し、バックアップ・出力を分離',
-      '「使い方ガイド」および「更新履歴」画面を追加',
+      '「使い方ガイド」および「バージョン履歴」画面を追加',
       '入力シート連続開閉時の表示競合とフッター余白を修正',
     ],
   },
@@ -1461,7 +1472,7 @@ function renderAnnualView(fiscalYear) {
 }
 
 /* ============================================================================
- * 4. 設定画面（iOS設定風メニューハブ）＆サブ画面（バックアップ / 使い方 / 更新履歴）
+ * 4. 設定画面（iOS設定風メニューハブ）＆サブ画面（バックアップ / 使い方 / バージョン履歴）
  * ========================================================================== */
 
 function renderSettingsView() {
@@ -1546,7 +1557,7 @@ function renderSettingsView() {
             <span class="settings-row__icon settings-row__icon--purple">${renderUiIcon('history', 'settings-row__svg')}</span>
             <span class="settings-row__body">
               <span class="settings-row__label-row">
-                <span class="settings-row__label">更新履歴</span>
+                <span class="settings-row__label">バージョン履歴</span>
                 <span class="badge-pill badge-pill--muted tabular-nums">v${APP_VERSION}</span>
               </span>
               <span class="settings-row__sub">機能追加や改善の記録</span>
@@ -1775,72 +1786,220 @@ function renderGuideView() {
     navigateTo('#/settings');
   });
 
+  const navItems = [
+    { id: 'guide-add', label: '記録する' },
+    { id: 'guide-edit', label: '直す・消す' },
+    { id: 'guide-month', label: 'グラフ・月移動' },
+    { id: 'guide-annual', label: '年間を見る' },
+    { id: 'guide-category', label: 'カテゴリ' },
+    { id: 'guide-home', label: 'ホーム画面' },
+    { id: 'guide-backup', label: 'バックアップ' },
+  ];
+
   dom.main.innerHTML = `
     <div class="page-container">
-      <article class="card info-card">
-        <div class="info-card__head">
-          <span class="info-card__step">1</span>
-          <h2 class="info-card__title">最短3タップで収支を記録</h2>
-        </div>
-        <p class="info-card__lead">
-          「今月」画面の右下にある <strong>＋ボタン</strong> から、<strong>金額を入力 → カテゴリをタップ → 保存する</strong> の3ステップで素早く記録できます。
+      <!-- もくじチップ -->
+      <nav class="filter-chip-row guide-toc" aria-label="使い方のもくじ">
+        ${navItems
+          .map(
+            (item) => `
+            <button type="button" class="filter-chip guide-toc__chip" data-guide-jump="${item.id}">
+              ${item.label}
+            </button>
+          `
+          )
+          .join('')}
+      </nav>
+
+      <!-- 1. 記録をつける -->
+      <article class="card guide-card" id="guide-add">
+        <h2 class="guide-card__title">記録をつける</h2>
+        <figure class="guide-figure">
+          <img
+            src="./guide/step-add.png"
+            alt="収支を追加する画面の操作手順"
+            class="guide-figure__img"
+            width="720"
+            height="639"
+          >
+        </figure>
+        <p class="guide-card__text">
+          右下の <strong>＋</strong> ボタンから金額とカテゴリを選んで保存します。別の月の日付を選ぶと、その月に自動で入ります。
         </p>
-        <ul class="info-list">
-          <li>明細リストの各行をタップすると、金額・日付・カテゴリ・メモの編集や削除ができます。</li>
-          <li>別の月の日付を入力して保存した場合も、自動で該当する年度・月に振り分けられます。</li>
-          <li>保存や削除を行うとその場で端末内に自動保存されます。</li>
-        </ul>
       </article>
 
-      <article class="card info-card">
-        <div class="info-card__head">
-          <span class="info-card__step">2</span>
-          <h2 class="info-card__title">直感的なジェスチャーとグラフ操作</h2>
-        </div>
-        <ul class="info-list">
-          <li><strong>月の切替:</strong> 月別ページの画面中央付近を左右にスワイプすると、前月・翌月へ移動できます（画面端からのスワイプはOSの戻る操作と競合しないよう除外しています）。</li>
-          <li><strong>入力シートを閉じる:</strong> 上部のバー、またはスクロール最上部から下にスワイプして閉じられます。</li>
-          <li><strong>グラフの内訳確認:</strong> 円グラフや年度まとめの棒グラフをタップすると、具体的な金額や構成比を確認できます。</li>
-        </ul>
+      <!-- 2. 記録を直す・消す -->
+      <article class="card guide-card" id="guide-edit">
+        <h2 class="guide-card__title">記録を直す・消す</h2>
+        <figure class="guide-figure">
+          <img
+            src="./guide/step-edit.png"
+            alt="一覧から記録をタップして編集・削除する手順"
+            class="guide-figure__img"
+            width="720"
+            height="460"
+            loading="lazy"
+          >
+        </figure>
+        <p class="guide-card__text">
+          一覧から記録をタップすると、金額やメモの変更・削除ができます。
+        </p>
       </article>
 
-      <article class="card info-card">
-        <div class="info-card__head">
-          <span class="info-card__step">3</span>
-          <h2 class="info-card__title">年度集計と月平均のルール</h2>
-        </div>
-        <ul class="info-list">
-          <li>1年度は <strong>4月1日〜翌年3月31日</strong> として集計されます（例：2027年2月は「2026年度 2月」）。</li>
-          <li>「フォルダ」タブから過去・未来の年度や各月へ移動できます。</li>
-          <li>「年度まとめ」の月平均は、過去の年度は <strong>12ヶ月</strong>、現在の年度は <strong>4月〜今月までの経過月数</strong> で自動計算されます。</li>
-        </ul>
+      <!-- 3. グラフと月の切り替え -->
+      <article class="card guide-card" id="guide-month">
+        <h2 class="guide-card__title">グラフと月の切り替え</h2>
+        <figure class="guide-figure">
+          <img
+            src="./guide/step-month.png"
+            alt="月別ページの操作方法"
+            class="guide-figure__img"
+            width="720"
+            height="662"
+            loading="lazy"
+          >
+        </figure>
+        <p class="guide-card__text">
+          画面を左右にスワイプするか、上の <strong>＜ ＞</strong> で前後の月に移動できます。円グラフをタップすると、そのカテゴリの金額と割合が表示されます。
+        </p>
       </article>
 
-      <article class="card info-card">
-        <div class="info-card__head">
-          <span class="info-card__step">4</span>
-          <h2 class="info-card__title">カテゴリのカスタマイズ</h2>
-        </div>
-        <ul class="info-list">
-          <li>「設定 → カテゴリ管理」で支出・収入それぞれのカテゴリ追加、並び替え、アイコン・カラー変更ができます。</li>
-          <li>名前や色を変更すると、過去の明細やグラフにも即時反映されます。</li>
-          <li>記録があるカテゴリを削除しても金額は消えず、該当する記録は自動で「未分類」へ移動します。</li>
-        </ul>
+      <!-- 4. 過去や年間のまとめを見る -->
+      <article class="card guide-card" id="guide-annual">
+        <h2 class="guide-card__title">過去・年間のまとめを見る</h2>
+        <figure class="guide-figure">
+          <img
+            src="./guide/step-annual.png"
+            alt="年度まとめ画面の見方"
+            class="guide-figure__img"
+            width="720"
+            height="605"
+            loading="lazy"
+          >
+        </figure>
+        <p class="guide-card__text">
+          「フォルダ」や「年度まとめ」は <strong>4月〜翌年3月</strong> の1年ごとに集計されます。棒グラフをタップすると、その月の収入と支出が確認できます。
+        </p>
       </article>
 
-      <article class="card info-card">
-        <div class="info-card__head">
-          <span class="info-card__step">5</span>
-          <h2 class="info-card__title">アプリ化（ホーム画面に追加）とバックアップ</h2>
+      <!-- 5. カテゴリを自分好みにする -->
+      <article class="card guide-card" id="guide-category">
+        <h2 class="guide-card__title">カテゴリをカスタマイズする</h2>
+        <figure class="guide-figure">
+          <img
+            src="./guide/step-category.png"
+            alt="カテゴリの色やアイコンを変更する画面"
+            class="guide-figure__img"
+            width="720"
+            height="647"
+            loading="lazy"
+          >
+        </figure>
+        <p class="guide-card__text">
+          「設定 → カテゴリ管理」から追加・編集・並び替えができます。カテゴリを消しても、記録自体は「未分類」に残ります。
+        </p>
+      </article>
+
+      <!-- 6. ホーム画面に追加する -->
+      <article class="card guide-card" id="guide-home">
+        <h2 class="guide-card__title">ホーム画面に追加する</h2>
+        <div class="guide-diagram" aria-label="iPhoneとAndroidでのホーム画面追加手順">
+          <div class="guide-diagram__block">
+            <span class="guide-diagram__os">iPhone（Safari）</span>
+            <div class="guide-flow">
+              <div class="guide-flow__step">
+                <span class="guide-flow__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>
+                  </svg>
+                </span>
+                <span class="guide-flow__label">下の共有ボタン</span>
+              </div>
+              <span class="guide-flow__arrow" aria-hidden="true">→</span>
+              <div class="guide-flow__step">
+                <span class="guide-flow__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7"/><path d="M8.5 12h7"/>
+                  </svg>
+                </span>
+                <span class="guide-flow__label">ホーム画面に追加</span>
+              </div>
+            </div>
+          </div>
+          <div class="guide-diagram__divider" aria-hidden="true"></div>
+          <div class="guide-diagram__block">
+            <span class="guide-diagram__os">Android（Chrome）</span>
+            <div class="guide-flow">
+              <div class="guide-flow__step">
+                <span class="guide-flow__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <circle cx="12" cy="5.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="18.5" r="1.2" fill="currentColor"/>
+                  </svg>
+                </span>
+                <span class="guide-flow__label">右上のメニュー</span>
+              </div>
+              <span class="guide-flow__arrow" aria-hidden="true">→</span>
+              <div class="guide-flow__step">
+                <span class="guide-flow__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 8v5"/><path d="M9.5 11l2.5 2.5L14.5 11"/>
+                  </svg>
+                </span>
+                <span class="guide-flow__label">アプリをインストール</span>
+              </div>
+            </div>
+          </div>
         </div>
-        <ul class="info-list">
-          <li><strong>iPhone（Safari）:</strong> 共有ボタン（□に↑）→「ホーム画面に追加」で全画面アプリとして起動でき、機内モードでも動作します。</li>
-          <li><strong>Android（Chrome）:</strong> 右上メニュー「⋮」→「アプリをインストール」からホーム画面に追加できます。</li>
-          <li><strong>データの保護:</strong> データはすべてこの端末内（IndexedDB）に保存されます。機種変更やブラウザのデータ消去に備え、定期的に「設定 → バックアップ・CSV出力」から JSON バックアップを保存しておくと安心です。</li>
-        </ul>
+        <p class="guide-card__text">
+          ホーム画面に置いておくと、ふつうのアプリのようにすぐ開けます。電波がない場所でもそのまま使えます。
+        </p>
+      </article>
+
+      <!-- 7. バックアップと引き継ぎ -->
+      <article class="card guide-card" id="guide-backup">
+        <h2 class="guide-card__title">データの保存とバックアップ</h2>
+        <div class="guide-diagram" aria-label="データのバックアップと機種変更時の復元イメージ">
+          <div class="guide-flow guide-flow--triple">
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">
+                ${renderCategoryIcon('smartphone', 'guide-flow__svg')}
+              </span>
+              <span class="guide-flow__label">スマホに保存</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon guide-flow__icon--green" aria-hidden="true">
+                ${renderUiIcon('download', 'guide-flow__svg')}
+              </span>
+              <span class="guide-flow__label">JSONで書き出し</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">
+                ${renderUiIcon('upload', 'guide-flow__svg')}
+              </span>
+              <span class="guide-flow__label">新端末で復元</span>
+            </div>
+          </div>
+        </div>
+        <p class="guide-card__text">
+          記録はこのスマホの中にだけ保存されます。機種変更のまえや、ときどき「設定 → バックアップ・CSV出力」から保存しておくと安心です。
+        </p>
       </article>
     </div>
   `;
+
+  dom.main.querySelectorAll('[data-guide-jump]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const targetId = chip.getAttribute('data-guide-jump');
+      const targetEl = document.getElementById(targetId);
+      if (targetEl) {
+        const y =
+          targetEl.getBoundingClientRect().top + window.scrollY - 72;
+        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+      }
+    });
+  });
 }
 
 function renderChangelogView() {
@@ -1850,7 +2009,7 @@ function renderChangelogView() {
         ${renderUiIcon('chevronLeft', 'back-btn__svg')}
         <span>設定</span>
       </button>
-      <h1 class="header-title">更新履歴</h1>
+      <h1 class="header-title">バージョン履歴</h1>
       <span class="header-spacer" aria-hidden="true"></span>
     </div>
   `;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v4';
+const CACHE_NAME = 'kakeibo-shell-v5';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -14,6 +14,11 @@ const APP_SHELL_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  './guide/step-add.png',
+  './guide/step-edit.png',
+  './guide/step-month.png',
+  './guide/step-annual.png',
+  './guide/step-category.png',
 ];
 
 self.addEventListener('install', (event) => {
