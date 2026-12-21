@@ -732,6 +732,11 @@ ul {
   color: var(--text-secondary);
 }
 
+.badge-pill--warn {
+  background: #FEF3C7;
+  color: #92400E;
+}
+
 .cat-badge {
   width: 40px;
   height: 40px;
@@ -1547,13 +1552,24 @@ ul {
 
 .settings-row {
   width: 100%;
-  min-height: 60px;
+  min-height: 62px;
   padding: 12px 14px;
   display: flex;
   align-items: center;
   gap: 12px;
   text-align: left;
+  position: relative;
   transition: background-color 110ms ease;
+}
+
+.settings-row + .settings-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 66px;
+  right: 0;
+  height: 1px;
+  background: var(--border-subtle);
 }
 
 .settings-row:active {
@@ -1575,6 +1591,21 @@ ul {
   color: var(--accent);
 }
 
+.settings-row__icon--green {
+  background: var(--income-soft);
+  color: var(--income-text);
+}
+
+.settings-row__icon--amber {
+  background: rgba(217, 119, 6, 0.12);
+  color: #B45309;
+}
+
+.settings-row__icon--purple {
+  background: rgba(124, 58, 237, 0.12);
+  color: #6D28D9;
+}
+
 .settings-row__svg {
   width: 21px;
   height: 21px;
@@ -1582,9 +1613,16 @@ ul {
 
 .settings-row__body {
   flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.settings-row__label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-row__label {
@@ -1596,6 +1634,9 @@ ul {
 .settings-row__sub {
   font-size: 0.78rem;
   color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .settings-card {
@@ -1603,6 +1644,11 @@ ul {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.settings-card--compact {
+  padding: 13px 16px;
+  gap: 8px;
 }
 
 .settings-meta-row {
@@ -1652,6 +1698,22 @@ ul {
   color: #92400E;
 }
 
+.notice-banner--clickable {
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  transition: transform 100ms var(--ease-ios), background-color 110ms ease;
+}
+
+.notice-banner--clickable:active {
+  transform: scale(0.985);
+  background: #FEF3C7;
+}
+
+.notice-banner__body {
+  flex: 1 1 auto;
+}
+
 .notice-banner__icon {
   display: inline-flex;
   margin-top: 1px;
@@ -1668,6 +1730,104 @@ ul {
   font-size: 0.8125rem;
   line-height: 1.5;
   font-weight: 500;
+}
+
+/* 使い方ガイド・更新履歴カード */
+.info-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.info-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.info-card__step {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.info-card__title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.info-card__lead {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.info-list {
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.info-list strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.changelog-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.changelog-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.changelog-card__ver-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.changelog-card__version {
+  font-size: 1.0625rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.changelog-card__date {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.changelog-card__title {
+  margin: 2px 0 2px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 /* カテゴリ管理リスト */

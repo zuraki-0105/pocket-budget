@@ -60,6 +60,39 @@ import {
 } from './utils.js';
 
 /**
+ * アプリバージョン・更新履歴（新しいバージョンを先頭に追加）
+ */
+const APP_VERSION = '1.1.0';
+
+const CHANGELOG_ENTRIES = [
+  {
+    version: '1.1.0',
+    date: '2026-12-21',
+    tag: '最新',
+    title: '設定メニュー整理・使い方ガイドと更新履歴の追加',
+    items: [
+      '設定画面をシンプルなメニュー形式に整理し、バックアップ・出力を専用サブ画面に分離しました。',
+      '基本操作・ジェスチャー・集計ルール・ホーム画面追加手順をまとめた「使い方ガイド」を追加しました。',
+      'アプリのアップデート内容を確認できる「更新履歴」画面を追加しました。',
+      '入力シートを素早く連続開閉した際の表示競合と、シート下部フッターの余白表示を改善しました。',
+    ],
+  },
+  {
+    version: '1.0.0',
+    date: '2026-12-21',
+    tag: '初回リリース',
+    title: '個人用PWA家計簿アプリをリリース',
+    items: [
+      '端末内のIndexedDBのみで完結する高速・完全オフライン対応のPWA家計簿を実装しました。',
+      '月別ページに収支サマリー、自前SVGドーナツグラフ、カテゴリ別内訳、明細一覧、横スワイプ月切替を搭載しました。',
+      '4月始まりの年度フォルダ階層（年度→4月〜3月）と、12ヶ月推移棒グラフ・月平均算出付きの年度まとめ画面を実装しました。',
+      'カテゴリ管理（30種内蔵SVGアイコン・50色パレット＋カラーピッカー＋HEXコード同期・削除時の未分類自動移行）を実装しました。',
+      'JSON完全バックアップ/厳格バリデーション復元、Excel対応UTF-8（BOM付き）CSV出力、Service Workerによる安全な更新通知に対応しました。',
+    ],
+  },
+];
+
+/**
  * PowerPoint風カラーパレット（10色相 × 5明度バリエーション = 50色）
  */
 const COLOR_PALETTE_ROWS = [
@@ -369,6 +402,18 @@ function parseHashRoute(hashStr) {
     return { view: 'categories' };
   }
 
+  if (clean === '/settings/backup' || clean === '/settings/backup/') {
+    return { view: 'backup' };
+  }
+
+  if (clean === '/settings/guide' || clean === '/settings/guide/') {
+    return { view: 'guide' };
+  }
+
+  if (clean === '/settings/changelog' || clean === '/settings/changelog/') {
+    return { view: 'changelog' };
+  }
+
   return null;
 }
 
@@ -395,8 +440,13 @@ function getTransitionKind(prev, next) {
   if (prev.view === 'folders' && next.view === 'folderYear') return 'slide-forward';
   if (prev.view === 'folderYear' && next.view === 'folders') return 'slide-back';
   if (prev.view === 'folderYear' && next.view === 'month') return 'slide-forward';
-  if (prev.view === 'settings' && next.view === 'categories') return 'slide-forward';
-  if (prev.view === 'categories' && next.view === 'settings') return 'slide-back';
+  const settingsSubViews = new Set(['categories', 'backup', 'guide', 'changelog']);
+  if (prev.view === 'settings' && settingsSubViews.has(next.view)) {
+    return 'slide-forward';
+  }
+  if (settingsSubViews.has(prev.view) && next.view === 'settings') {
+    return 'slide-back';
+  }
   if (prev.view === 'annual' && next.view === 'annual') {
     if (prev.fiscalYear === next.fiscalYear) return 'none';
     return next.fiscalYear > prev.fiscalYear ? 'slide-next' : 'slide-prev';
@@ -467,6 +517,15 @@ function renderCurrentRoute(transition = 'none') {
     case 'categories':
       renderCategoriesView();
       break;
+    case 'backup':
+      renderBackupView();
+      break;
+    case 'guide':
+      renderGuideView();
+      break;
+    case 'changelog':
+      renderChangelogView();
+      break;
   }
 
   applyViewTransition(transition);
@@ -521,7 +580,12 @@ function renderBottomNav() {
       label: '設定',
       icon: 'settings',
       hash: '#/settings',
-      active: activeView === 'settings' || activeView === 'categories',
+      active:
+        activeView === 'settings' ||
+        activeView === 'categories' ||
+        activeView === 'backup' ||
+        activeView === 'guide' ||
+        activeView === 'changelog',
     },
   ];
 
@@ -1382,7 +1446,7 @@ function renderAnnualView(fiscalYear) {
 }
 
 /* ============================================================================
- * 4. 設定画面（カテゴリ管理導線・JSON/CSVバックアップ＆復元）
+ * 4. 設定画面（iOS設定風メニューハブ）＆サブ画面（バックアップ / 使い方 / 更新履歴）
  * ========================================================================== */
 
 function renderSettingsView() {
@@ -1391,6 +1455,142 @@ function renderSettingsView() {
       <h1 class="header-title">設定</h1>
     </div>
   `;
+
+  const lastBackupIso = getLastBackupAt();
+  const daysElapsed = daysSinceIso(lastBackupIso);
+  const shouldRecommendBackup =
+    state.transactions.length > 0 && daysElapsed >= 30;
+
+  const backupSubText = lastBackupIso
+    ? `最終保存: ${formatDateTimeLabel(lastBackupIso)}`
+    : '最終保存: まだありません';
+
+  dom.main.innerHTML = `
+    <div class="page-container">
+      ${
+        shouldRecommendBackup
+          ? `
+          <button type="button" class="notice-banner notice-banner--clickable" id="settings-backup-notice">
+            <span class="notice-banner__icon">${renderUiIcon('alert', 'notice-banner__svg')}</span>
+            <span class="notice-banner__body">
+              <span class="notice-banner__text">
+                ${
+                  lastBackupIso
+                    ? '前回のバックアップから30日以上経過しています。'
+                    : 'まだバックアップが作成されていません。'
+                }JSONバックアップの保存をおすすめします。
+              </span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+        `
+          : ''
+      }
+
+      <!-- 管理・データ -->
+      <section class="settings-section">
+        <h2 class="settings-section__title">管理・データ</h2>
+        <div class="card card--list">
+          <button type="button" class="settings-row" id="open-categories-btn">
+            <span class="settings-row__icon settings-row__icon--blue">${renderCategoryIcon('tag', 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label">カテゴリ管理</span>
+              <span class="settings-row__sub">追加・編集・アイコン・カラー・並び替え（全${state.categories.length}件）</span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+
+          <button type="button" class="settings-row" id="open-backup-btn">
+            <span class="settings-row__icon settings-row__icon--green">${renderUiIcon('backup', 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label-row">
+                <span class="settings-row__label">バックアップ・CSV出力</span>
+                ${shouldRecommendBackup ? '<span class="badge-pill badge-pill--warn">推奨</span>' : ''}
+              </span>
+              <span class="settings-row__sub tabular-nums">${escapeHtml(backupSubText)}</span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- サポート・情報 -->
+      <section class="settings-section">
+        <h2 class="settings-section__title">サポート・情報</h2>
+        <div class="card card--list">
+          <button type="button" class="settings-row" id="open-guide-btn">
+            <span class="settings-row__icon settings-row__icon--amber">${renderUiIcon('bookHelp', 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label">使い方ガイド</span>
+              <span class="settings-row__sub">基本操作・スワイプ・年度集計・ホーム画面追加</span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+
+          <button type="button" class="settings-row" id="open-changelog-btn">
+            <span class="settings-row__icon settings-row__icon--purple">${renderUiIcon('history', 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label-row">
+                <span class="settings-row__label">更新履歴</span>
+                <span class="badge-pill badge-pill--muted tabular-nums">v${APP_VERSION}</span>
+              </span>
+              <span class="settings-row__sub">機能追加や改善の記録</span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ローカルデータ情報 -->
+      <section class="settings-section">
+        <h2 class="settings-section__title">この端末のデータ</h2>
+        <div class="card settings-card settings-card--compact">
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">保存済み明細</span>
+            <span class="settings-meta-row__val tabular-nums">${state.transactions.length.toLocaleString('ja-JP')}件</span>
+          </div>
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">保存先</span>
+            <span class="settings-meta-row__val">端末内のみ（IndexedDB）</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+
+  const noticeBtn = document.getElementById('settings-backup-notice');
+  if (noticeBtn) {
+    noticeBtn.addEventListener('click', () => navigateTo('#/settings/backup'));
+  }
+  document.getElementById('open-categories-btn').addEventListener('click', () => {
+    navigateTo('#/settings/categories');
+  });
+  document.getElementById('open-backup-btn').addEventListener('click', () => {
+    navigateTo('#/settings/backup');
+  });
+  document.getElementById('open-guide-btn').addEventListener('click', () => {
+    navigateTo('#/settings/guide');
+  });
+  document.getElementById('open-changelog-btn').addEventListener('click', () => {
+    navigateTo('#/settings/changelog');
+  });
+}
+
+function renderBackupView() {
+  dom.header.innerHTML = `
+    <div class="header-bar header-bar--sub">
+      <button type="button" class="back-btn" id="backup-back-btn">
+        ${renderUiIcon('chevronLeft', 'back-btn__svg')}
+        <span>設定</span>
+      </button>
+      <h1 class="header-title">バックアップ・出力</h1>
+      <span class="header-spacer" aria-hidden="true"></span>
+    </div>
+  `;
+
+  document.getElementById('backup-back-btn').addEventListener('click', () => {
+    navigateTo('#/settings');
+  });
 
   const lastBackupIso = getLastBackupAt();
   const daysElapsed = daysSinceIso(lastBackupIso);
@@ -1416,21 +1616,6 @@ function renderSettingsView() {
 
   dom.main.innerHTML = `
     <div class="page-container">
-      <!-- カテゴリ管理 -->
-      <section class="settings-section">
-        <h2 class="settings-section__title">カスタマイズ</h2>
-        <div class="card card--list">
-          <button type="button" class="settings-row" id="open-categories-btn">
-            <span class="settings-row__icon settings-row__icon--blue">${renderCategoryIcon('tag', 'settings-row__svg')}</span>
-            <span class="settings-row__body">
-              <span class="settings-row__label">カテゴリ管理</span>
-              <span class="settings-row__sub">追加・編集・アイコン・カラー・並び替え（全${state.categories.length}件）</span>
-            </span>
-            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
-          </button>
-        </div>
-      </section>
-
       <!-- JSONバックアップ・復元 -->
       <section class="settings-section">
         <h2 class="settings-section__title">バックアップと復元（JSON）</h2>
@@ -1514,15 +1699,11 @@ function renderSettingsView() {
     </div>
   `;
 
-  document.getElementById('open-categories-btn').addEventListener('click', () => {
-    navigateTo('#/settings/categories');
-  });
-
   document.getElementById('export-json-btn').addEventListener('click', () => {
     try {
       const { filename } = downloadBackupJson(state.categories, state.transactions);
       showToast(`${filename} を保存しました`, 'success');
-      renderSettingsView();
+      renderBackupView();
     } catch (err) {
       console.error(err);
       showToast('JSONバックアップの出力に失敗しました。', 'error');
@@ -1563,6 +1744,140 @@ function renderSettingsView() {
   });
 }
 
+function renderGuideView() {
+  dom.header.innerHTML = `
+    <div class="header-bar header-bar--sub">
+      <button type="button" class="back-btn" id="guide-back-btn">
+        ${renderUiIcon('chevronLeft', 'back-btn__svg')}
+        <span>設定</span>
+      </button>
+      <h1 class="header-title">使い方ガイド</h1>
+      <span class="header-spacer" aria-hidden="true"></span>
+    </div>
+  `;
+
+  document.getElementById('guide-back-btn').addEventListener('click', () => {
+    navigateTo('#/settings');
+  });
+
+  dom.main.innerHTML = `
+    <div class="page-container">
+      <article class="card info-card">
+        <div class="info-card__head">
+          <span class="info-card__step">1</span>
+          <h2 class="info-card__title">最短3タップで収支を記録</h2>
+        </div>
+        <p class="info-card__lead">
+          「今月」画面の右下にある <strong>＋ボタン</strong> から、<strong>金額を入力 → カテゴリをタップ → 保存する</strong> の3ステップで素早く記録できます。
+        </p>
+        <ul class="info-list">
+          <li>明細リストの各行をタップすると、金額・日付・カテゴリ・メモの編集や削除ができます。</li>
+          <li>別の月の日付を入力して保存した場合も、自動で該当する年度・月に振り分けられます。</li>
+          <li>保存や削除を行うとその場で端末内に自動保存されます。</li>
+        </ul>
+      </article>
+
+      <article class="card info-card">
+        <div class="info-card__head">
+          <span class="info-card__step">2</span>
+          <h2 class="info-card__title">直感的なジェスチャーとグラフ操作</h2>
+        </div>
+        <ul class="info-list">
+          <li><strong>月の切替:</strong> 月別ページの画面中央付近を左右にスワイプすると、前月・翌月へ移動できます（画面端からのスワイプはOSの戻る操作と競合しないよう除外しています）。</li>
+          <li><strong>入力シートを閉じる:</strong> 上部のバー、またはスクロール最上部から下にスワイプして閉じられます。</li>
+          <li><strong>グラフの内訳確認:</strong> 円グラフや年度まとめの棒グラフをタップすると、具体的な金額や構成比を確認できます。</li>
+        </ul>
+      </article>
+
+      <article class="card info-card">
+        <div class="info-card__head">
+          <span class="info-card__step">3</span>
+          <h2 class="info-card__title">年度集計と月平均のルール</h2>
+        </div>
+        <ul class="info-list">
+          <li>1年度は <strong>4月1日〜翌年3月31日</strong> として集計されます（例：2027年2月は「2026年度 2月」）。</li>
+          <li>「フォルダ」タブから過去・未来の年度や各月へ移動できます。</li>
+          <li>「年度まとめ」の月平均は、過去の年度は <strong>12ヶ月</strong>、現在の年度は <strong>4月〜今月までの経過月数</strong> で自動計算されます。</li>
+        </ul>
+      </article>
+
+      <article class="card info-card">
+        <div class="info-card__head">
+          <span class="info-card__step">4</span>
+          <h2 class="info-card__title">カテゴリのカスタマイズ</h2>
+        </div>
+        <ul class="info-list">
+          <li>「設定 → カテゴリ管理」で支出・収入それぞれのカテゴリ追加、並び替え、アイコン・カラー変更ができます。</li>
+          <li>名前や色を変更すると、過去の明細やグラフにも即時反映されます。</li>
+          <li>記録があるカテゴリを削除しても金額は消えず、該当する記録は自動で「未分類」へ移動します。</li>
+        </ul>
+      </article>
+
+      <article class="card info-card">
+        <div class="info-card__head">
+          <span class="info-card__step">5</span>
+          <h2 class="info-card__title">アプリ化（ホーム画面に追加）とバックアップ</h2>
+        </div>
+        <ul class="info-list">
+          <li><strong>iPhone（Safari）:</strong> 共有ボタン（□に↑）→「ホーム画面に追加」で全画面アプリとして起動でき、機内モードでも動作します。</li>
+          <li><strong>Android（Chrome）:</strong> 右上メニュー「⋮」→「アプリをインストール」からホーム画面に追加できます。</li>
+          <li><strong>データの保護:</strong> データはすべてこの端末内（IndexedDB）に保存されます。機種変更やブラウザのデータ消去に備え、定期的に「設定 → バックアップ・CSV出力」から JSON バックアップを保存しておくと安心です。</li>
+        </ul>
+      </article>
+    </div>
+  `;
+}
+
+function renderChangelogView() {
+  dom.header.innerHTML = `
+    <div class="header-bar header-bar--sub">
+      <button type="button" class="back-btn" id="changelog-back-btn">
+        ${renderUiIcon('chevronLeft', 'back-btn__svg')}
+        <span>設定</span>
+      </button>
+      <h1 class="header-title">更新履歴</h1>
+      <span class="header-spacer" aria-hidden="true"></span>
+    </div>
+  `;
+
+  document.getElementById('changelog-back-btn').addEventListener('click', () => {
+    navigateTo('#/settings');
+  });
+
+  const entriesHtml = CHANGELOG_ENTRIES.map(
+    (entry, idx) => `
+      <article class="card changelog-card">
+        <div class="changelog-card__head">
+          <div class="changelog-card__ver-wrap">
+            <span class="changelog-card__version tabular-nums">v${escapeHtml(entry.version)}</span>
+            ${
+              entry.tag
+                ? `<span class="badge-pill ${idx === 0 ? '' : 'badge-pill--muted'}">${escapeHtml(entry.tag)}</span>`
+                : ''
+            }
+          </div>
+          <time class="changelog-card__date tabular-nums" datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date.replace(/-/g, '/'))}</time>
+        </div>
+        <h2 class="changelog-card__title">${escapeHtml(entry.title)}</h2>
+        <ul class="info-list">
+          ${entry.items.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}
+        </ul>
+      </article>
+    `
+  ).join('');
+
+  dom.main.innerHTML = `
+    <div class="page-container">
+      <div class="stack-list">
+        ${entriesHtml}
+      </div>
+      <p class="settings-help settings-help--page">
+        アプリのバージョンアップを行っても、端末内に保存されている家計簿データ（IndexedDB）はそのまま引き継がれます。
+      </p>
+    </div>
+  `;
+}
+
 async function handleJsonImportFile(file) {
   let text;
   try {
@@ -1600,7 +1915,7 @@ async function handleJsonImportFile(file) {
       `復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件）`,
       'success'
     );
-    renderSettingsView();
+    renderCurrentRoute('none');
   } catch (err) {
     console.error(err);
     if (isQuotaExceededError(err)) {
