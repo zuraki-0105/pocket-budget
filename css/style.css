@@ -346,8 +346,21 @@ ul {
   transform: scale(0.96);
 }
 
+.icon-btn.is-spinning .icon-btn__svg {
+  animation: spinRefresh 650ms linear infinite;
+}
+
+@keyframes spinRefresh {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .header-spacer {
   min-width: 72px;
+}
+
+.header-spacer--sm {
+  min-width: 44px;
 }
 
 /* メイン領域 */
@@ -399,22 +412,22 @@ ul {
 
 @keyframes slideForward {
   from { opacity: 0.4; transform: translateX(28px); }
-  to { opacity: 1; transform: translateX(0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes slideBack {
   from { opacity: 0.4; transform: translateX(-28px); }
-  to { opacity: 1; transform: translateX(0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes slideNext {
   from { opacity: 0.35; transform: translateX(20px); }
-  to { opacity: 1; transform: translateX(0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes slidePrev {
   from { opacity: 0.35; transform: translateX(-20px); }
-  to { opacity: 1; transform: translateX(0); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ボトムナビゲーション */
@@ -1732,15 +1745,84 @@ ul {
   font-weight: 500;
 }
 
-/* 使い方ガイド（ビジュアルカード・図解） */
+.settings-section--danger {
+  margin-top: 10px;
+}
+
+.settings-section__title--danger {
+  color: var(--danger);
+}
+
+.danger-card {
+  padding: 16px;
+  border: 1.5px solid rgba(220, 38, 38, 0.32);
+  background: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.danger-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.danger-card__title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.danger-card__desc {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+/* 使い方ガイド（ビジュアルカード・図解・上部薄めスティッキーもくじ） */
+.guide-toc-sticky {
+  position: sticky;
+  top: calc(var(--header-height) + env(safe-area-inset-top));
+  z-index: 30;
+  background: rgba(242, 242, 247, 0.72);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  backdrop-filter: saturate(160%) blur(14px);
+  border-bottom: 1px solid rgba(60, 60, 67, 0.08);
+}
+
+.guide-toc-sticky__inner {
+  max-width: var(--max-width);
+  margin: 0 auto;
+  padding: 7px max(16px, env(safe-area-inset-right)) 7px max(16px, env(safe-area-inset-left));
+}
+
 .guide-toc {
-  margin-bottom: 2px;
+  padding-bottom: 0;
+  opacity: 0.82;
+  transition: opacity 160ms ease;
+}
+
+.guide-toc-sticky:hover .guide-toc,
+.guide-toc-sticky:focus-within .guide-toc {
+  opacity: 1;
 }
 
 .guide-toc__chip {
-  background: #FFFFFF;
-  border-color: var(--border-subtle);
-  color: var(--text-primary);
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 0.75rem;
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(60, 60, 67, 0.1);
+  color: var(--text-secondary);
+}
+
+.guide-toc__chip.is-active {
+  background: rgba(0, 102, 204, 0.86);
+  border-color: transparent;
+  color: #FFFFFF;
 }
 
 .guide-toc__chip:active {
@@ -1874,7 +1956,38 @@ ul {
   flex-shrink: 0;
 }
 
-/* バージョン履歴カード */
+/* バージョン履歴タブ＆カード */
+.version-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #E9E9EF;
+  align-self: flex-start;
+}
+
+.version-tabs__btn {
+  min-width: 68px;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: background-color 140ms var(--ease-ios), color 140ms ease, box-shadow 140ms ease, transform 100ms var(--ease-ios);
+}
+
+.version-tabs__btn:active {
+  transform: scale(0.96);
+}
+
+.version-tabs__btn.is-active {
+  background: #FFFFFF;
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
 .info-list {
   margin: 0;
   padding-left: 18px;
@@ -2578,13 +2691,17 @@ ul {
 
 .dialog-panel {
   width: 100%;
-  max-width: 340px;
+  max-width: 360px;
   background: #FFFFFF;
   border-radius: 20px;
   padding: 22px 20px 18px;
   box-shadow: var(--shadow-dialog);
   transform: scale(0.94);
   transition: transform 190ms var(--ease-ios);
+}
+
+.dialog-panel--danger {
+  border: 1.5px solid rgba(220, 38, 38, 0.35);
 }
 
 .dialog-overlay.is-open .dialog-panel {
@@ -2599,13 +2716,138 @@ ul {
   color: var(--text-primary);
 }
 
+.dialog-panel--danger .dialog-title {
+  color: var(--danger);
+}
+
 .dialog-message {
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   font-size: 0.875rem;
   line-height: 1.55;
   color: var(--text-secondary);
   text-align: center;
   white-space: pre-line;
+}
+
+.dialog-message--danger {
+  color: #B91C1C;
+  font-weight: 600;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  border-radius: 12px;
+  padding: 12px 13px;
+  text-align: left;
+}
+
+.dialog-extra {
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 初期化ステップインジケータ */
+.reset-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.reset-steps__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.reset-steps__dot {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: #E5E5EA;
+  transition: background-color 150ms ease;
+}
+
+.reset-steps__item.is-active .reset-steps__dot {
+  background: var(--danger);
+}
+
+.reset-steps__label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.reset-steps__item.is-current .reset-steps__label {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* 確認用ランダム文字列ボックス＋コピーボタン */
+.reset-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 12px;
+  background: #F4F5F9;
+  border: 1.5px solid #D8D8DF;
+}
+
+.reset-code-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.125rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+  user-select: all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reset-copy-btn {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: #FFFFFF;
+  border: 1px solid #D1D1D6;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, transform 100ms var(--ease-ios), color 110ms ease;
+}
+
+.reset-copy-btn:active {
+  transform: scale(0.95);
+  background: var(--bg-pressed);
+}
+
+.reset-copy-btn.is-copied {
+  border-color: var(--income-bar);
+  background: var(--income-soft);
+  color: var(--income-text);
+}
+
+.reset-copy-btn__svg {
+  width: 16px;
+  height: 16px;
+}
+
+.reset-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reset-confirm-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .dialog-actions {

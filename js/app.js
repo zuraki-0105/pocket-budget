@@ -20,9 +20,11 @@ import {
   putCategory,
   putTransaction,
   removeTransaction,
+  resetAllData,
   restoreAllData,
 } from './db.js';
 import {
+  clearLastBackupAt,
   downloadBackupJson,
   downloadCsv,
   getLastBackupAt,
@@ -68,13 +70,34 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.1';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '1.2.1',
+    version: '1.3.1',
     date: '2026-12-22',
     tag: '最新',
+    title: 'ガイド固定表示・履歴タブ化・設定に更新ボタンを追加',
+    items: [
+      '使い方ガイド上部のもくじチップをスクロール時も上部に薄く固定表示',
+      'バージョン履歴をメジャーバージョン別タブ構成に変更（現在はv1のみ）',
+      '設定画面の右上にアプリ再読み込み用の更新ボタンを追加',
+    ],
+  },
+  {
+    version: '1.3.0',
+    date: '2026-12-22',
+    tag: '',
+    title: '家計簿の初期化機能を追加',
+    items: [
+      '設定画面の最下部に家計簿の全データを初期化する機能を追加',
+      '誤操作防止のため赤文字による3段階確認とランダム文字列入力（コピーボタン付き）を実装',
+    ],
+  },
+  {
+    version: '1.2.1',
+    date: '2026-12-22',
+    tag: '',
     title: '使い方ガイドの刷新・バージョン履歴へ改称',
     items: [
       '実画面スクリーンショットと図解を用いた使い方ガイドへ刷新',
@@ -144,6 +167,7 @@ const state = {
   extraFolderYears: new Set(),
   lastViewedAnnualFY: getTodayParts().fiscalYear,
   csvExportRange: 'all',
+  changelogMajorTab: null,
   waitingWorker: null,
   swReloading: false,
   storagePersisted: null,
@@ -170,8 +194,10 @@ function cacheDom() {
   dom.sheetHandleArea = document.getElementById('sheet-handle-area');
   dom.sheetContent = document.getElementById('sheet-content');
   dom.dialogOverlay = document.getElementById('dialog-overlay');
+  dom.dialogPanel = document.getElementById('dialog-panel');
   dom.dialogTitle = document.getElementById('dialog-title');
   dom.dialogMessage = document.getElementById('dialog-message');
+  dom.dialogExtra = document.getElementById('dialog-extra');
   dom.dialogActions = document.getElementById('dialog-actions');
   dom.toastRegion = document.getElementById('toast-region');
 }
@@ -1477,10 +1503,20 @@ function renderAnnualView(fiscalYear) {
 
 function renderSettingsView() {
   dom.header.innerHTML = `
-    <div class="header-bar">
+    <div class="header-bar header-bar--sub">
+      <span class="header-spacer header-spacer--sm" aria-hidden="true"></span>
       <h1 class="header-title">設定</h1>
+      <button type="button" class="icon-btn" id="settings-refresh-btn" aria-label="アプリを更新して再読み込み">
+        ${renderUiIcon('refresh', 'icon-btn__svg')}
+      </button>
     </div>
   `;
+
+  document
+    .getElementById('settings-refresh-btn')
+    .addEventListener('click', (e) => {
+      handleManualAppRefresh(e.currentTarget);
+    });
 
   const lastBackupIso = getLastBackupAt();
   const daysElapsed = daysSinceIso(lastBackupIso);
@@ -1581,6 +1617,23 @@ function renderSettingsView() {
           </div>
         </div>
       </section>
+
+      <!-- 危険な操作（家計簿の初期化） -->
+      <section class="settings-section settings-section--danger">
+        <h2 class="settings-section__title settings-section__title--danger">危険な操作</h2>
+        <div class="card danger-card">
+          <div class="danger-card__body">
+            <p class="danger-card__title">家計簿を初期化する</p>
+            <p class="danger-card__desc">
+              すべての収支記録とカテゴリ設定を削除し、アプリを最初の状態に戻します。この操作は元に戻せません。
+            </p>
+          </div>
+          <button type="button" class="btn btn--danger-outline btn--full" id="open-reset-btn">
+            ${renderUiIcon('trash', 'btn__svg')}
+            <span>家計簿を初期化する</span>
+          </button>
+        </div>
+      </section>
     </div>
   `;
 
@@ -1600,6 +1653,45 @@ function renderSettingsView() {
   document.getElementById('open-changelog-btn').addEventListener('click', () => {
     navigateTo('#/settings/changelog');
   });
+  document.getElementById('open-reset-btn').addEventListener('click', () => {
+    openResetFlowDialog();
+  });
+}
+
+async function handleManualAppRefresh(btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.classList.add('is-spinning');
+  }
+
+  try {
+    if (state.waitingWorker) {
+      state.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      return;
+    }
+
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration('./');
+      if (reg) {
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          return;
+        }
+        await Promise.race([
+          reg.update().catch(() => {}),
+          new Promise((resolve) => window.setTimeout(resolve, 800)),
+        ]);
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          return;
+        }
+      }
+    }
+  } catch {
+    // オフライン等でもそのまま通常リロードへフォールバック
+  }
+
+  window.location.reload();
 }
 
 function renderBackupView() {
@@ -1797,20 +1889,24 @@ function renderGuideView() {
   ];
 
   dom.main.innerHTML = `
-    <div class="page-container">
-      <!-- もくじチップ -->
-      <nav class="filter-chip-row guide-toc" aria-label="使い方のもくじ">
-        ${navItems
-          .map(
-            (item) => `
-            <button type="button" class="filter-chip guide-toc__chip" data-guide-jump="${item.id}">
-              ${item.label}
-            </button>
-          `
-          )
-          .join('')}
-      </nav>
+    <!-- スクロール時も上部に薄く固定されるもくじバー -->
+    <nav class="guide-toc-sticky" aria-label="使い方のもくじ">
+      <div class="guide-toc-sticky__inner">
+        <div class="filter-chip-row guide-toc">
+          ${navItems
+            .map(
+              (item, idx) => `
+              <button type="button" class="filter-chip guide-toc__chip ${idx === 0 ? 'is-active' : ''}" data-guide-jump="${item.id}">
+                ${item.label}
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+      </div>
+    </nav>
 
+    <div class="page-container">
       <!-- 1. 記録をつける -->
       <article class="card guide-card" id="guide-add">
         <h2 class="guide-card__title">記録をつける</h2>
@@ -1993,13 +2089,21 @@ function renderGuideView() {
     chip.addEventListener('click', () => {
       const targetId = chip.getAttribute('data-guide-jump');
       const targetEl = document.getElementById(targetId);
+      dom.main.querySelectorAll('[data-guide-jump]').forEach((el) => {
+        el.classList.toggle('is-active', el === chip);
+      });
       if (targetEl) {
         const y =
-          targetEl.getBoundingClientRect().top + window.scrollY - 72;
+          targetEl.getBoundingClientRect().top + window.scrollY - 116;
         window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
       }
     });
   });
+}
+
+function getMajorVersionKey(versionStr) {
+  const major = String(versionStr || '1').split('.')[0];
+  return `v${major}`;
 }
 
 function renderChangelogView() {
@@ -2018,30 +2122,69 @@ function renderChangelogView() {
     navigateTo('#/settings');
   });
 
-  const entriesHtml = CHANGELOG_ENTRIES.map(
-    (entry, idx) => `
-      <article class="card changelog-card">
-        <div class="changelog-card__head">
-          <div class="changelog-card__ver-wrap">
-            <span class="changelog-card__version tabular-nums">v${escapeHtml(entry.version)}</span>
-            ${
-              entry.tag
-                ? `<span class="badge-pill ${idx === 0 ? '' : 'badge-pill--muted'}">${escapeHtml(entry.tag)}</span>`
-                : ''
-            }
+  // メジャーバージョン別（v1, v2 ...）に自動グループ化（現在はv1のみ）
+  const majorGroups = [];
+  const majorMap = new Map();
+  for (const entry of CHANGELOG_ENTRIES) {
+    const key = getMajorVersionKey(entry.version);
+    if (!majorMap.has(key)) {
+      const group = { key, entries: [] };
+      majorMap.set(key, group);
+      majorGroups.push(group);
+    }
+    majorMap.get(key).entries.push(entry);
+  }
+
+  if (!state.changelogMajorTab || !majorMap.has(state.changelogMajorTab)) {
+    state.changelogMajorTab = majorGroups[0]?.key || 'v1';
+  }
+
+  const activeEntries = majorMap.get(state.changelogMajorTab)?.entries || [];
+
+  const tabsHtml = majorGroups
+    .map((grp) => {
+      const active = grp.key === state.changelogMajorTab;
+      return `
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${active}"
+          class="version-tabs__btn ${active ? 'is-active' : ''}"
+          data-changelog-major="${escapeHtml(grp.key)}"
+        >${escapeHtml(grp.key)}</button>
+      `;
+    })
+    .join('');
+
+  const entriesHtml = activeEntries
+    .map(
+      (entry) => `
+        <article class="card changelog-card">
+          <div class="changelog-card__head">
+            <div class="changelog-card__ver-wrap">
+              <span class="changelog-card__version tabular-nums">v${escapeHtml(entry.version)}</span>
+              ${
+                entry.tag
+                  ? `<span class="badge-pill ${entry.tag === '最新' ? '' : 'badge-pill--muted'}">${escapeHtml(entry.tag)}</span>`
+                  : ''
+              }
+            </div>
+            <time class="changelog-card__date tabular-nums" datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date.replace(/-/g, '/'))}</time>
           </div>
-          <time class="changelog-card__date tabular-nums" datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date.replace(/-/g, '/'))}</time>
-        </div>
-        <h2 class="changelog-card__title">${escapeHtml(entry.title)}</h2>
-        <ul class="info-list">
-          ${entry.items.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}
-        </ul>
-      </article>
-    `
-  ).join('');
+          <h2 class="changelog-card__title">${escapeHtml(entry.title)}</h2>
+          <ul class="info-list">
+            ${entry.items.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}
+          </ul>
+        </article>
+      `
+    )
+    .join('');
 
   dom.main.innerHTML = `
     <div class="page-container">
+      <div class="version-tabs" role="tablist" aria-label="メジャーバージョン切替">
+        ${tabsHtml}
+      </div>
       <div class="stack-list">
         ${entriesHtml}
       </div>
@@ -2050,6 +2193,16 @@ function renderChangelogView() {
       </p>
     </div>
   `;
+
+  dom.main.querySelectorAll('[data-changelog-major]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMajor = btn.getAttribute('data-changelog-major');
+      if (nextMajor !== state.changelogMajorTab) {
+        state.changelogMajorTab = nextMajor;
+        renderChangelogView();
+      }
+    });
+  });
 }
 
 async function handleJsonImportFile(file) {
@@ -3243,6 +3396,11 @@ function showConfirmDialog({
       state.dialogCloseTimer = null;
     }
     state.dialogResolve = resolve;
+    dom.dialogPanel.classList.remove('dialog-panel--danger');
+    dom.dialogMessage.classList.remove('dialog-message--danger');
+    dom.dialogExtra.hidden = true;
+    dom.dialogExtra.innerHTML = '';
+
     dom.dialogTitle.textContent = title;
     dom.dialogMessage.textContent = message;
     dom.dialogActions.innerHTML = `
@@ -3271,6 +3429,11 @@ function showAlertDialog(title, message) {
       state.dialogCloseTimer = null;
     }
     state.dialogResolve = resolve;
+    dom.dialogPanel.classList.remove('dialog-panel--danger');
+    dom.dialogMessage.classList.remove('dialog-message--danger');
+    dom.dialogExtra.hidden = true;
+    dom.dialogExtra.innerHTML = '';
+
     dom.dialogTitle.textContent = title;
     dom.dialogMessage.textContent = message;
     dom.dialogActions.innerHTML = `
@@ -3298,9 +3461,273 @@ function resolveDialog(value) {
     state.dialogCloseTimer = null;
     if (!dom.dialogOverlay.classList.contains('is-open') && !state.dialogResolve) {
       dom.dialogOverlay.hidden = true;
+      dom.dialogPanel.classList.remove('dialog-panel--danger');
+      dom.dialogMessage.classList.remove('dialog-message--danger');
+      dom.dialogExtra.hidden = true;
+      dom.dialogExtra.innerHTML = '';
     }
   }, 180);
   if (resolver) resolver(value);
+}
+
+/**
+ * 視認しやすいランダムなアルファベット列を生成（紛らわしい I, l, O を除外）
+ */
+function generateRandomAlphaCode(length = 10) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const chars = [];
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint32Array(length);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < length; i += 1) {
+      chars.push(alphabet[bytes[i] % alphabet.length]);
+    }
+  } else {
+    for (let i = 0; i < length; i += 1) {
+      chars.push(alphabet[Math.floor(Math.random() * alphabet.length)]);
+    }
+  }
+  return chars.join('');
+}
+
+function copyTextFallbackSync(text) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.left = '0';
+    ta.style.fontSize = '16px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function copyTextToClipboard(text) {
+  if (
+    window.isSecureContext &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === 'function'
+  ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return copyTextFallbackSync(text);
+    }
+  }
+  return copyTextFallbackSync(text);
+}
+
+/**
+ * 家計簿初期化フロー（GitHubリポジトリ削除風）
+ * 赤文字による3回の確認 → 最後にランダムなアルファベット列（コピー可能）の入力で初期化実行
+ */
+function openResetFlowDialog() {
+  if (state.dialogCloseTimer) {
+    clearTimeout(state.dialogCloseTimer);
+    state.dialogCloseTimer = null;
+  }
+
+  let step = 1;
+  const confirmCode = generateRandomAlphaCode(10);
+  const txCount = state.transactions.length;
+  let copyTimer = null;
+
+  const closeFlow = () => {
+    if (copyTimer) clearTimeout(copyTimer);
+    resolveDialog(false);
+  };
+
+  // Escapeキーで閉じられるよう解決ハンドラを登録
+  state.dialogResolve = () => {
+    if (copyTimer) clearTimeout(copyTimer);
+  };
+
+  const renderStepDots = (current) => {
+    const labels = ['確認1', '確認2', '確認3', '文字列入力'];
+    return `
+      <div class="reset-steps" aria-label="初期化確認 ステップ ${current} / 4">
+        ${labels
+          .map(
+            (lbl, idx) => `
+            <span class="reset-steps__item ${idx + 1 <= current ? 'is-active' : ''} ${idx + 1 === current ? 'is-current' : ''}">
+              <span class="reset-steps__dot"></span>
+              <span class="reset-steps__label">${lbl}</span>
+            </span>
+          `
+          )
+          .join('')}
+      </div>
+    `;
+  };
+
+  const renderStep = () => {
+    dom.dialogPanel.classList.add('dialog-panel--danger');
+    dom.dialogMessage.classList.add('dialog-message--danger');
+    dom.dialogExtra.hidden = false;
+
+    if (step === 1) {
+      dom.dialogTitle.textContent = '家計簿の初期化（確認 1/3）';
+      dom.dialogMessage.textContent =
+        '本当に家計簿を初期化しますか？\nこれまでのすべての収支記録とカスタマイズしたカテゴリが完全に削除されます。';
+      dom.dialogExtra.innerHTML = renderStepDots(1);
+      dom.dialogActions.innerHTML = `
+        <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
+        <button type="button" class="btn btn--danger" id="reset-next-btn">次へ（1/3）</button>
+      `;
+      document.getElementById('reset-cancel-btn').addEventListener('click', closeFlow);
+      document.getElementById('reset-next-btn').addEventListener('click', () => {
+        step = 2;
+        renderStep();
+      });
+      return;
+    }
+
+    if (step === 2) {
+      dom.dialogTitle.textContent = '家計簿の初期化（確認 2/3）';
+      dom.dialogMessage.textContent =
+        '削除されたデータは二度と元に戻せません。\n必要な場合は、先に「バックアップ・CSV出力」からJSONバックアップを保存してください。';
+      dom.dialogExtra.innerHTML = renderStepDots(2);
+      dom.dialogActions.innerHTML = `
+        <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
+        <button type="button" class="btn btn--danger" id="reset-next-btn">次へ（2/3）</button>
+      `;
+      document.getElementById('reset-cancel-btn').addEventListener('click', closeFlow);
+      document.getElementById('reset-next-btn').addEventListener('click', () => {
+        step = 3;
+        renderStep();
+      });
+      return;
+    }
+
+    if (step === 3) {
+      dom.dialogTitle.textContent = '家計簿の初期化（確認 3/3）';
+      dom.dialogMessage.textContent = `本当に初期化を続行しますか？\n現在保存されている ${txCount.toLocaleString('ja-JP')} 件の記録とカテゴリ設定がすべて消去され、最初の状態に戻ります。`;
+      dom.dialogExtra.innerHTML = renderStepDots(3);
+      dom.dialogActions.innerHTML = `
+        <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
+        <button type="button" class="btn btn--danger" id="reset-next-btn">次へ（3/3）</button>
+      `;
+      document.getElementById('reset-cancel-btn').addEventListener('click', closeFlow);
+      document.getElementById('reset-next-btn').addEventListener('click', () => {
+        step = 4;
+        renderStep();
+      });
+      return;
+    }
+
+    // ステップ4：特定のランダムアルファベット列を入力（コピーボタン付き）
+    dom.dialogTitle.textContent = '最終確認：確認用文字列を入力';
+    dom.dialogMessage.textContent =
+      '初期化を実行するには、以下のアルファベット列をそのまま入力してください。';
+    dom.dialogExtra.innerHTML = `
+      ${renderStepDots(4)}
+      <div class="reset-code-box">
+        <code id="reset-target-code" class="reset-code-text">${escapeHtml(confirmCode)}</code>
+        <button type="button" class="reset-copy-btn" id="reset-copy-btn" aria-label="確認用文字列をコピー">
+          ${renderUiIcon('copy', 'reset-copy-btn__svg')}
+          <span id="reset-copy-label">コピー</span>
+        </button>
+      </div>
+      <div class="reset-input-wrap">
+        <label class="sr-only" for="reset-confirm-input">確認用アルファベット列</label>
+        <input
+          type="text"
+          id="reset-confirm-input"
+          class="text-input reset-confirm-input"
+          placeholder="上の文字列を入力"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+        >
+        <p id="reset-input-error" class="field-error" role="alert"></p>
+      </div>
+    `;
+    dom.dialogActions.innerHTML = `
+      <button type="button" class="btn btn--secondary" id="reset-cancel-btn">キャンセル</button>
+      <button type="button" class="btn btn--danger" id="reset-execute-btn" disabled>初期化する</button>
+    `;
+
+    const copyBtn = document.getElementById('reset-copy-btn');
+    const copyLabel = document.getElementById('reset-copy-label');
+    const inputEl = document.getElementById('reset-confirm-input');
+    const errorEl = document.getElementById('reset-input-error');
+    const execBtn = document.getElementById('reset-execute-btn');
+
+    document.getElementById('reset-cancel-btn').addEventListener('click', closeFlow);
+
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyTextToClipboard(confirmCode);
+      if (ok) {
+        copyBtn.classList.add('is-copied');
+        copyLabel.textContent = 'コピー済';
+        showToast('確認用文字列をコピーしました', 'info', 2000);
+        if (copyTimer) clearTimeout(copyTimer);
+        copyTimer = window.setTimeout(() => {
+          copyBtn.classList.remove('is-copied');
+          copyLabel.textContent = 'コピー';
+        }, 2000);
+      } else {
+        showToast('コピーに失敗しました。手動で入力してください。', 'error');
+      }
+    });
+
+    inputEl.addEventListener('input', () => {
+      const val = inputEl.value;
+      const matched = val === confirmCode;
+      execBtn.disabled = !matched;
+      if (!val || matched) {
+        errorEl.textContent = '';
+      } else {
+        errorEl.textContent = '文字列が一致しません（大文字・小文字を区別します）';
+      }
+    });
+
+    execBtn.addEventListener('click', async () => {
+      if (inputEl.value !== confirmCode) return;
+      execBtn.disabled = true;
+      execBtn.textContent = '初期化中...';
+      try {
+        await resetAllData();
+        clearLastBackupAt();
+        await reloadMemoryState();
+        state.extraFolderYears.clear();
+        state.csvExportRange = 'all';
+        state.monthSelectedCategoryId = null;
+        state.annualSelectedMonth = null;
+        state.annualSelectedCategoryId = null;
+        closeFlow();
+        renderCurrentRoute('none');
+        showToast('家計簿を初期化しました', 'success');
+      } catch (err) {
+        console.error(err);
+        execBtn.disabled = false;
+        execBtn.textContent = '初期化する';
+        showToast('初期化に失敗しました。もう一度お試しください。', 'error');
+      }
+    });
+
+    requestAnimationFrame(() => {
+      inputEl.focus();
+    });
+  };
+
+  renderStep();
+  dom.dialogOverlay.hidden = false;
+  requestAnimationFrame(() => {
+    dom.dialogOverlay.classList.add('is-open');
+  });
 }
 
 function showToast(message, variant = 'info', durationMs = 3000) {

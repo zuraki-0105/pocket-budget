@@ -42,6 +42,17 @@ export function setLastBackupAt(isoString) {
 }
 
 /**
+ * 最終JSONバックアップ日時を localStorage から削除（初期化時用）
+ */
+export function clearLastBackupAt() {
+  try {
+    localStorage.removeItem(LAST_BACKUP_STORAGE_KEY);
+  } catch {
+    // ストレージ制限環境では無音スキップ
+  }
+}
+
+/**
  * バックアップJSON文字列を生成
  */
 export function buildBackupJson(categories, transactions) {

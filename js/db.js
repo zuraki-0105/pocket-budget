@@ -337,3 +337,30 @@ export async function restoreAllData(categories, transactions) {
     throw err;
   }
 }
+
+/**
+ * 家計簿の全データを初期化（全明細削除＋カテゴリを初期シードへ戻す）
+ * 単一の IndexedDB readwrite トランザクションで原子的に実行する
+ */
+export async function resetAllData() {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+
+  try {
+    txStore.clear();
+    catStore.clear();
+    for (const cat of getInitialSeedCategories()) {
+      catStore.put(cat);
+    }
+    await transactionToPromise(tx);
+  } catch (err) {
+    try {
+      tx.abort();
+    } catch {
+      // 既に中断済みの場合は無視
+    }
+    throw err;
+  }
+}
