@@ -1,0 +1,388 @@
+/**
+ * JSONバックアップ（エクスポート・厳格バリデーション復元）
+ * および RFC 4180 準拠・BOM付きUTF-8 CSVエクスポート
+ */
+
+import { SYSTEM_CATEGORY_IDS } from './db.js';
+import { hasIconId } from './icons.js';
+import {
+  MAX_AMOUNT,
+  MAX_CATEGORY_NAME_LENGTH,
+  MAX_MEMO_LENGTH,
+  MIN_AMOUNT,
+  getFiscalYear,
+  getTodayString,
+  isValidHexColor,
+  parseDateString,
+} from './utils.js';
+
+export const BACKUP_SCHEMA_VERSION = 1;
+export const LAST_BACKUP_STORAGE_KEY = 'kakeibo_last_backup_at';
+
+/**
+ * 最終JSONバックアップ日時を localStorage から取得
+ */
+export function getLastBackupAt() {
+  try {
+    return localStorage.getItem(LAST_BACKUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 最終JSONバックアップ日時を localStorage へ保存
+ */
+export function setLastBackupAt(isoString) {
+  try {
+    localStorage.setItem(LAST_BACKUP_STORAGE_KEY, isoString);
+  } catch {
+    // ストレージ制限環境では無音スキップ
+  }
+}
+
+/**
+ * バックアップJSON文字列を生成
+ */
+export function buildBackupJson(categories, transactions) {
+  const payload = {
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    categories,
+    transactions,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * JSONバックアップファイルをダウンロードし、最終バックアップ日時を更新する
+ */
+export function downloadBackupJson(categories, transactions) {
+  const json = buildBackupJson(categories, transactions);
+  const filename = `kakeibo_backup_${getTodayString()}.json`;
+  triggerBlobDownload(
+    new Blob([json], { type: 'application/json;charset=utf-8' }),
+    filename
+  );
+  const nowIso = new Date().toISOString();
+  setLastBackupAt(nowIso);
+  return { filename, exportedAt: nowIso };
+}
+
+/**
+ * JSONバックアップファイルの厳格なバリデーション
+ * 不正時は具体的なエラーメッセージを返し、既存データには一切触れない
+ * @param {string} jsonText
+ * @returns {{ ok: true, categories: Array, transactions: Array } | { ok: false, error: string }}
+ */
+export function validateBackupJson(jsonText) {
+  if (typeof jsonText !== 'string' || !jsonText.trim()) {
+    return { ok: false, error: 'ファイルが空です。有効なJSONファイルを選択してください。' };
+  }
+
+  let data;
+  try {
+    data = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: 'JSONの形式が壊れています。正しいバックアップファイルか確認してください。' };
+  }
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { ok: false, error: 'バックアップデータのルート形式が不正です。' };
+  }
+
+  if (data.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      error: `未対応のバックアップバージョンです（schemaVersion: ${String(data.schemaVersion)}）。`,
+    };
+  }
+
+  if (!Array.isArray(data.categories)) {
+    return { ok: false, error: 'カテゴリデータ（categories）が見つからないか配列ではありません。' };
+  }
+
+  if (!Array.isArray(data.transactions)) {
+    return { ok: false, error: '明細データ（transactions）が見つからないか配列ではありません。' };
+  }
+
+  // カテゴリ検証
+  const categoryMap = new Map();
+  const normalizedCategories = [];
+
+  for (let i = 0; i < data.categories.length; i += 1) {
+    const c = data.categories[i];
+    const label = `カテゴリ[${i + 1}]`;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) {
+      return { ok: false, error: `${label}の形式が不正です。` };
+    }
+    if (typeof c.id !== 'string' || !c.id.trim()) {
+      return { ok: false, error: `${label}のidが不正です。` };
+    }
+    if (categoryMap.has(c.id)) {
+      return { ok: false, error: `カテゴリID「${c.id}」が重複しています。` };
+    }
+    if (typeof c.name !== 'string') {
+      return { ok: false, error: `${label}の名称が不正です。` };
+    }
+    const trimmedName = c.name.trim();
+    if (!trimmedName || trimmedName.length > MAX_CATEGORY_NAME_LENGTH) {
+      return {
+        ok: false,
+        error: `${label}の名称は1〜${MAX_CATEGORY_NAME_LENGTH}文字である必要があります。`,
+      };
+    }
+    if (c.type !== 'expense' && c.type !== 'income') {
+      return { ok: false, error: `${label}の種別（type）が不正です。` };
+    }
+    if (!isValidHexColor(c.color)) {
+      return {
+        ok: false,
+        error: `${label}の色（${String(c.color)}）が #RRGGBB 形式ではありません。`,
+      };
+    }
+    if (typeof c.iconId !== 'string' || !hasIconId(c.iconId)) {
+      return {
+        ok: false,
+        error: `${label}のアイコンID（${String(c.iconId)}）が無効です。`,
+      };
+    }
+    if (typeof c.order !== 'number' || !Number.isFinite(c.order)) {
+      return { ok: false, error: `${label}の表示順（order）が数値ではありません。` };
+    }
+    if (typeof c.isSystem !== 'boolean') {
+      return { ok: false, error: `${label}のisSystemフラグが真偽値ではありません。` };
+    }
+
+    const cleanCat = {
+      id: c.id,
+      name: trimmedName,
+      type: c.type,
+      color: c.color.toUpperCase(),
+      iconId: c.iconId,
+      order: c.order,
+      isSystem: c.isSystem,
+    };
+    categoryMap.set(cleanCat.id, cleanCat);
+    normalizedCategories.push(cleanCat);
+  }
+
+  // システム固定カテゴリの存在確認
+  const sysExp = categoryMap.get(SYSTEM_CATEGORY_IDS.expense);
+  if (!sysExp || sysExp.type !== 'expense' || !sysExp.isSystem) {
+    return {
+      ok: false,
+      error: '必須のシステムカテゴリ（支出・未分類: uncategorized_expense）が不足または不正です。',
+    };
+  }
+  const sysInc = categoryMap.get(SYSTEM_CATEGORY_IDS.income);
+  if (!sysInc || sysInc.type !== 'income' || !sysInc.isSystem) {
+    return {
+      ok: false,
+      error: '必須のシステムカテゴリ（収入・未分類: uncategorized_income）が不足または不正です。',
+    };
+  }
+
+  // トランザクション検証
+  const txIdSet = new Set();
+  const normalizedTransactions = [];
+
+  for (let i = 0; i < data.transactions.length; i += 1) {
+    const t = data.transactions[i];
+    const label = `記録[${i + 1}]`;
+    if (!t || typeof t !== 'object' || Array.isArray(t)) {
+      return { ok: false, error: `${label}の形式が不正です。` };
+    }
+    if (typeof t.id !== 'string' || !t.id.trim()) {
+      return { ok: false, error: `${label}のidが不正です。` };
+    }
+    if (txIdSet.has(t.id)) {
+      return { ok: false, error: `記録ID「${t.id}」が重複しています。` };
+    }
+    if (t.type !== 'expense' && t.type !== 'income') {
+      return { ok: false, error: `${label}の種別（type）が不正です。` };
+    }
+    if (
+      typeof t.amount !== 'number' ||
+      !Number.isInteger(t.amount) ||
+      t.amount < MIN_AMOUNT ||
+      t.amount > MAX_AMOUNT
+    ) {
+      return {
+        ok: false,
+        error: `${label}の金額（${String(t.amount)}）は1〜999,999,999の整数である必要があります。`,
+      };
+    }
+    if (typeof t.categoryId !== 'string' || !categoryMap.has(t.categoryId)) {
+      return {
+        ok: false,
+        error: `${label}が参照するカテゴリID（${String(t.categoryId)}）が存在しません。`,
+      };
+    }
+    const referencedCat = categoryMap.get(t.categoryId);
+    if (referencedCat.type !== t.type) {
+      return {
+        ok: false,
+        error: `${label}の種別と参照先カテゴリの種別が一致しません。`,
+      };
+    }
+    const parsedDate = parseDateString(t.date);
+    if (!parsedDate) {
+      return {
+        ok: false,
+        error: `${label}の日付（${String(t.date)}）が有効な YYYY-MM-DD 形式ではありません。`,
+      };
+    }
+    const expectedYM = t.date.slice(0, 7);
+    if (typeof t.yearMonth !== 'string' || t.yearMonth !== expectedYM) {
+      return {
+        ok: false,
+        error: `${label}のyearMonth（${String(t.yearMonth)}）が日付と一致しません。`,
+      };
+    }
+    const expectedFY = getFiscalYear(parsedDate.year, parsedDate.month);
+    if (
+      typeof t.fiscalYear !== 'number' ||
+      !Number.isInteger(t.fiscalYear) ||
+      t.fiscalYear !== expectedFY
+    ) {
+      return {
+        ok: false,
+        error: `${label}の年度（fiscalYear）が日付と一致しません。`,
+      };
+    }
+    if (t.memo !== undefined && typeof t.memo !== 'string') {
+      return { ok: false, error: `${label}のメモが文字列ではありません。` };
+    }
+    const memo = (t.memo ?? '').trim();
+    if (memo.length > MAX_MEMO_LENGTH) {
+      return {
+        ok: false,
+        error: `${label}のメモが${MAX_MEMO_LENGTH}文字を超えています。`,
+      };
+    }
+    if (
+      typeof t.createdAt !== 'number' ||
+      !Number.isFinite(t.createdAt) ||
+      t.createdAt < 0
+    ) {
+      return { ok: false, error: `${label}のcreatedAtが不正です。` };
+    }
+    if (
+      typeof t.updatedAt !== 'number' ||
+      !Number.isFinite(t.updatedAt) ||
+      t.updatedAt < 0
+    ) {
+      return { ok: false, error: `${label}のupdatedAtが不正です。` };
+    }
+
+    txIdSet.add(t.id);
+    normalizedTransactions.push({
+      id: t.id,
+      type: t.type,
+      amount: t.amount,
+      categoryId: t.categoryId,
+      date: t.date,
+      yearMonth: expectedYM,
+      fiscalYear: expectedFY,
+      memo,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+    });
+  }
+
+  return {
+    ok: true,
+    categories: normalizedCategories,
+    transactions: normalizedTransactions,
+  };
+}
+
+/**
+ * RFC 4180 準拠のCSVフィールドエスケープ
+ */
+export function escapeCsvField(value) {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * CSV本文を生成（UTF-8 BOMは呼び出し側またはBlob生成時に付与）
+ * カラム: 日付,年度,月,種別,カテゴリ名,金額,メモ
+ * ソート: 日付昇順、同日内 createdAt 昇順
+ * @param {Array} transactions
+ * @param {Array} categories
+ * @param {number | 'all'} fiscalYearFilter
+ */
+export function buildCsvContent(transactions, categories, fiscalYearFilter = 'all') {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+
+  const filtered =
+    fiscalYearFilter === 'all'
+      ? [...transactions]
+      : transactions.filter((t) => t.fiscalYear === Number(fiscalYearFilter));
+
+  filtered.sort((a, b) => {
+    const dateDiff = a.date.localeCompare(b.date);
+    if (dateDiff !== 0) return dateDiff;
+    return a.createdAt - b.createdAt;
+  });
+
+  const rows = ['日付,年度,月,種別,カテゴリ名,金額,メモ'];
+
+  for (const tx of filtered) {
+    const parsed = parseDateString(tx.date);
+    const monthNum = parsed ? parsed.month : Number(tx.date.slice(5, 7));
+    const typeLabel = tx.type === 'expense' ? '支出' : '収入';
+    const catName = catMap.get(tx.categoryId)?.name ?? '未分類';
+
+    const fields = [
+      tx.date,
+      `${tx.fiscalYear}`,
+      `${monthNum}`,
+      typeLabel,
+      catName,
+      `${tx.amount}`,
+      tx.memo ?? '',
+    ].map(escapeCsvField);
+
+    rows.push(fields.join(','));
+  }
+
+  return `\uFEFF${rows.join('\r\n')}\r\n`;
+}
+
+/**
+ * CSVファイルをダウンロード
+ */
+export function downloadCsv(transactions, categories, fiscalYearFilter = 'all') {
+  const csvWithBom = buildCsvContent(transactions, categories, fiscalYearFilter);
+  const today = getTodayString();
+  const filename =
+    fiscalYearFilter === 'all'
+      ? `kakeibo_all_${today}.csv`
+      : `kakeibo_FY${fiscalYearFilter}_${today}.csv`;
+
+  triggerBlobDownload(
+    new Blob([csvWithBom], { type: 'text/csv;charset=utf-8;' }),
+    filename
+  );
+  return { filename };
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(() => {
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, 1500);
+}

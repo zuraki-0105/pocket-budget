@@ -1,0 +1,339 @@
+/**
+ * IndexedDB データアクセス層（PersonalKakeiboDB v1）
+ * - すべてのデータを端末ローカルに保存
+ * - カテゴリ削除時の「未分類」一括移行およびJSON復元は単一の readwrite トランザクションで原子的に実行
+ */
+
+const DB_NAME = 'PersonalKakeiboDB';
+const DB_VERSION = 1;
+
+export const STORE_CATEGORIES = 'categories';
+export const STORE_TRANSACTIONS = 'transactions';
+
+export const SYSTEM_CATEGORY_IDS = {
+  expense: 'uncategorized_expense',
+  income: 'uncategorized_income',
+};
+
+export class DbUnavailableError extends Error {
+  constructor(message, cause) {
+    super(message);
+    this.name = 'DbUnavailableError';
+    this.cause = cause;
+  }
+}
+
+/**
+ * QuotaExceededError 判定
+ */
+export function isQuotaExceededError(err) {
+  if (!err) return false;
+  return (
+    err.name === 'QuotaExceededError' ||
+    err.code === 22 ||
+    err.code === 1014 ||
+    (err.cause && isQuotaExceededError(err.cause))
+  );
+}
+
+/**
+ * 初回起動時の初期カテゴリ定義（個人情報を含まない一般的なカテゴリのみ）
+ */
+export function getInitialSeedCategories() {
+  return [
+    // 支出カテゴリ
+    { id: 'cat_exp_food', name: '食費', type: 'expense', color: '#FF6B6B', iconId: 'utensils', order: 1, isSystem: false },
+    { id: 'cat_exp_transport', name: '交通費', type: 'expense', color: '#3B82F6', iconId: 'train', order: 2, isSystem: false },
+    { id: 'cat_exp_daily', name: '日用品', type: 'expense', color: '#F59E0B', iconId: 'shopping-bag', order: 3, isSystem: false },
+    { id: 'cat_exp_housing', name: '住居', type: 'expense', color: '#8B5CF6', iconId: 'home', order: 4, isSystem: false },
+    { id: 'cat_exp_utilities', name: '水道光熱', type: 'expense', color: '#06B6D4', iconId: 'bolt', order: 5, isSystem: false },
+    { id: 'cat_exp_telecom', name: '通信', type: 'expense', color: '#2563EB', iconId: 'wifi', order: 6, isSystem: false },
+    { id: 'cat_exp_entertainment', name: '娯楽', type: 'expense', color: '#EC4899', iconId: 'film', order: 7, isSystem: false },
+    { id: 'cat_exp_clothes', name: '衣服', type: 'expense', color: '#A855F7', iconId: 'shirt', order: 8, isSystem: false },
+    { id: 'cat_exp_medical', name: '医療', type: 'expense', color: '#EF4444', iconId: 'heart-pulse', order: 9, isSystem: false },
+    { id: SYSTEM_CATEGORY_IDS.expense, name: '未分類', type: 'expense', color: '#64748B', iconId: 'tag', order: 9999, isSystem: true },
+    // 収入カテゴリ
+    { id: 'cat_inc_salary', name: '給与', type: 'income', color: '#10B981', iconId: 'briefcase', order: 1, isSystem: false },
+    { id: 'cat_inc_bonus', name: '賞与', type: 'income', color: '#0EA5E9', iconId: 'gift', order: 2, isSystem: false },
+    { id: 'cat_inc_side', name: '副業', type: 'income', color: '#F59E0B', iconId: 'laptop', order: 3, isSystem: false },
+    { id: SYSTEM_CATEGORY_IDS.income, name: '未分類', type: 'income', color: '#64748B', iconId: 'tag', order: 9999, isSystem: true },
+  ];
+}
+
+let dbPromise = null;
+
+function requestToPromise(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
+  });
+}
+
+function transactionToPromise(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+  });
+}
+
+/**
+ * データベースを開く（初回起動時はスキーマ構築とシード投入を行う）
+ * @returns {Promise<IDBDatabase>}
+ */
+export async function initDatabase() {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = (async () => {
+    if (typeof indexedDB === 'undefined') {
+      throw new DbUnavailableError('このブラウザ環境ではIndexedDBが利用できません。');
+    }
+
+    const db = await new Promise((resolve, reject) => {
+      let openRequest;
+      try {
+        openRequest = indexedDB.open(DB_NAME, DB_VERSION);
+      } catch (err) {
+        reject(new DbUnavailableError('データベースの初期化に失敗しました。', err));
+        return;
+      }
+
+      openRequest.onupgradeneeded = (event) => {
+        const database = event.target.result;
+        const tx = event.target.transaction;
+
+        // categories ストア（既存レコードを消さず安全にスキーマ追加）
+        let catStore;
+        if (!database.objectStoreNames.contains(STORE_CATEGORIES)) {
+          catStore = database.createObjectStore(STORE_CATEGORIES, { keyPath: 'id' });
+        } else {
+          catStore = tx.objectStore(STORE_CATEGORIES);
+        }
+        if (!catStore.indexNames.contains('type')) {
+          catStore.createIndex('type', 'type', { unique: false });
+        }
+        if (!catStore.indexNames.contains('order')) {
+          catStore.createIndex('order', 'order', { unique: false });
+        }
+
+        // transactions ストア
+        let txStore;
+        if (!database.objectStoreNames.contains(STORE_TRANSACTIONS)) {
+          txStore = database.createObjectStore(STORE_TRANSACTIONS, { keyPath: 'id' });
+        } else {
+          txStore = tx.objectStore(STORE_TRANSACTIONS);
+        }
+        if (!txStore.indexNames.contains('date')) {
+          txStore.createIndex('date', 'date', { unique: false });
+        }
+        if (!txStore.indexNames.contains('yearMonth')) {
+          txStore.createIndex('yearMonth', 'yearMonth', { unique: false });
+        }
+        if (!txStore.indexNames.contains('fiscalYear')) {
+          txStore.createIndex('fiscalYear', 'fiscalYear', { unique: false });
+        }
+        if (!txStore.indexNames.contains('categoryId')) {
+          txStore.createIndex('categoryId', 'categoryId', { unique: false });
+        }
+        if (!txStore.indexNames.contains('type')) {
+          txStore.createIndex('type', 'type', { unique: false });
+        }
+      };
+
+      openRequest.onsuccess = () => resolve(openRequest.result);
+      openRequest.onerror = () => {
+        reject(
+          new DbUnavailableError(
+            'ローカルデータベースを開けませんでした。プライベートブラウジング等の制限を確認してください。',
+            openRequest.error
+          )
+        );
+      };
+      openRequest.onblocked = () => {
+        reject(
+          new DbUnavailableError(
+            '別のタブでデータベースが使用中のため更新できませんでした。他のタブを閉じて再読み込みしてください。'
+          )
+        );
+      };
+    });
+
+    await seedInitialCategoriesIfEmpty(db);
+    return db;
+  })();
+
+  try {
+    return await dbPromise;
+  } catch (err) {
+    dbPromise = null;
+    throw err;
+  }
+}
+
+async function seedInitialCategoriesIfEmpty(db) {
+  const countTx = db.transaction(STORE_CATEGORIES, 'readonly');
+  const count = await requestToPromise(countTx.objectStore(STORE_CATEGORIES).count());
+  if (count > 0) return;
+
+  const writeTx = db.transaction(STORE_CATEGORIES, 'readwrite');
+  const store = writeTx.objectStore(STORE_CATEGORIES);
+  for (const cat of getInitialSeedCategories()) {
+    store.put(cat);
+  }
+  await transactionToPromise(writeTx);
+}
+
+/**
+ * 全カテゴリ取得
+ */
+export async function getAllCategories() {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_CATEGORIES, 'readonly');
+  const rows = await requestToPromise(tx.objectStore(STORE_CATEGORIES).getAll());
+  return rows.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ja'));
+}
+
+/**
+ * 全トランザクション取得
+ */
+export async function getAllTransactions() {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readonly');
+  return requestToPromise(tx.objectStore(STORE_TRANSACTIONS).getAll());
+}
+
+/**
+ * トランザクション保存（新規・更新）
+ */
+export async function putTransaction(record) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  tx.objectStore(STORE_TRANSACTIONS).put(record);
+  await transactionToPromise(tx);
+  return record;
+}
+
+/**
+ * トランザクション削除
+ */
+export async function removeTransaction(id) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  tx.objectStore(STORE_TRANSACTIONS).delete(id);
+  await transactionToPromise(tx);
+}
+
+/**
+ * カテゴリ保存（新規・更新）
+ */
+export async function putCategory(category) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_CATEGORIES, 'readwrite');
+  tx.objectStore(STORE_CATEGORIES).put(category);
+  await transactionToPromise(tx);
+  return category;
+}
+
+/**
+ * 複数カテゴリの順序等を単一トランザクションで一括更新
+ */
+export async function putCategoriesBatch(categories) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_CATEGORIES, 'readwrite');
+  const store = tx.objectStore(STORE_CATEGORIES);
+  for (const cat of categories) {
+    store.put(cat);
+  }
+  await transactionToPromise(tx);
+}
+
+/**
+ * 指定カテゴリに紐付くトランザクション件数を取得
+ */
+export async function countTransactionsByCategory(categoryId) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readonly');
+  const index = tx.objectStore(STORE_TRANSACTIONS).index('categoryId');
+  return requestToPromise(index.count(categoryId));
+}
+
+/**
+ * カテゴリを削除し、紐付くトランザクションを同種別の「未分類」へ
+ * 単一の IndexedDB readwrite トランザクション内で一括移行する
+ */
+export async function deleteCategoryAndReassign(categoryId) {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+
+  const category = await requestToPromise(catStore.get(categoryId));
+  if (!category) {
+    tx.abort();
+    throw new Error('削除対象のカテゴリが見つかりません。');
+  }
+  if (category.isSystem) {
+    tx.abort();
+    throw new Error('システム固定の「未分類」カテゴリは削除できません。');
+  }
+
+  const fallbackId = SYSTEM_CATEGORY_IDS[category.type];
+  const fallbackCat = await requestToPromise(catStore.get(fallbackId));
+  if (!fallbackCat) {
+    tx.abort();
+    throw new Error('移行先の「未分類」カテゴリが見つかりません。');
+  }
+
+  const index = txStore.index('categoryId');
+  const linkedTransactions = await requestToPromise(index.getAll(categoryId));
+  const now = Date.now();
+
+  for (const item of linkedTransactions) {
+    txStore.put({
+      ...item,
+      categoryId: fallbackId,
+      updatedAt: now,
+    });
+  }
+
+  catStore.delete(categoryId);
+  await transactionToPromise(tx);
+
+  return {
+    deletedCategory: category,
+    reassignedCount: linkedTransactions.length,
+    fallbackCategoryId: fallbackId,
+  };
+}
+
+/**
+ * JSONバックアップからの完全復元を単一の IndexedDB readwrite トランザクションで原子的に実行する
+ * （clear() → 全件 put()、失敗時は自動ロールバック）
+ */
+export async function restoreAllData(categories, transactions) {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+
+  try {
+    catStore.clear();
+    txStore.clear();
+
+    for (const cat of categories) {
+      catStore.put(cat);
+    }
+    for (const record of transactions) {
+      txStore.put(record);
+    }
+
+    await transactionToPromise(tx);
+  } catch (err) {
+    try {
+      tx.abort();
+    } catch {
+      // 既に中断済みの場合は無視
+    }
+    throw err;
+  }
+}
