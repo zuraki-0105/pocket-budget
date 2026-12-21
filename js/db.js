@@ -248,20 +248,72 @@ export async function putCategoriesBatch(categories) {
 }
 
 /**
- * 指定カテゴリに紐付くトランザクション件数を取得
+ * 指定カテゴリに紐付くアクティブなトランザクション件数を取得
  */
 export async function countTransactionsByCategory(categoryId) {
   const db = await initDatabase();
   const tx = db.transaction(STORE_TRANSACTIONS, 'readonly');
   const index = tx.objectStore(STORE_TRANSACTIONS).index('categoryId');
-  return requestToPromise(index.count(categoryId));
+  const rows = await requestToPromise(index.getAll(categoryId));
+  return rows.filter((item) => !item.deletedAt).length;
 }
 
 /**
- * カテゴリを削除し、紐付くトランザクションを同種別の「未分類」へ
- * 単一の IndexedDB readwrite トランザクション内で一括移行する
+ * トランザクションをゴミ箱へ移動（ソフトデリート）
  */
-export async function deleteCategoryAndReassign(categoryId) {
+export async function moveTransactionToTrash(id) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_TRANSACTIONS);
+  const item = await requestToPromise(store.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('対象の記録が見つかりません。');
+  }
+  const now = Date.now();
+  const updated = { ...item, deletedAt: now, updatedAt: now };
+  store.put(updated);
+  await transactionToPromise(tx);
+  return updated;
+}
+
+/**
+ * ゴミ箱のトランザクションを復元（参照カテゴリが未存在またはゴミ箱中なら未分類へ安全に移行）
+ */
+export async function restoreTransactionFromTrash(id) {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+
+  const item = await requestToPromise(txStore.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('復元対象の記録が見つかりません。');
+  }
+
+  const cat = await requestToPromise(catStore.get(item.categoryId));
+  const fallbackId = SYSTEM_CATEGORY_IDS[item.type];
+  const next = { ...item, updatedAt: Date.now() };
+  delete next.deletedAt;
+
+  if (!cat || cat.deletedAt || cat.type !== item.type) {
+    if (cat && cat.deletedAt && cat.type === item.type) {
+      next.previousCategoryId = cat.id;
+    }
+    next.categoryId = fallbackId;
+  }
+
+  txStore.put(next);
+  await transactionToPromise(tx);
+  return next;
+}
+
+/**
+ * カテゴリをゴミ箱へ移動し、紐付くトランザクションを同種別の「未分類」へ
+ * 単一の IndexedDB readwrite トランザクション内で一括移行する（復元用に元カテゴリIDを保持）
+ */
+export async function moveCategoryToTrash(categoryId) {
   const db = await initDatabase();
   const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
   const catStore = tx.objectStore(STORE_CATEGORIES);
@@ -287,23 +339,160 @@ export async function deleteCategoryAndReassign(categoryId) {
   const index = txStore.index('categoryId');
   const linkedTransactions = await requestToPromise(index.getAll(categoryId));
   const now = Date.now();
+  let activeReassignedCount = 0;
 
   for (const item of linkedTransactions) {
+    if (!item.deletedAt) activeReassignedCount += 1;
     txStore.put({
       ...item,
       categoryId: fallbackId,
+      previousCategoryId: categoryId,
       updatedAt: now,
     });
   }
 
-  catStore.delete(categoryId);
+  catStore.put({
+    ...category,
+    deletedAt: now,
+  });
   await transactionToPromise(tx);
 
   return {
-    deletedCategory: category,
-    reassignedCount: linkedTransactions.length,
+    trashedCategory: category,
+    reassignedCount: activeReassignedCount,
     fallbackCategoryId: fallbackId,
   };
+}
+
+/**
+ * ゴミ箱のカテゴリを復元し、一時的に未分類へ移していた記録も元のカテゴリへ戻す
+ */
+export async function restoreCategoryFromTrash(categoryId) {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+
+  const category = await requestToPromise(catStore.get(categoryId));
+  if (!category) {
+    tx.abort();
+    throw new Error('復元対象のカテゴリが見つかりません。');
+  }
+
+  const restoredCat = { ...category };
+  delete restoredCat.deletedAt;
+  catStore.put(restoredCat);
+
+  const fallbackId = SYSTEM_CATEGORY_IDS[category.type];
+  const allTxs = await requestToPromise(txStore.getAll());
+  const now = Date.now();
+  let restoredTxCount = 0;
+
+  for (const item of allTxs) {
+    if (
+      item.previousCategoryId === categoryId &&
+      item.categoryId === fallbackId &&
+      item.type === category.type
+    ) {
+      const updated = {
+        ...item,
+        categoryId,
+        updatedAt: now,
+      };
+      delete updated.previousCategoryId;
+      txStore.put(updated);
+      if (!item.deletedAt) restoredTxCount += 1;
+    }
+  }
+
+  await transactionToPromise(tx);
+  return { category: restoredCat, restoredTxCount };
+}
+
+/**
+ * カテゴリを完全削除する（単一の IndexedDB readwrite トランザクション）
+ */
+export async function permanentlyDeleteCategory(categoryId) {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+
+  const category = await requestToPromise(catStore.get(categoryId));
+  if (!category) {
+    tx.abort();
+    throw new Error('完全削除対象のカテゴリが見つかりません。');
+  }
+  if (category.isSystem) {
+    tx.abort();
+    throw new Error('システム固定の「未分類」カテゴリは削除できません。');
+  }
+
+  const fallbackId = SYSTEM_CATEGORY_IDS[category.type];
+  const allTxs = await requestToPromise(txStore.getAll());
+  const now = Date.now();
+
+  for (const item of allTxs) {
+    if (item.categoryId === categoryId || item.previousCategoryId === categoryId) {
+      const updated = { ...item, updatedAt: now };
+      if (updated.categoryId === categoryId) {
+        updated.categoryId = fallbackId;
+      }
+      if (updated.previousCategoryId === categoryId) {
+        delete updated.previousCategoryId;
+      }
+      txStore.put(updated);
+    }
+  }
+
+  catStore.delete(categoryId);
+  await transactionToPromise(tx);
+}
+
+/**
+ * ゴミ箱内の全アイテム（明細・カテゴリ）を完全に削除する
+ */
+export async function emptyTrashAll() {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+
+  const [allCats, allTxs] = await Promise.all([
+    requestToPromise(catStore.getAll()),
+    requestToPromise(txStore.getAll()),
+  ]);
+
+  const trashedCatIds = new Set();
+  for (const c of allCats) {
+    if (c.deletedAt && !c.isSystem) {
+      trashedCatIds.add(c.id);
+      catStore.delete(c.id);
+    }
+  }
+
+  const now = Date.now();
+  for (const item of allTxs) {
+    if (item.deletedAt) {
+      txStore.delete(item.id);
+    } else if (
+      item.previousCategoryId &&
+      trashedCatIds.has(item.previousCategoryId)
+    ) {
+      const cleaned = { ...item, updatedAt: now };
+      delete cleaned.previousCategoryId;
+      txStore.put(cleaned);
+    }
+  }
+
+  await transactionToPromise(tx);
+}
+
+/**
+ * 後方互換エイリアス（カテゴリ削除＋未分類移行）
+ */
+export async function deleteCategoryAndReassign(categoryId) {
+  return moveCategoryToTrash(categoryId);
 }
 
 /**

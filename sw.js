@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v7';
+const CACHE_NAME = 'kakeibo-shell-v8';
 
 const APP_SHELL_ASSETS = [
   './',

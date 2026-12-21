@@ -11,17 +11,22 @@ import {
   DbUnavailableError,
   SYSTEM_CATEGORY_IDS,
   countTransactionsByCategory,
-  deleteCategoryAndReassign,
+  emptyTrashAll,
   getAllCategories,
   getAllTransactions,
   initDatabase,
   isQuotaExceededError,
+  moveCategoryToTrash,
+  moveTransactionToTrash,
+  permanentlyDeleteCategory,
   putCategoriesBatch,
   putCategory,
   putTransaction,
   removeTransaction,
   resetAllData,
   restoreAllData,
+  restoreCategoryFromTrash,
+  restoreTransactionFromTrash,
 } from './db.js';
 import {
   clearLastBackupAt,
@@ -70,13 +75,23 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '1.3.1',
+    version: '1.4.0',
     date: '2026-12-22',
     tag: '最新',
+    title: 'ゴミ箱機能を追加',
+    items: [
+      '設定の「管理・データ」にゴミ箱を追加',
+      '削除した明細・カテゴリをゴミ箱へ移動し、タブ別に復元・完全削除に対応',
+    ],
+  },
+  {
+    version: '1.3.1',
+    date: '2026-12-22',
+    tag: '',
     title: 'ガイド固定表示・履歴タブ化・設定に更新ボタンを追加',
     items: [
       '使い方ガイド上部のもくじチップをスクロール時も上部に薄く固定表示',
@@ -153,8 +168,12 @@ const COLOR_PALETTE_ROWS = [
 ];
 
 const state = {
+  allCategories: [],
+  allTransactions: [],
   categories: [],
   transactions: [],
+  trashedCategories: [],
+  trashedTransactions: [],
   route: null,
   prevRoute: null,
   monthChartType: 'expense',
@@ -164,6 +183,7 @@ const state = {
   annualChartType: 'expense',
   annualSelectedCategoryId: null,
   categoryManageType: 'expense',
+  trashTab: 'transactions',
   extraFolderYears: new Set(),
   lastViewedAnnualFY: getTodayParts().fiscalYear,
   csvExportRange: 'all',
@@ -247,8 +267,23 @@ async function reloadMemoryState() {
     getAllCategories(),
     getAllTransactions(),
   ]);
-  state.categories = sortCategories(categories);
-  state.transactions = transactions;
+  state.allCategories = sortCategories(categories);
+  state.allTransactions = transactions;
+  syncDerivedLists();
+}
+
+function syncDerivedLists() {
+  state.categories = sortCategories(
+    state.allCategories.filter((c) => !c.deletedAt)
+  );
+  state.trashedCategories = state.allCategories
+    .filter((c) => Boolean(c.deletedAt))
+    .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+
+  state.transactions = state.allTransactions.filter((t) => !t.deletedAt);
+  state.trashedTransactions = state.allTransactions
+    .filter((t) => Boolean(t.deletedAt))
+    .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
 }
 
 function sortCategories(categories) {
@@ -466,6 +501,10 @@ function parseHashRoute(hashStr) {
     return { view: 'changelog' };
   }
 
+  if (clean === '/settings/trash' || clean === '/settings/trash/') {
+    return { view: 'trash' };
+  }
+
   return null;
 }
 
@@ -492,7 +531,13 @@ function getTransitionKind(prev, next) {
   if (prev.view === 'folders' && next.view === 'folderYear') return 'slide-forward';
   if (prev.view === 'folderYear' && next.view === 'folders') return 'slide-back';
   if (prev.view === 'folderYear' && next.view === 'month') return 'slide-forward';
-  const settingsSubViews = new Set(['categories', 'backup', 'guide', 'changelog']);
+  const settingsSubViews = new Set([
+    'categories',
+    'backup',
+    'trash',
+    'guide',
+    'changelog',
+  ]);
   if (prev.view === 'settings' && settingsSubViews.has(next.view)) {
     return 'slide-forward';
   }
@@ -578,6 +623,9 @@ function renderCurrentRoute(transition = 'none') {
     case 'changelog':
       renderChangelogView();
       break;
+    case 'trash':
+      renderTrashView();
+      break;
   }
 
   applyViewTransition(transition);
@@ -636,6 +684,7 @@ function renderBottomNav() {
         activeView === 'settings' ||
         activeView === 'categories' ||
         activeView === 'backup' ||
+        activeView === 'trash' ||
         activeView === 'guide' ||
         activeView === 'changelog',
     },
@@ -1527,6 +1576,14 @@ function renderSettingsView() {
     ? `最終保存: ${formatDateTimeLabel(lastBackupIso)}`
     : '最終保存: まだありません';
 
+  const trashedTxCount = state.trashedTransactions.length;
+  const trashedCatCount = state.trashedCategories.length;
+  const trashedTotal = trashedTxCount + trashedCatCount;
+  const trashSubText =
+    trashedTotal > 0
+      ? `明細 ${trashedTxCount}件・カテゴリ ${trashedCatCount}件`
+      : 'ゴミ箱は空です';
+
   dom.main.innerHTML = `
     <div class="page-container">
       ${
@@ -1570,6 +1627,18 @@ function renderSettingsView() {
                 ${shouldRecommendBackup ? '<span class="badge-pill badge-pill--warn">推奨</span>' : ''}
               </span>
               <span class="settings-row__sub tabular-nums">${escapeHtml(backupSubText)}</span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+
+          <button type="button" class="settings-row" id="open-trash-btn">
+            <span class="settings-row__icon settings-row__icon--rose">${renderUiIcon('trash', 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label-row">
+                <span class="settings-row__label">ゴミ箱</span>
+                ${trashedTotal > 0 ? `<span class="badge-pill badge-pill--muted tabular-nums">${trashedTotal}件</span>` : ''}
+              </span>
+              <span class="settings-row__sub tabular-nums">${escapeHtml(trashSubText)}</span>
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>
@@ -1618,17 +1687,16 @@ function renderSettingsView() {
         </div>
       </section>
 
-      <!-- 危険な操作（家計簿の初期化） -->
-      <section class="settings-section settings-section--danger">
-        <h2 class="settings-section__title settings-section__title--danger">危険な操作</h2>
-        <div class="card danger-card">
+      <!-- 家計簿の初期化（まがまがしいオーラ枠・見出し表記なし） -->
+      <section class="settings-section settings-section--danger" aria-label="家計簿の初期化">
+        <div class="card danger-card danger-card--ominous">
           <div class="danger-card__body">
             <p class="danger-card__title">家計簿を初期化する</p>
             <p class="danger-card__desc">
               すべての収支記録とカテゴリ設定を削除し、アプリを最初の状態に戻します。この操作は元に戻せません。
             </p>
           </div>
-          <button type="button" class="btn btn--danger-outline btn--full" id="open-reset-btn">
+          <button type="button" class="btn btn--danger-outline btn--full danger-card__btn" id="open-reset-btn">
             ${renderUiIcon('trash', 'btn__svg')}
             <span>家計簿を初期化する</span>
           </button>
@@ -1646,6 +1714,9 @@ function renderSettingsView() {
   });
   document.getElementById('open-backup-btn').addEventListener('click', () => {
     navigateTo('#/settings/backup');
+  });
+  document.getElementById('open-trash-btn').addEventListener('click', () => {
+    navigateTo('#/settings/trash');
   });
   document.getElementById('open-guide-btn').addEventListener('click', () => {
     navigateTo('#/settings/guide');
@@ -1819,7 +1890,10 @@ function renderBackupView() {
 
   document.getElementById('export-json-btn').addEventListener('click', () => {
     try {
-      const { filename } = downloadBackupJson(state.categories, state.transactions);
+      const { filename } = downloadBackupJson(
+        state.allCategories,
+        state.allTransactions
+      );
       showToast(`${filename} を保存しました`, 'success');
       renderBackupView();
     } catch (err) {
@@ -2205,6 +2279,312 @@ function renderChangelogView() {
   });
 }
 
+function renderTrashView() {
+  const txList = state.trashedTransactions;
+  const catList = state.trashedCategories;
+  const totalCount = txList.length + catList.length;
+  const activeTab = state.trashTab;
+
+  dom.header.innerHTML = `
+    <div class="header-bar header-bar--sub">
+      <button type="button" class="back-btn" id="trash-back-btn">
+        ${renderUiIcon('chevronLeft', 'back-btn__svg')}
+        <span>設定</span>
+      </button>
+      <h1 class="header-title">ゴミ箱</h1>
+      ${
+        totalCount > 0
+          ? '<button type="button" class="header-text-btn header-text-btn--danger" id="trash-empty-btn">空にする</button>'
+          : '<span class="header-spacer" aria-hidden="true"></span>'
+      }
+    </div>
+  `;
+
+  document.getElementById('trash-back-btn').addEventListener('click', () => {
+    navigateTo('#/settings');
+  });
+
+  const emptyBtn = document.getElementById('trash-empty-btn');
+  if (emptyBtn) {
+    emptyBtn.addEventListener('click', handleEmptyTrashAll);
+  }
+
+  const allCatMap = new Map(state.allCategories.map((c) => [c.id, c]));
+
+  let listHtml = '';
+  if (activeTab === 'transactions') {
+    if (txList.length === 0) {
+      listHtml = `
+        <div class="card empty-state-card">
+          <p class="empty-state-card__text">ゴミ箱に明細はありません。</p>
+        </div>
+      `;
+    } else {
+      listHtml = `
+        <div class="card card--list">
+          ${txList
+            .map((tx) => {
+              const cat =
+                allCatMap.get(tx.categoryId) ||
+                allCatMap.get(SYSTEM_CATEGORY_IDS[tx.type]);
+              const color = cat ? cat.color : '#64748B';
+              const iconId = cat ? cat.iconId : 'tag';
+              const catName = cat ? cat.name : '未分類';
+              const amountClass =
+                tx.type === 'income' ? 'is-income' : 'is-expense';
+              const amountPrefix = tx.type === 'income' ? '+' : '-';
+              const deletedLabel = formatDateTimeLabel(
+                new Date(tx.deletedAt).toISOString()
+              );
+
+              return `
+                <div class="trash-item" data-trash-tx="${escapeHtml(tx.id)}">
+                  <div class="trash-item__top">
+                    <span
+                      class="cat-badge"
+                      style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
+                    >
+                      ${renderCategoryIcon(iconId, 'cat-badge__svg')}
+                    </span>
+                    <div class="trash-item__body">
+                      <div class="trash-item__title-row">
+                        <span class="trash-item__title">${escapeHtml(catName)}</span>
+                        <span class="trash-item__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
+                      </div>
+                      <span class="trash-item__sub tabular-nums">
+                        ${escapeHtml(tx.date)}${tx.memo ? `・${escapeHtml(tx.memo)}` : ''}
+                      </span>
+                      <span class="trash-item__meta tabular-nums">削除: ${escapeHtml(deletedLabel)}</span>
+                    </div>
+                  </div>
+                  <div class="trash-item__actions">
+                    <button
+                      type="button"
+                      class="btn btn--secondary trash-action-btn"
+                      data-restore-tx="${escapeHtml(tx.id)}"
+                    >復元</button>
+                    <button
+                      type="button"
+                      class="btn btn--danger-outline trash-action-btn"
+                      data-purge-tx="${escapeHtml(tx.id)}"
+                    >完全削除</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    }
+  } else if (catList.length === 0) {
+    listHtml = `
+      <div class="card empty-state-card">
+        <p class="empty-state-card__text">ゴミ箱にカテゴリはありません。</p>
+      </div>
+    `;
+  } else {
+    listHtml = `
+      <div class="card card--list">
+        ${catList
+          .map((cat) => {
+            const typeLabel = cat.type === 'expense' ? '支出' : '収入';
+            const deletedLabel = formatDateTimeLabel(
+              new Date(cat.deletedAt).toISOString()
+            );
+            return `
+              <div class="trash-item" data-trash-cat="${escapeHtml(cat.id)}">
+                <div class="trash-item__top">
+                  <span
+                    class="cat-badge"
+                    style="background:${hexToRgba(cat.color, 0.16)}; color:${escapeHtml(cat.color)}"
+                  >
+                    ${renderCategoryIcon(cat.iconId, 'cat-badge__svg')}
+                  </span>
+                  <div class="trash-item__body">
+                    <div class="trash-item__title-row">
+                      <span class="trash-item__title">${escapeHtml(cat.name)}</span>
+                      <span class="badge-pill badge-pill--muted">${typeLabel}</span>
+                    </div>
+                    <span class="trash-item__meta tabular-nums">
+                      <span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>
+                      ${escapeHtml(cat.color)}・削除: ${escapeHtml(deletedLabel)}
+                    </span>
+                  </div>
+                </div>
+                <div class="trash-item__actions">
+                  <button
+                    type="button"
+                    class="btn btn--secondary trash-action-btn"
+                    data-restore-cat="${escapeHtml(cat.id)}"
+                  >復元</button>
+                  <button
+                    type="button"
+                    class="btn btn--danger-outline trash-action-btn"
+                    data-purge-cat="${escapeHtml(cat.id)}"
+                  >完全削除</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  dom.main.innerHTML = `
+    <div class="page-container">
+      <div class="segmented segmented--full" role="tablist" aria-label="ゴミ箱の種別切替">
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${activeTab === 'transactions'}"
+          class="segmented__btn ${activeTab === 'transactions' ? 'is-active' : ''}"
+          data-trash-tab="transactions"
+        >明細 (${txList.length})</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${activeTab === 'categories'}"
+          class="segmented__btn ${activeTab === 'categories' ? 'is-active' : ''}"
+          data-trash-tab="categories"
+        >カテゴリ (${catList.length})</button>
+      </div>
+
+      ${listHtml}
+
+      <p class="settings-help settings-help--page">
+        ゴミ箱内のアイテムは復元または完全削除できます。カテゴリを復元すると、一時的に「未分類」へ移っていた記録も元のカテゴリへ戻ります。
+      </p>
+    </div>
+  `;
+
+  dom.main.querySelectorAll('[data-trash-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-trash-tab');
+      if (next !== state.trashTab) {
+        state.trashTab = next;
+        renderTrashView();
+      }
+    });
+  });
+
+  dom.main.querySelectorAll('[data-restore-tx]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      handleRestoreTransaction(btn.getAttribute('data-restore-tx'))
+    );
+  });
+
+  dom.main.querySelectorAll('[data-purge-tx]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      handlePurgeTransaction(btn.getAttribute('data-purge-tx'))
+    );
+  });
+
+  dom.main.querySelectorAll('[data-restore-cat]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      handleRestoreCategory(btn.getAttribute('data-restore-cat'))
+    );
+  });
+
+  dom.main.querySelectorAll('[data-purge-cat]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      handlePurgeCategory(btn.getAttribute('data-purge-cat'))
+    );
+  });
+}
+
+async function handleRestoreTransaction(txId) {
+  try {
+    await restoreTransactionFromTrash(txId);
+    await reloadMemoryState();
+    renderTrashView();
+    showToast('記録を復元しました', 'success');
+  } catch (err) {
+    console.error(err);
+    showToast('記録の復元に失敗しました。', 'error');
+  }
+}
+
+async function handlePurgeTransaction(txId) {
+  const confirmed = await showConfirmDialog({
+    title: '記録を完全に削除',
+    message: 'この記録を完全に削除しますか？\nこの操作は元に戻せません。',
+    confirmLabel: '完全に削除',
+    destructive: true,
+  });
+  if (!confirmed) return;
+
+  try {
+    await removeTransaction(txId);
+    await reloadMemoryState();
+    renderTrashView();
+    showToast('記録を完全に削除しました', 'success');
+  } catch (err) {
+    console.error(err);
+    showToast('完全削除に失敗しました。', 'error');
+  }
+}
+
+async function handleRestoreCategory(catId) {
+  try {
+    const res = await restoreCategoryFromTrash(catId);
+    await reloadMemoryState();
+    renderTrashView();
+    showToast(
+      res.restoredTxCount > 0
+        ? `カテゴリを復元しました（${res.restoredTxCount}件の記録も戻しました）`
+        : 'カテゴリを復元しました',
+      'success'
+    );
+  } catch (err) {
+    console.error(err);
+    showToast('カテゴリの復元に失敗しました。', 'error');
+  }
+}
+
+async function handlePurgeCategory(catId) {
+  const cat = state.trashedCategories.find((c) => c.id === catId);
+  const confirmed = await showConfirmDialog({
+    title: 'カテゴリを完全に削除',
+    message: `カテゴリ「${cat ? cat.name : ''}」を完全に削除しますか？\nこの操作は元に戻せません。`,
+    confirmLabel: '完全に削除',
+    destructive: true,
+  });
+  if (!confirmed) return;
+
+  try {
+    await permanentlyDeleteCategory(catId);
+    await reloadMemoryState();
+    renderTrashView();
+    showToast('カテゴリを完全に削除しました', 'success');
+  } catch (err) {
+    console.error(err);
+    showToast('完全削除に失敗しました。', 'error');
+  }
+}
+
+async function handleEmptyTrashAll() {
+  const total =
+    state.trashedTransactions.length + state.trashedCategories.length;
+  const confirmed = await showConfirmDialog({
+    title: 'ゴミ箱を空にする',
+    message: `ゴミ箱内の ${total} 件をすべて完全に削除しますか？\nこの操作は元に戻せません。`,
+    confirmLabel: 'すべて完全削除',
+    destructive: true,
+  });
+  if (!confirmed) return;
+
+  try {
+    await emptyTrashAll();
+    await reloadMemoryState();
+    renderTrashView();
+    showToast('ゴミ箱を空にしました', 'success');
+  } catch (err) {
+    console.error(err);
+    showToast('ゴミ箱の削除に失敗しました。', 'error');
+  }
+}
+
 async function handleJsonImportFile(file) {
   let text;
   try {
@@ -2423,20 +2803,22 @@ async function handleMoveCategory(categoryId, direction) {
   reordered.splice(swapIdx, 0, moved);
 
   const updatedSameType = reordered.map((c, i) => ({ ...c, order: i + 1 }));
-  const snapshot = state.categories;
+  const snapshot = state.allCategories;
 
   // 楽観的更新
   const updatedMap = new Map(updatedSameType.map((c) => [c.id, c]));
-  state.categories = sortCategories(
-    state.categories.map((c) => updatedMap.get(c.id) || c)
+  state.allCategories = sortCategories(
+    state.allCategories.map((c) => updatedMap.get(c.id) || c)
   );
+  syncDerivedLists();
   renderCategoriesView();
 
   try {
     await putCategoriesBatch(updatedSameType);
   } catch (err) {
     console.error(err);
-    state.categories = snapshot;
+    state.allCategories = snapshot;
+    syncDerivedLists();
     renderCategoriesView();
     showToast('並び替えの保存に失敗しました。', 'error');
   }
@@ -2455,47 +2837,52 @@ async function handleDeleteCategory(categoryId) {
 
   const message =
     linkedCount > 0
-      ? `このカテゴリには ${linkedCount} 件の記録があります。削除するとすべて『未分類』へ移動されます。削除しますか？`
-      : `カテゴリ「${target.name}」を削除しますか？`;
+      ? `このカテゴリには ${linkedCount} 件の記録があります。ゴミ箱へ移動すると一時的に『未分類』へ移動されます（復元すると元に戻ります）。ゴミ箱へ移動しますか？`
+      : `カテゴリ「${target.name}」をゴミ箱に移動しますか？\n設定の「ゴミ箱」からいつでも復元できます。`;
 
   const confirmed = await showConfirmDialog({
-    title: 'カテゴリを削除',
+    title: 'カテゴリをゴミ箱へ移動',
     message,
-    confirmLabel: '削除する',
+    confirmLabel: 'ゴミ箱へ移動',
     destructive: true,
   });
 
   if (!confirmed) return;
 
-  const prevCategories = state.categories;
-  const prevTransactions = state.transactions;
+  const prevAllCategories = state.allCategories;
+  const prevAllTransactions = state.allTransactions;
   const fallbackId = SYSTEM_CATEGORY_IDS[target.type];
+  const now = Date.now();
 
-  // 楽観的更新
-  state.categories = state.categories.filter((c) => c.id !== categoryId);
-  state.transactions = state.transactions.map((t) =>
+  // 楽観的更新（ゴミ箱へ移動＋紐付き記録を一時的に未分類へ）
+  state.allCategories = state.allCategories.map((c) =>
+    c.id === categoryId ? { ...c, deletedAt: now } : c
+  );
+  state.allTransactions = state.allTransactions.map((t) =>
     t.categoryId === categoryId
-      ? { ...t, categoryId: fallbackId, updatedAt: Date.now() }
+      ? { ...t, categoryId: fallbackId, previousCategoryId: categoryId, updatedAt: now }
       : t
   );
+  syncDerivedLists();
   renderCategoriesView();
 
   try {
-    const res = await deleteCategoryAndReassign(categoryId);
+    const res = await moveCategoryToTrash(categoryId);
     await reloadMemoryState();
     renderCategoriesView();
     showToast(
       res.reassignedCount > 0
-        ? `削除しました（${res.reassignedCount}件を未分類へ移動）`
-        : 'カテゴリを削除しました',
+        ? `ゴミ箱に移動しました（${res.reassignedCount}件を未分類へ移動）`
+        : 'カテゴリをゴミ箱に移動しました',
       'success'
     );
   } catch (err) {
     console.error(err);
-    state.categories = prevCategories;
-    state.transactions = prevTransactions;
+    state.allCategories = prevAllCategories;
+    state.allTransactions = prevAllTransactions;
+    syncDerivedLists();
     renderCategoriesView();
-    showToast('カテゴリの削除に失敗しました。', 'error');
+    showToast('ゴミ箱への移動に失敗しました。', 'error');
   }
 }
 
@@ -2813,14 +3200,15 @@ async function handleSaveTransaction(form) {
   };
 
   // 楽観的更新
-  const snapshot = state.transactions;
+  const snapshot = state.allTransactions;
   if (form.isEdit) {
-    state.transactions = state.transactions.map((t) =>
+    state.allTransactions = state.allTransactions.map((t) =>
       t.id === record.id ? record : t
     );
   } else {
-    state.transactions = [record, ...state.transactions];
+    state.allTransactions = [record, ...state.allTransactions];
   }
+  syncDerivedLists();
 
   const viewingYM = state.route?.view === 'month' ? state.route.yearMonth : null;
   closeBottomSheet();
@@ -2837,7 +3225,8 @@ async function handleSaveTransaction(form) {
   } catch (err) {
     console.error(err);
     // 失敗時はロールバック
-    state.transactions = snapshot;
+    state.allTransactions = snapshot;
+    syncDerivedLists();
     renderCurrentRoute('none');
     if (isQuotaExceededError(err)) {
       showQuotaErrorToast();
@@ -2849,27 +3238,32 @@ async function handleSaveTransaction(form) {
 
 async function handleDeleteTransaction(txId) {
   const confirmed = await showConfirmDialog({
-    title: '記録を削除',
-    message: 'この記録を削除しますか？この操作は取り消せません。',
-    confirmLabel: '削除する',
+    title: 'ゴミ箱へ移動',
+    message: 'この記録をゴミ箱に移動しますか？\n設定の「ゴミ箱」からいつでも復元できます。',
+    confirmLabel: 'ゴミ箱へ移動',
     destructive: true,
   });
   if (!confirmed) return;
 
-  const snapshot = state.transactions;
-  state.transactions = state.transactions.filter((t) => t.id !== txId);
+  const snapshot = state.allTransactions;
+  const now = Date.now();
+  state.allTransactions = state.allTransactions.map((t) =>
+    t.id === txId ? { ...t, deletedAt: now, updatedAt: now } : t
+  );
+  syncDerivedLists();
 
   closeBottomSheet();
   renderCurrentRoute('none');
-  showToast('記録を削除しました', 'success');
+  showToast('記録をゴミ箱に移動しました', 'success');
 
   try {
-    await removeTransaction(txId);
+    await moveTransactionToTrash(txId);
   } catch (err) {
     console.error(err);
-    state.transactions = snapshot;
+    state.allTransactions = snapshot;
+    syncDerivedLists();
     renderCurrentRoute('none');
-    showToast('削除に失敗しました。', 'error');
+    showToast('ゴミ箱への移動に失敗しました。', 'error');
   }
 }
 
@@ -3231,14 +3625,15 @@ async function handleSaveCategory(form) {
     isSystem: form.isSystem,
   };
 
-  const snapshot = state.categories;
+  const snapshot = state.allCategories;
   if (form.isEdit) {
-    state.categories = sortCategories(
-      state.categories.map((c) => (c.id === category.id ? category : c))
+    state.allCategories = sortCategories(
+      state.allCategories.map((c) => (c.id === category.id ? category : c))
     );
   } else {
-    state.categories = sortCategories([...state.categories, category]);
+    state.allCategories = sortCategories([...state.allCategories, category]);
   }
+  syncDerivedLists();
 
   closeBottomSheet();
   renderCategoriesView();
@@ -3251,7 +3646,8 @@ async function handleSaveCategory(form) {
     await putCategory(category);
   } catch (err) {
     console.error(err);
-    state.categories = snapshot;
+    state.allCategories = snapshot;
+    syncDerivedLists();
     renderCategoriesView();
     if (isQuotaExceededError(err)) {
       showQuotaErrorToast();

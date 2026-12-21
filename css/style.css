@@ -346,6 +346,10 @@ ul {
   transform: scale(0.96);
 }
 
+.header-text-btn--danger {
+  color: var(--danger);
+}
+
 .icon-btn.is-spinning .icon-btn__svg {
   animation: spinRefresh 650ms linear infinite;
 }
@@ -1619,6 +1623,11 @@ ul {
   color: #6D28D9;
 }
 
+.settings-row__icon--rose {
+  background: rgba(220, 38, 38, 0.11);
+  color: #DC2626;
+}
+
 .settings-row__svg {
   width: 21px;
   height: 21px;
@@ -1746,11 +1755,7 @@ ul {
 }
 
 .settings-section--danger {
-  margin-top: 10px;
-}
-
-.settings-section__title--danger {
-  color: var(--danger);
+  margin-top: 14px;
 }
 
 .danger-card {
@@ -1762,6 +1767,74 @@ ul {
   gap: 12px;
 }
 
+/* まがまがしいオーラを放つ初期化カード枠 */
+.danger-card--ominous {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+  border: 2px solid #991B1B;
+  background: linear-gradient(165deg, #FFF6F6 0%, #FFE7EC 58%, #F6E2EE 100%);
+  box-shadow:
+    0 0 0 1px rgba(127, 29, 29, 0.35),
+    0 0 18px rgba(185, 28, 28, 0.42),
+    0 0 36px rgba(88, 28, 135, 0.24),
+    inset 0 0 22px rgba(185, 28, 28, 0.14);
+  animation: ominousCardGlow 3.2s ease-in-out infinite;
+}
+
+.danger-card--ominous::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  z-index: -1;
+  border-radius: calc(var(--radius-lg) + 7px);
+  background: linear-gradient(
+    130deg,
+    rgba(127, 29, 29, 0.72),
+    rgba(220, 38, 38, 0.65),
+    rgba(88, 28, 135, 0.62),
+    rgba(153, 27, 27, 0.75),
+    rgba(190, 18, 60, 0.6)
+  );
+  background-size: 240% 240%;
+  filter: blur(11px);
+  opacity: 0.78;
+  pointer-events: none;
+  animation: ominousAuraDrift 4.8s ease-in-out infinite;
+}
+
+@keyframes ominousAuraDrift {
+  0%,
+  100% {
+    opacity: 0.68;
+    transform: scale(0.99);
+    background-position: 0% 50%;
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.015);
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes ominousCardGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(127, 29, 29, 0.35),
+      0 0 16px rgba(185, 28, 28, 0.38),
+      0 0 32px rgba(88, 28, 135, 0.2),
+      inset 0 0 18px rgba(185, 28, 28, 0.12);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(127, 29, 29, 0.55),
+      0 0 24px rgba(220, 38, 38, 0.52),
+      0 0 46px rgba(88, 28, 135, 0.32),
+      inset 0 0 26px rgba(185, 28, 28, 0.2);
+  }
+}
+
 .danger-card__body {
   display: flex;
   flex-direction: column;
@@ -1770,16 +1843,105 @@ ul {
 
 .danger-card__title {
   margin: 0;
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--danger);
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #991B1B;
 }
 
 .danger-card__desc {
   margin: 0;
   font-size: 0.8125rem;
   line-height: 1.55;
+  color: #5B2331;
+}
+
+.danger-card__btn {
+  border: 1.5px solid rgba(185, 28, 28, 0.38);
+  background: rgba(255, 255, 255, 0.86);
+  color: #B91C1C;
+  font-weight: 700;
+}
+
+/* ゴミ箱リスト */
+.trash-item {
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+}
+
+.trash-item + .trash-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.trash-item__top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.trash-item__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trash-item__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trash-item__title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-item__amount {
+  font-size: 0.98rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.trash-item__sub {
+  font-size: 0.8125rem;
   color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-item__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.trash-item__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.trash-action-btn {
+  min-height: 44px;
+  font-size: 0.875rem;
 }
 
 /* 使い方ガイド（ビジュアルカード・図解・上部薄めスティッキーもくじ） */

@@ -165,6 +165,19 @@ export function validateBackupJson(jsonText) {
       return { ok: false, error: `${label}のisSystemフラグが真偽値ではありません。` };
     }
 
+    if (c.deletedAt !== undefined) {
+      if (
+        typeof c.deletedAt !== 'number' ||
+        !Number.isFinite(c.deletedAt) ||
+        c.deletedAt < 0
+      ) {
+        return { ok: false, error: `${label}のdeletedAtが不正です。` };
+      }
+      if (c.isSystem) {
+        return { ok: false, error: 'システム固定カテゴリに削除日時を設定することはできません。' };
+      }
+    }
+
     const cleanCat = {
       id: c.id,
       name: trimmedName,
@@ -174,6 +187,9 @@ export function validateBackupJson(jsonText) {
       order: c.order,
       isSystem: c.isSystem,
     };
+    if (c.deletedAt !== undefined) {
+      cleanCat.deletedAt = c.deletedAt;
+    }
     categoryMap.set(cleanCat.id, cleanCat);
     normalizedCategories.push(cleanCat);
   }
@@ -287,8 +303,24 @@ export function validateBackupJson(jsonText) {
       return { ok: false, error: `${label}のupdatedAtが不正です。` };
     }
 
+    if (t.deletedAt !== undefined) {
+      if (
+        typeof t.deletedAt !== 'number' ||
+        !Number.isFinite(t.deletedAt) ||
+        t.deletedAt < 0
+      ) {
+        return { ok: false, error: `${label}のdeletedAtが不正です。` };
+      }
+    }
+    if (
+      t.previousCategoryId !== undefined &&
+      typeof t.previousCategoryId !== 'string'
+    ) {
+      return { ok: false, error: `${label}のpreviousCategoryIdが不正です。` };
+    }
+
     txIdSet.add(t.id);
-    normalizedTransactions.push({
+    const cleanTx = {
       id: t.id,
       type: t.type,
       amount: t.amount,
@@ -299,7 +331,14 @@ export function validateBackupJson(jsonText) {
       memo,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
-    });
+    };
+    if (t.deletedAt !== undefined) {
+      cleanTx.deletedAt = t.deletedAt;
+    }
+    if (t.previousCategoryId !== undefined) {
+      cleanTx.previousCategoryId = t.previousCategoryId;
+    }
+    normalizedTransactions.push(cleanTx);
   }
 
   return {
@@ -331,10 +370,11 @@ export function escapeCsvField(value) {
 export function buildCsvContent(transactions, categories, fiscalYearFilter = 'all') {
   const catMap = new Map(categories.map((c) => [c.id, c]));
 
+  const activeTxs = transactions.filter((t) => !t.deletedAt);
   const filtered =
     fiscalYearFilter === 'all'
-      ? [...transactions]
-      : transactions.filter((t) => t.fiscalYear === Number(fiscalYearFilter));
+      ? [...activeTxs]
+      : activeTxs.filter((t) => t.fiscalYear === Number(fiscalYearFilter));
 
   filtered.sort((a, b) => {
     const dateDiff = a.date.localeCompare(b.date);
