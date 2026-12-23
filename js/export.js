@@ -16,7 +16,8 @@ import {
   parseDateString,
 } from './utils.js';
 
-export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_SCHEMA_VERSION = 2;
+export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2]);
 export const LAST_BACKUP_STORAGE_KEY = 'kakeibo_last_backup_at';
 
 /**
@@ -55,12 +56,13 @@ export function clearLastBackupAt() {
 /**
  * バックアップJSON文字列を生成
  */
-export function buildBackupJson(categories, transactions) {
+export function buildBackupJson(categories, transactions, templates = []) {
   const payload = {
     schemaVersion: BACKUP_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     categories,
     transactions,
+    templates,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -68,8 +70,8 @@ export function buildBackupJson(categories, transactions) {
 /**
  * JSONバックアップファイルをダウンロードし、最終バックアップ日時を更新する
  */
-export function downloadBackupJson(categories, transactions) {
-  const json = buildBackupJson(categories, transactions);
+export function downloadBackupJson(categories, transactions, templates = []) {
+  const json = buildBackupJson(categories, transactions, templates);
   const filename = `kakeibo_backup_${getTodayString()}.json`;
   triggerBlobDownload(
     new Blob([json], { type: 'application/json;charset=utf-8' }),
@@ -102,7 +104,7 @@ export function validateBackupJson(jsonText) {
     return { ok: false, error: 'バックアップデータのルート形式が不正です。' };
   }
 
-  if (data.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+  if (!SUPPORTED_BACKUP_SCHEMA_VERSIONS.has(data.schemaVersion)) {
     return {
       ok: false,
       error: `未対応のバックアップバージョンです（schemaVersion: ${String(data.schemaVersion)}）。`,
@@ -312,6 +314,18 @@ export function validateBackupJson(jsonText) {
         return { ok: false, error: `${label}のdeletedAtが不正です。` };
       }
     }
+    if (t.historyDeletedAt !== undefined) {
+      if (
+        typeof t.historyDeletedAt !== 'number' ||
+        !Number.isFinite(t.historyDeletedAt) ||
+        t.historyDeletedAt < 0
+      ) {
+        return { ok: false, error: `${label}のhistoryDeletedAtが不正です。` };
+      }
+    }
+    if (t.flagged !== undefined && typeof t.flagged !== 'boolean') {
+      return { ok: false, error: `${label}のflaggedが真偽値ではありません。` };
+    }
     if (
       t.previousCategoryId !== undefined &&
       typeof t.previousCategoryId !== 'string'
@@ -332,8 +346,14 @@ export function validateBackupJson(jsonText) {
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
     };
+    if (t.flagged === true) {
+      cleanTx.flagged = true;
+    }
     if (t.deletedAt !== undefined) {
       cleanTx.deletedAt = t.deletedAt;
+    }
+    if (t.historyDeletedAt !== undefined) {
+      cleanTx.historyDeletedAt = t.historyDeletedAt;
     }
     if (t.previousCategoryId !== undefined) {
       cleanTx.previousCategoryId = t.previousCategoryId;
@@ -341,10 +361,117 @@ export function validateBackupJson(jsonText) {
     normalizedTransactions.push(cleanTx);
   }
 
+  // 定型明細検証（v1バックアップでは未定義のため空配列扱い）
+  const normalizedTemplates = [];
+  if (data.templates !== undefined) {
+    if (!Array.isArray(data.templates)) {
+      return { ok: false, error: '定型明細データ（templates）が配列ではありません。' };
+    }
+    const tplIdSet = new Set();
+    for (let i = 0; i < data.templates.length; i += 1) {
+      const tpl = data.templates[i];
+      const label = `定型明細[${i + 1}]`;
+      if (!tpl || typeof tpl !== 'object' || Array.isArray(tpl)) {
+        return { ok: false, error: `${label}の形式が不正です。` };
+      }
+      if (typeof tpl.id !== 'string' || !tpl.id.trim()) {
+        return { ok: false, error: `${label}のidが不正です。` };
+      }
+      if (tplIdSet.has(tpl.id)) {
+        return { ok: false, error: `定型明細ID「${tpl.id}」が重複しています。` };
+      }
+      if (tpl.type !== 'expense' && tpl.type !== 'income') {
+        return { ok: false, error: `${label}の種別（type）が不正です。` };
+      }
+      if (
+        typeof tpl.amount !== 'number' ||
+        !Number.isInteger(tpl.amount) ||
+        tpl.amount < MIN_AMOUNT ||
+        tpl.amount > MAX_AMOUNT
+      ) {
+        return {
+          ok: false,
+          error: `${label}の金額（${String(tpl.amount)}）は1〜999,999,999の整数である必要があります。`,
+        };
+      }
+      if (typeof tpl.categoryId !== 'string' || !categoryMap.has(tpl.categoryId)) {
+        return {
+          ok: false,
+          error: `${label}が参照するカテゴリID（${String(tpl.categoryId)}）が存在しません。`,
+        };
+      }
+      const refCat = categoryMap.get(tpl.categoryId);
+      if (refCat.type !== tpl.type) {
+        return {
+          ok: false,
+          error: `${label}の種別と参照先カテゴリの種別が一致しません。`,
+        };
+      }
+      if (tpl.memo !== undefined && typeof tpl.memo !== 'string') {
+        return { ok: false, error: `${label}のメモが文字列ではありません。` };
+      }
+      const tplMemo = (tpl.memo ?? '').trim();
+      if (tplMemo.length > MAX_MEMO_LENGTH) {
+        return {
+          ok: false,
+          error: `${label}のメモが${MAX_MEMO_LENGTH}文字を超えています。`,
+        };
+      }
+      if (
+        typeof tpl.createdAt !== 'number' ||
+        !Number.isFinite(tpl.createdAt) ||
+        tpl.createdAt < 0
+      ) {
+        return { ok: false, error: `${label}のcreatedAtが不正です。` };
+      }
+      if (
+        typeof tpl.updatedAt !== 'number' ||
+        !Number.isFinite(tpl.updatedAt) ||
+        tpl.updatedAt < 0
+      ) {
+        return { ok: false, error: `${label}のupdatedAtが不正です。` };
+      }
+      if (tpl.deletedAt !== undefined) {
+        if (
+          typeof tpl.deletedAt !== 'number' ||
+          !Number.isFinite(tpl.deletedAt) ||
+          tpl.deletedAt < 0
+        ) {
+          return { ok: false, error: `${label}のdeletedAtが不正です。` };
+        }
+      }
+      if (
+        tpl.previousCategoryId !== undefined &&
+        typeof tpl.previousCategoryId !== 'string'
+      ) {
+        return { ok: false, error: `${label}のpreviousCategoryIdが不正です。` };
+      }
+
+      tplIdSet.add(tpl.id);
+      const cleanTpl = {
+        id: tpl.id,
+        type: tpl.type,
+        amount: tpl.amount,
+        categoryId: tpl.categoryId,
+        memo: tplMemo,
+        createdAt: tpl.createdAt,
+        updatedAt: tpl.updatedAt,
+      };
+      if (tpl.deletedAt !== undefined) {
+        cleanTpl.deletedAt = tpl.deletedAt;
+      }
+      if (tpl.previousCategoryId !== undefined) {
+        cleanTpl.previousCategoryId = tpl.previousCategoryId;
+      }
+      normalizedTemplates.push(cleanTpl);
+    }
+  }
+
   return {
     ok: true,
     categories: normalizedCategories,
     transactions: normalizedTransactions,
+    templates: normalizedTemplates,
   };
 }
 

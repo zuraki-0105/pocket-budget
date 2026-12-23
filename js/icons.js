@@ -668,6 +668,11 @@ export const UI_ICONS = {
   backup: '<ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6"/><path d="M4.5 12v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/>',
   refresh: '<path d="M21 12a9 9 0 0 1-15.4 6.36L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.4-6.36L21 8"/><path d="M21 3v5h-5"/>',
+  flag: '<path d="M5.5 3.5v17"/><path d="M5.5 4.5h11.5l-2.2 4 2.2 4H5.5"/>',
+  flagFilled: '<path d="M5.5 3.5v17"/><path d="M5.5 4.5h11.5l-2.2 4 2.2 4H5.5Z" fill="currentColor"/>',
+  bookmark: '<path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.5L6 21V4.5Z"/>',
+  bookmarkPlus: '<path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.5L6 21V4.5Z"/><path d="M12 7.5v5"/><path d="M9.5 10h5"/>',
+  filter: '<path d="M3.5 5h17l-6.5 7.5V19l-4-2v-4.5L3.5 5Z"/>',
 };
 
 export const ICON_MAP = new Map(CATEGORY_ICONS.map((item) => [item.id, item]));

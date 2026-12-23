@@ -1,14 +1,16 @@
 /**
- * IndexedDB データアクセス層（PersonalKakeiboDB v1）
+ * IndexedDB データアクセス層（PersonalKakeiboDB v2）
  * - すべてのデータを端末ローカルに保存
  * - カテゴリ削除時の「未分類」一括移行およびJSON復元は単一の readwrite トランザクションで原子的に実行
+ * - v2 で定型明細ストア（templates）を追加
  */
 
 const DB_NAME = 'PersonalKakeiboDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORE_CATEGORIES = 'categories';
 export const STORE_TRANSACTIONS = 'transactions';
+export const STORE_TEMPLATES = 'templates';
 
 export const SYSTEM_CATEGORY_IDS = {
   expense: 'uncategorized_expense',
@@ -138,6 +140,23 @@ export async function initDatabase() {
         if (!txStore.indexNames.contains('type')) {
           txStore.createIndex('type', 'type', { unique: false });
         }
+
+        // templates ストア（v2で追加：日付を持たない定型明細）
+        let tplStore;
+        if (!database.objectStoreNames.contains(STORE_TEMPLATES)) {
+          tplStore = database.createObjectStore(STORE_TEMPLATES, { keyPath: 'id' });
+        } else {
+          tplStore = tx.objectStore(STORE_TEMPLATES);
+        }
+        if (!tplStore.indexNames.contains('type')) {
+          tplStore.createIndex('type', 'type', { unique: false });
+        }
+        if (!tplStore.indexNames.contains('categoryId')) {
+          tplStore.createIndex('categoryId', 'categoryId', { unique: false });
+        }
+        if (!tplStore.indexNames.contains('createdAt')) {
+          tplStore.createIndex('createdAt', 'createdAt', { unique: false });
+        }
       };
 
       openRequest.onsuccess = () => resolve(openRequest.result);
@@ -200,6 +219,129 @@ export async function getAllTransactions() {
   const db = await initDatabase();
   const tx = db.transaction(STORE_TRANSACTIONS, 'readonly');
   return requestToPromise(tx.objectStore(STORE_TRANSACTIONS).getAll());
+}
+
+/**
+ * 全定型明細取得
+ */
+export async function getAllTemplates() {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TEMPLATES, 'readonly');
+  return requestToPromise(tx.objectStore(STORE_TEMPLATES).getAll());
+}
+
+/**
+ * 定型明細保存（新規・更新）
+ */
+export async function putTemplate(template) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TEMPLATES, 'readwrite');
+  tx.objectStore(STORE_TEMPLATES).put(template);
+  await transactionToPromise(tx);
+  return template;
+}
+
+/**
+ * 定型明細を完全削除
+ */
+export async function removeTemplate(id) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TEMPLATES, 'readwrite');
+  tx.objectStore(STORE_TEMPLATES).delete(id);
+  await transactionToPromise(tx);
+}
+
+/**
+ * 定型明細をゴミ箱へ移動（ソフトデリート）
+ */
+export async function moveTemplateToTrash(id) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TEMPLATES, 'readwrite');
+  const store = tx.objectStore(STORE_TEMPLATES);
+  const item = await requestToPromise(store.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('対象の定型明細が見つかりません。');
+  }
+  const now = Date.now();
+  const updated = { ...item, deletedAt: now, updatedAt: now };
+  store.put(updated);
+  await transactionToPromise(tx);
+  return updated;
+}
+
+/**
+ * ゴミ箱の定型明細を復元
+ */
+export async function restoreTemplateFromTrash(id) {
+  const db = await initDatabase();
+  const tx = db.transaction([STORE_CATEGORIES, STORE_TEMPLATES], 'readwrite');
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
+
+  const item = await requestToPromise(tplStore.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('復元対象の定型明細が見つかりません。');
+  }
+
+  const cat = await requestToPromise(catStore.get(item.categoryId));
+  const fallbackId = SYSTEM_CATEGORY_IDS[item.type];
+  const next = { ...item, updatedAt: Date.now() };
+  delete next.deletedAt;
+
+  if (!cat || cat.deletedAt || cat.type !== item.type) {
+    if (cat && cat.deletedAt && cat.type === item.type) {
+      next.previousCategoryId = cat.id;
+    }
+    next.categoryId = fallbackId;
+  }
+
+  tplStore.put(next);
+  await transactionToPromise(tx);
+  return next;
+}
+
+/**
+ * トランザクションのフラグ状態を更新
+ */
+export async function setTransactionFlagged(id, flagged) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_TRANSACTIONS);
+  const item = await requestToPromise(store.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('対象の記録が見つかりません。');
+  }
+  const updated = { ...item, flagged: Boolean(flagged), updatedAt: Date.now() };
+  if (!updated.flagged) delete updated.flagged;
+  store.put(updated);
+  await transactionToPromise(tx);
+  return updated;
+}
+
+/**
+ * トランザクションの履歴表示削除フラグを更新（null で復元）
+ */
+export async function setTransactionHistoryDeleted(id, deletedAt) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_TRANSACTIONS);
+  const item = await requestToPromise(store.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('対象の記録が見つかりません。');
+  }
+  const updated = { ...item, updatedAt: Date.now() };
+  if (deletedAt) {
+    updated.historyDeletedAt = deletedAt;
+  } else {
+    delete updated.historyDeletedAt;
+  }
+  store.put(updated);
+  await transactionToPromise(tx);
+  return updated;
 }
 
 /**
@@ -310,14 +452,18 @@ export async function restoreTransactionFromTrash(id) {
 }
 
 /**
- * カテゴリをゴミ箱へ移動し、紐付くトランザクションを同種別の「未分類」へ
+ * カテゴリをゴミ箱へ移動し、紐付くトランザクション・定型明細を同種別の「未分類」へ
  * 単一の IndexedDB readwrite トランザクション内で一括移行する（復元用に元カテゴリIDを保持）
  */
 export async function moveCategoryToTrash(categoryId) {
   const db = await initDatabase();
-  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const tx = db.transaction(
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES],
+    'readwrite'
+  );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
 
   const category = await requestToPromise(catStore.get(categoryId));
   if (!category) {
@@ -338,6 +484,8 @@ export async function moveCategoryToTrash(categoryId) {
 
   const index = txStore.index('categoryId');
   const linkedTransactions = await requestToPromise(index.getAll(categoryId));
+  const tplIndex = tplStore.index('categoryId');
+  const linkedTemplates = await requestToPromise(tplIndex.getAll(categoryId));
   const now = Date.now();
   let activeReassignedCount = 0;
 
@@ -345,6 +493,15 @@ export async function moveCategoryToTrash(categoryId) {
     if (!item.deletedAt) activeReassignedCount += 1;
     txStore.put({
       ...item,
+      categoryId: fallbackId,
+      previousCategoryId: categoryId,
+      updatedAt: now,
+    });
+  }
+
+  for (const tpl of linkedTemplates) {
+    tplStore.put({
+      ...tpl,
       categoryId: fallbackId,
       previousCategoryId: categoryId,
       updatedAt: now,
@@ -365,13 +522,17 @@ export async function moveCategoryToTrash(categoryId) {
 }
 
 /**
- * ゴミ箱のカテゴリを復元し、一時的に未分類へ移していた記録も元のカテゴリへ戻す
+ * ゴミ箱のカテゴリを復元し、一時的に未分類へ移していた記録・定型明細も元のカテゴリへ戻す
  */
 export async function restoreCategoryFromTrash(categoryId) {
   const db = await initDatabase();
-  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const tx = db.transaction(
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES],
+    'readwrite'
+  );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
 
   const category = await requestToPromise(catStore.get(categoryId));
   if (!category) {
@@ -384,7 +545,10 @@ export async function restoreCategoryFromTrash(categoryId) {
   catStore.put(restoredCat);
 
   const fallbackId = SYSTEM_CATEGORY_IDS[category.type];
-  const allTxs = await requestToPromise(txStore.getAll());
+  const [allTxs, allTpls] = await Promise.all([
+    requestToPromise(txStore.getAll()),
+    requestToPromise(tplStore.getAll()),
+  ]);
   const now = Date.now();
   let restoredTxCount = 0;
 
@@ -405,6 +569,22 @@ export async function restoreCategoryFromTrash(categoryId) {
     }
   }
 
+  for (const tpl of allTpls) {
+    if (
+      tpl.previousCategoryId === categoryId &&
+      tpl.categoryId === fallbackId &&
+      tpl.type === category.type
+    ) {
+      const updated = {
+        ...tpl,
+        categoryId,
+        updatedAt: now,
+      };
+      delete updated.previousCategoryId;
+      tplStore.put(updated);
+    }
+  }
+
   await transactionToPromise(tx);
   return { category: restoredCat, restoredTxCount };
 }
@@ -414,9 +594,13 @@ export async function restoreCategoryFromTrash(categoryId) {
  */
 export async function permanentlyDeleteCategory(categoryId) {
   const db = await initDatabase();
-  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const tx = db.transaction(
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES],
+    'readwrite'
+  );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
 
   const category = await requestToPromise(catStore.get(categoryId));
   if (!category) {
@@ -429,7 +613,10 @@ export async function permanentlyDeleteCategory(categoryId) {
   }
 
   const fallbackId = SYSTEM_CATEGORY_IDS[category.type];
-  const allTxs = await requestToPromise(txStore.getAll());
+  const [allTxs, allTpls] = await Promise.all([
+    requestToPromise(txStore.getAll()),
+    requestToPromise(tplStore.getAll()),
+  ]);
   const now = Date.now();
 
   for (const item of allTxs) {
@@ -442,6 +629,19 @@ export async function permanentlyDeleteCategory(categoryId) {
         delete updated.previousCategoryId;
       }
       txStore.put(updated);
+    }
+  }
+
+  for (const tpl of allTpls) {
+    if (tpl.categoryId === categoryId || tpl.previousCategoryId === categoryId) {
+      const updated = { ...tpl, updatedAt: now };
+      if (updated.categoryId === categoryId) {
+        updated.categoryId = fallbackId;
+      }
+      if (updated.previousCategoryId === categoryId) {
+        delete updated.previousCategoryId;
+      }
+      tplStore.put(updated);
     }
   }
 
@@ -473,17 +673,22 @@ export async function moveFiscalYearTransactionsToTrash(fiscalYear) {
 }
 
 /**
- * ゴミ箱内の全アイテム（明細・カテゴリ）を完全に削除する
+ * ゴミ箱内の全アイテム（明細・カテゴリ・定型明細）を完全に削除する
  */
 export async function emptyTrashAll() {
   const db = await initDatabase();
-  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const tx = db.transaction(
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES],
+    'readwrite'
+  );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
 
-  const [allCats, allTxs] = await Promise.all([
+  const [allCats, allTxs, allTpls] = await Promise.all([
     requestToPromise(catStore.getAll()),
     requestToPromise(txStore.getAll()),
+    requestToPromise(tplStore.getAll()),
   ]);
 
   const trashedCatIds = new Set();
@@ -508,6 +713,19 @@ export async function emptyTrashAll() {
     }
   }
 
+  for (const tpl of allTpls) {
+    if (tpl.deletedAt) {
+      tplStore.delete(tpl.id);
+    } else if (
+      tpl.previousCategoryId &&
+      trashedCatIds.has(tpl.previousCategoryId)
+    ) {
+      const cleaned = { ...tpl, updatedAt: now };
+      delete cleaned.previousCategoryId;
+      tplStore.put(cleaned);
+    }
+  }
+
   await transactionToPromise(tx);
 }
 
@@ -522,21 +740,29 @@ export async function deleteCategoryAndReassign(categoryId) {
  * JSONバックアップからの完全復元を単一の IndexedDB readwrite トランザクションで原子的に実行する
  * （clear() → 全件 put()、失敗時は自動ロールバック）
  */
-export async function restoreAllData(categories, transactions) {
+export async function restoreAllData(categories, transactions, templates = []) {
   const db = await initDatabase();
-  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const tx = db.transaction(
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES],
+    'readwrite'
+  );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
 
   try {
     catStore.clear();
     txStore.clear();
+    tplStore.clear();
 
     for (const cat of categories) {
       catStore.put(cat);
     }
     for (const record of transactions) {
       txStore.put(record);
+    }
+    for (const tpl of templates) {
+      tplStore.put(tpl);
     }
 
     await transactionToPromise(tx);
@@ -551,17 +777,22 @@ export async function restoreAllData(categories, transactions) {
 }
 
 /**
- * 家計簿の全データを初期化（全明細削除＋カテゴリを初期シードへ戻す）
+ * 家計簿の全データを初期化（全明細・定型削除＋カテゴリを初期シードへ戻す）
  * 単一の IndexedDB readwrite トランザクションで原子的に実行する
  */
 export async function resetAllData() {
   const db = await initDatabase();
-  const tx = db.transaction([STORE_CATEGORIES, STORE_TRANSACTIONS], 'readwrite');
+  const tx = db.transaction(
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES],
+    'readwrite'
+  );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
 
   try {
     txStore.clear();
+    tplStore.clear();
     catStore.clear();
     for (const cat of getInitialSeedCategories()) {
       catStore.put(cat);

@@ -151,7 +151,7 @@
 
 ## 6. データ設計（IndexedDB）
 
-* **DB名:** `PersonalKakeiboDB`（`version: 1`）
+* **DB名:** `PersonalKakeiboDB`（`version: 2`）
 * **ID採番方針:** `crypto.randomUUID()` を優先使用し、非対応環境では `tx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` 形式で一意IDを生成する。
 * **マイグレーション方針:** 将来バージョンを上げる場合は `onupgradeneeded` 内で既存レコードを削除せず、新しいインデックスやデフォルト値を安全に追加する。
 
@@ -195,6 +195,8 @@
 | `yearMonth` | string | 必須 | `YYYY-MM` 形式（`date` から自動算出） |
 | `fiscalYear` | number | 必須 | 年度整数（`date` から自動算出） |
 | `memo` | string | 任意 | 最大100文字（未入力時は `""`） |
+| `flagged` | boolean | 任意 | フラグ付き明細の場合 `true` |
+| `historyDeletedAt` | number | 任意 | 履歴タブから非表示にしたUnixタイムスタンプ（月別集計には影響しない） |
 | `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
 | `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
 
@@ -212,6 +214,21 @@
   "updatedAt": 1734768000000
 }
 ```
+
+### 6.3 `templates` ストア（v2追加・定型明細）
+* `keyPath: "id"` / インデックス: `type`, `categoryId`, `createdAt`
+* 日付は保持せず、種別・金額・カテゴリ・メモのみを保存する。削除時は `deletedAt` によるソフトデリート（ゴミ箱へ移動）。
+
+| フィールド | 型 | 必須 | 制約・説明 |
+| :--- | :--- | :--- | :--- |
+| `id` | string | 必須 | 一意ID |
+| `type` | string | 必須 | `"expense"` または `"income"` |
+| `amount` | number | 必須 | 正の整数（`1`〜`999999999`） |
+| `categoryId` | string | 必須 | `categories.id` への参照 |
+| `memo` | string | 任意 | 最大100文字（未入力時は `""`） |
+| `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
+| `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
+| `deletedAt` | number | 任意 | ゴミ箱へ移動したUnixタイムスタンプ |
 
 ## 7. 推奨ディレクトリ構成
 
