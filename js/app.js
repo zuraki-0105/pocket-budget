@@ -86,13 +86,23 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '2.1.0',
+    version: '2.2.0',
     date: '2026-12-23',
     tag: '最新',
+    title: 'スマホ画面端スワイプでの誤戻り防止に対応',
+    items: [
+      'iPhone等の画面端スワイプによる意図しないブラウザ戻る／進むを抑止（アプリ内遷移で履歴を積まない方式へ変更）',
+      '横方向のブラウザ標準オーバースクロールを抑制し、スワイプ操作時の誤動作を軽減',
+    ],
+  },
+  {
+    version: '2.1.0',
+    date: '2026-12-23',
+    tag: '',
     title: 'カテゴリ管理のスワイプ操作（お気に入り・削除）と長押し並び替えに対応',
     items: [
       'カテゴリ管理の左スワイプでお気に入りスター（左側）・ゴミ箱（右側）を表示し、左へ振り切るとそのまま削除できる操作に対応（5秒間の元に戻すトースト付き）',
@@ -540,6 +550,15 @@ function setupStaticInteractions() {
     openTransactionSheet(null);
   });
 
+  // ボトムナビゲーションの遷移も履歴を積まずに replaceState で切り替える（iPhone端スワイプ戻り抑止）
+  dom.bottomNav.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href^="#/"]');
+    if (!link) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    navigateTo(link.getAttribute('href'));
+  });
+
   // ボトムシート背景タップで閉じる
   dom.sheetOverlay.addEventListener('click', (e) => {
     if (e.target === dom.sheetOverlay) {
@@ -650,17 +669,17 @@ function parseHashRoute(hashStr) {
   return null;
 }
 
-function navigateTo(hash, { replace = false } = {}) {
+function navigateTo(hash, { replace = true } = {}) {
+  if (window.location.hash === hash) {
+    renderCurrentRoute('none');
+    return;
+  }
   if (replace) {
     const url = `${window.location.pathname}${window.location.search}${hash}`;
     window.history.replaceState(null, '', url);
     handleHashChange();
   } else {
-    if (window.location.hash === hash) {
-      renderCurrentRoute('none');
-    } else {
-      window.location.hash = hash;
-    }
+    window.location.hash = hash;
   }
 }
 
