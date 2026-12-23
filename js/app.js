@@ -53,6 +53,7 @@ import {
 import {
   MAX_CATEGORY_NAME_LENGTH,
   MAX_MEMO_LENGTH,
+  MAX_TRANSACTION_NAME_LENGTH,
   daysSinceIso,
   escapeHtml,
   formatCurrency,
@@ -60,6 +61,7 @@ import {
   formatDateTimeLabel,
   formatMonthDateLabel,
   formatPercent,
+  formatTransactionDisplayTitle,
   generateId,
   getAnnualAverageMeta,
   getContrastIconColor,
@@ -78,18 +80,29 @@ import {
   validateAmount,
   validateCategoryName,
   validateMemo,
+  validateTransactionName,
 } from './utils.js';
 
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '2.0.0',
+    version: '2.0.1',
     date: '2026-12-23',
     tag: '最新',
+    title: '明細に任意の名前を付けられる機能を追加',
+    items: [
+      '明細や定型明細に任意の名前を付けられるようになり、一覧では「カテゴリ名-任意の名前」形式（例：食費-くら寿司）で表示（未入力時は従来通りカテゴリ名のみ）',
+      'メモは従来通り下段に表示し、定型・履歴からの入力、ゴミ箱、JSONバックアップ/復元、CSV出力にも対応',
+    ],
+  },
+  {
+    version: '2.0.0',
+    date: '2026-12-23',
+    tag: '',
     title: '明細の大型アップデート（スワイプ操作・並び替え/フィルター・定型/履歴入力）',
     items: [
       '明細を右から左へスワイプすると「フラグ（オレンジ）」「ゴミ箱（赤）」が表示され、そのまま引き切って離すとゴミ箱へ移動（5秒間の元に戻すトースト付き）',
@@ -1072,6 +1085,7 @@ function renderMonthView(route) {
     const color = cat ? cat.color : '#64748B';
     const iconId = cat ? cat.iconId : 'tag';
     const catName = cat ? cat.name : '未分類';
+    const displayTitle = formatTransactionDisplayTitle(catName, tx.name);
     const amountClass = tx.type === 'income' ? 'is-income' : 'is-expense';
     const amountPrefix = tx.type === 'income' ? '+' : '-';
     const isFlagged = Boolean(tx.flagged);
@@ -1120,7 +1134,7 @@ function renderMonthView(route) {
             </span>
             <span class="tx-row__body">
               <span class="tx-row__title-row">
-                <span class="tx-row__cat">${escapeHtml(catName)}</span>
+                <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
                 ${
                   isFlagged
                     ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
@@ -1930,12 +1944,13 @@ async function handleRegisterTemplateFromHistory(txId) {
   );
   const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tx.type];
   const now = Date.now();
-  // 日付は保存せず、種別・金額・カテゴリ・メモのみを定型として登録
+  // 日付は保存せず、種別・金額・カテゴリ・名前・メモを定型として登録
   const template = {
     id: generateId('tpl'),
     type: tx.type,
     amount: tx.amount,
     categoryId,
+    name: (tx.name || '').trim(),
     memo: (tx.memo || '').trim(),
     createdAt: now,
     updatedAt: now,
@@ -4072,6 +4087,7 @@ function renderTrashView() {
               const color = cat ? cat.color : '#64748B';
               const iconId = cat ? cat.iconId : 'tag';
               const catName = cat ? cat.name : '未分類';
+              const displayTitle = formatTransactionDisplayTitle(catName, tx.name);
               const amountClass =
                 tx.type === 'income' ? 'is-income' : 'is-expense';
               const amountPrefix = tx.type === 'income' ? '+' : '-';
@@ -4090,7 +4106,7 @@ function renderTrashView() {
                     </span>
                     <div class="trash-item__body">
                       <div class="trash-item__title-row">
-                        <span class="trash-item__title">${escapeHtml(catName)}</span>
+                        <span class="trash-item__title">${escapeHtml(displayTitle)}</span>
                         <span class="trash-item__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
                       </div>
                       <span class="trash-item__sub tabular-nums">
@@ -4190,6 +4206,7 @@ function renderTrashView() {
             const color = cat ? cat.color : '#64748B';
             const iconId = cat ? cat.iconId : 'tag';
             const catName = cat ? cat.name : '未分類';
+            const displayTitle = formatTransactionDisplayTitle(catName, tpl.name);
             const amountClass = tpl.type === 'income' ? 'is-income' : 'is-expense';
             const amountPrefix = tpl.type === 'income' ? '+' : '-';
             const deletedLabel = formatDateTimeLabel(
@@ -4207,7 +4224,7 @@ function renderTrashView() {
                   </span>
                   <div class="trash-item__body">
                     <div class="trash-item__title-row">
-                      <span class="trash-item__title">${escapeHtml(catName)}</span>
+                      <span class="trash-item__title">${escapeHtml(displayTitle)}</span>
                       <span class="trash-item__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>
                     </div>
                     ${
@@ -4780,6 +4797,7 @@ function createEmptyAddDraft(type = 'expense') {
     type,
     amountRaw: '',
     categoryId: cats[0]?.id || SYSTEM_CATEGORY_IDS[type],
+    name: '',
     memo: '',
   };
 }
@@ -4819,6 +4837,7 @@ function openTransactionSheet(existingTx) {
       amountRaw: String(existingTx.amount),
       categoryId: existingTx.categoryId,
       date: defaultDate,
+      name: existingTx.name || '',
       memo: existingTx.memo || '',
       flagged: Boolean(existingTx.flagged),
     };
@@ -4873,6 +4892,7 @@ function openTemplateFormInSheet(existingTemplate = null) {
     type,
     amountRaw: isEdit ? String(existingTemplate.amount) : '',
     categoryId: validCat,
+    name: isEdit ? existingTemplate.name || '' : '',
     memo: isEdit ? existingTemplate.memo || '' : '',
   };
 
@@ -5085,10 +5105,11 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
   syncAddSheetFooter();
 }
 
-/* --- 共通：金額・種別・カテゴリ・メモの編集フォーム（入力／定型選択後／履歴選択後で共用） --- */
+/* --- 共通：金額・種別・カテゴリ・名前・メモの編集フォーム（入力／定型選択後／履歴選択後で共用） --- */
 function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
   const cats = getCategoriesByType(draft.type);
   const amountValidation = validateAmount(draft.amountRaw);
+  const nameValidation = validateTransactionName(draft.name);
   const memoValidation = validateMemo(draft.memo);
 
   return `
@@ -5137,6 +5158,22 @@ function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
 
       <div class="field-group">
         <div class="field-label-row">
+          <label class="field-label" for="tx-name-input-${key}">名前（任意）</label>
+          <span id="tx-name-count-${key}" class="char-count tabular-nums">${draft.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
+        </div>
+        <input
+          type="text"
+          id="tx-name-input-${key}"
+          class="text-input"
+          maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+          placeholder="例：くら寿司、定期代など"
+          value="${escapeHtml(draft.name)}"
+        >
+        <p id="tx-name-error-${key}" class="field-error">${escapeHtml(nameValidation.error)}</p>
+      </div>
+
+      <div class="field-group">
+        <div class="field-label-row">
           <label class="field-label" for="tx-memo-input-${key}">メモ（任意）</label>
           <span id="tx-memo-count-${key}" class="char-count tabular-nums">${draft.memo.length}/${MAX_MEMO_LENGTH}</span>
         </div>
@@ -5168,6 +5205,9 @@ function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
 
   const amountInput = document.getElementById(`tx-amount-input-${key}`);
   const amountErrorEl = document.getElementById(`tx-amount-error-${key}`);
+  const nameInput = document.getElementById(`tx-name-input-${key}`);
+  const nameCount = document.getElementById(`tx-name-count-${key}`);
+  const nameErrEl = document.getElementById(`tx-name-error-${key}`);
   const memoInput = document.getElementById(`tx-memo-input-${key}`);
   const memoCount = document.getElementById(`tx-memo-count-${key}`);
   const memoErrEl = document.getElementById(`tx-memo-error-${key}`);
@@ -5188,6 +5228,16 @@ function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
     draft.categoryId = nextCatId;
     syncAddSheetSaveButtonState();
   });
+
+  if (nameInput) {
+    nameInput.addEventListener('input', () => {
+      draft.name = nameInput.value;
+      nameCount.textContent = `${draft.name.length}/${MAX_TRANSACTION_NAME_LENGTH}`;
+      const nv = validateTransactionName(draft.name);
+      nameErrEl.textContent = nv.error;
+      syncAddSheetSaveButtonState();
+    });
+  }
 
   if (memoInput) {
     memoInput.addEventListener('input', () => {
@@ -5221,6 +5271,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
       const tf = sheet.templateForm;
       const cats = getCategoriesByType(tf.type);
       const av = validateAmount(tf.amountRaw);
+      const nv = validateTransactionName(tf.name);
       const mv = validateMemo(tf.memo);
 
       paneEl.innerHTML = `
@@ -5276,6 +5327,22 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
 
           <div class="field-group">
             <div class="field-label-row">
+              <label class="field-label" for="tpl-name-input">名前（任意・定型に保存）</label>
+              <span id="tpl-name-count" class="char-count tabular-nums">${tf.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
+            </div>
+            <input
+              type="text"
+              id="tpl-name-input"
+              class="text-input"
+              maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+              placeholder="例：家賃、定期代、くら寿司など"
+              value="${escapeHtml(tf.name)}"
+            >
+            <p id="tpl-name-error" class="field-error">${escapeHtml(nv.error)}</p>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label-row">
               <label class="field-label" for="tpl-memo-input">メモ（任意・定型に保存）</label>
               <span id="tpl-memo-count" class="char-count tabular-nums">${tf.memo.length}/${MAX_MEMO_LENGTH}</span>
             </div>
@@ -5288,7 +5355,6 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
               value="${escapeHtml(tf.memo)}"
             >
             <p id="tpl-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
-            <p class="field-hint">日付は定型には保存されず、入力時に選択します</p>
           </div>
         </div>
       `;
@@ -5314,6 +5380,9 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
 
       const amountInput = document.getElementById('tpl-amount-input');
       const amountErrEl = document.getElementById('tpl-amount-error');
+      const nameInput = document.getElementById('tpl-name-input');
+      const nameCount = document.getElementById('tpl-name-count');
+      const nameErrEl = document.getElementById('tpl-name-error');
       const memoInput = document.getElementById('tpl-memo-input');
       const memoCount = document.getElementById('tpl-memo-count');
       const memoErrEl = document.getElementById('tpl-memo-error');
@@ -5330,6 +5399,14 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
 
       bindCategoryGridSelection(paneEl, 'data-tpl-cat', (nextCatId) => {
         tf.categoryId = nextCatId;
+        syncAddSheetSaveButtonState();
+      });
+
+      nameInput.addEventListener('input', () => {
+        tf.name = nameInput.value;
+        nameCount.textContent = `${tf.name.length}/${MAX_TRANSACTION_NAME_LENGTH}`;
+        const v = validateTransactionName(tf.name);
+        nameErrEl.textContent = v.error;
         syncAddSheetSaveButtonState();
       });
 
@@ -5364,7 +5441,6 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
     } else {
       const listHtml = state.templates.length
         ? `
-          <p class="sheet-list-hint">タップしてそのまま編集・入力／左スワイプで編集・ゴミ箱</p>
           <div class="card card--list sheet-picker-list">
             ${state.templates
               .map((tpl) => {
@@ -5374,6 +5450,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
                 const color = cat ? cat.color : '#64748B';
                 const iconId = cat ? cat.iconId : 'tag';
                 const catName = cat ? cat.name : '未分類';
+                const displayTitle = formatTransactionDisplayTitle(catName, tpl.name);
                 const amountClass = tpl.type === 'income' ? 'is-income' : 'is-expense';
                 const amountPrefix = tpl.type === 'income' ? '+' : '-';
 
@@ -5416,7 +5493,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
                           ${renderCategoryIcon(iconId, 'cat-badge__svg')}
                         </span>
                         <span class="tx-row__body">
-                          <span class="tx-row__cat">${escapeHtml(catName)}</span>
+                          <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
                           ${
                             tpl.memo
                               ? `<span class="tx-row__memo">${escapeHtml(tpl.memo)}</span>`
@@ -5476,6 +5553,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
             type: tpl.type,
             amountRaw: String(tpl.amount),
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tpl.type],
+            name: tpl.name || '',
             memo: tpl.memo || '',
           };
           renderAddSheetPane('templates', { resetScroll: true });
@@ -5523,7 +5601,6 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
 
       const listHtml = historyItems.length
         ? `
-          <p class="sheet-list-hint">タップでその場編集・入力（日付は引き継ぎません）／左スワイプで定型登録・ゴミ箱</p>
           <div class="card card--list sheet-picker-list">
             ${historyItems
               .map((tx) => {
@@ -5533,6 +5610,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
                 const color = cat ? cat.color : '#64748B';
                 const iconId = cat ? cat.iconId : 'tag';
                 const catName = cat ? cat.name : '未分類';
+                const displayTitle = formatTransactionDisplayTitle(catName, tx.name);
                 const amountClass = tx.type === 'income' ? 'is-income' : 'is-expense';
                 const amountPrefix = tx.type === 'income' ? '+' : '-';
                 const displayDate = tx.date.replace(/-/g, '/');
@@ -5577,7 +5655,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
                         </span>
                         <span class="tx-row__body">
                           <span class="tx-row__title-row">
-                            <span class="tx-row__cat">${escapeHtml(catName)}</span>
+                            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
                             <span class="history-date-tag tabular-nums">${escapeHtml(displayDate)}</span>
                           </span>
                           ${
@@ -5642,6 +5720,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
             type: tx.type,
             amountRaw: String(tx.amount),
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tx.type],
+            name: tx.name || '',
             memo: tx.memo || '',
           };
           renderAddSheetPane('history', { resetScroll: true });
@@ -5668,7 +5747,9 @@ function syncAddSheetSaveButtonState() {
     const btn = document.getElementById('tpl-save-btn');
     if (btn && tf) {
       btn.disabled = !(
-        validateAmount(tf.amountRaw).valid && validateMemo(tf.memo).valid
+        validateAmount(tf.amountRaw).valid &&
+        validateTransactionName(tf.name).valid &&
+        validateMemo(tf.memo).valid
       );
     }
     return;
@@ -5683,6 +5764,7 @@ function syncAddSheetSaveButtonState() {
   }
   const canSave =
     validateAmount(draft.amountRaw).valid &&
+    validateTransactionName(draft.name).valid &&
     validateMemo(draft.memo).valid &&
     Boolean(parseDateString(sheet.date));
   saveBtn.disabled = !canSave;
@@ -5702,7 +5784,9 @@ function syncAddSheetFooter() {
   ) {
     const tf = sheet.templateForm;
     const canSaveTpl =
-      validateAmount(tf.amountRaw).valid && validateMemo(tf.memo).valid;
+      validateAmount(tf.amountRaw).valid &&
+      validateTransactionName(tf.name).valid &&
+      validateMemo(tf.memo).valid;
     dock.innerHTML = `
       <div class="sheet-dock__tpl-actions">
         <button type="button" class="btn btn--secondary" id="tpl-cancel-btn">キャンセル</button>
@@ -5739,6 +5823,7 @@ function syncAddSheetFooter() {
   const canSave =
     Boolean(draft) &&
     validateAmount(draft.amountRaw).valid &&
+    validateTransactionName(draft.name).valid &&
     validateMemo(draft.memo).valid &&
     Boolean(dateParsed);
 
@@ -5817,6 +5902,7 @@ function syncAddSheetFooter() {
       type: activeDraft.type,
       amountRaw: activeDraft.amountRaw,
       categoryId: activeDraft.categoryId,
+      name: activeDraft.name,
       memo: activeDraft.memo,
       date: sheet.date,
       flagged: sheet.flagged,
@@ -6011,8 +6097,9 @@ function setupSheetPagerGestures() {
 
 async function handleSaveTemplate(tf) {
   const av = validateAmount(tf.amountRaw);
+  const nv = validateTransactionName(tf.name);
   const mv = validateMemo(tf.memo);
-  if (!av.valid || !mv.valid) return;
+  if (!av.valid || !nv.valid || !mv.valid) return;
 
   const now = Date.now();
   const validCat = state.categories.find(
@@ -6020,12 +6107,13 @@ async function handleSaveTemplate(tf) {
   );
   const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tf.type];
 
-  // 日付は保存しない（種別・金額・カテゴリ・メモのみ）
+  // 日付は保存しない（種別・金額・カテゴリ・名前・メモ）
   const record = {
     id: tf.isEdit ? tf.id : generateId('tpl'),
     type: tf.type,
     amount: av.value,
     categoryId,
+    name: nv.value,
     memo: mv.value,
     createdAt: tf.isEdit && tf.createdAt ? tf.createdAt : now,
     updatedAt: now,
@@ -6074,10 +6162,14 @@ function renderEditTransactionSheet(sheet) {
   const { form } = sheet;
   const cats = getCategoriesByType(form.type);
   const amountValidation = validateAmount(form.amountRaw);
+  const nameValidation = validateTransactionName(form.name);
   const memoValidation = validateMemo(form.memo);
   const dateParsed = parseDateString(form.date);
   const canSave =
-    amountValidation.valid && memoValidation.valid && Boolean(dateParsed);
+    amountValidation.valid &&
+    nameValidation.valid &&
+    memoValidation.valid &&
+    Boolean(dateParsed);
 
   let differentMonthHint = '';
   if (dateParsed && state.route?.view === 'month') {
@@ -6140,8 +6232,23 @@ function renderEditTransactionSheet(sheet) {
         </div>
       </div>
 
-      <!-- 日付 & メモ -->
+      <!-- 名前 & 日付 & メモ -->
       <div class="sheet-row-fields">
+        <div class="field-group">
+          <div class="field-label-row">
+            <label class="field-label" for="tx-name-input">名前（任意）</label>
+            <span id="tx-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
+          </div>
+          <input
+            type="text"
+            id="tx-name-input"
+            class="text-input"
+            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+            placeholder="例：くら寿司、定期代など"
+            value="${escapeHtml(form.name)}"
+          >
+          <p id="tx-name-error" class="field-error">${escapeHtml(nameValidation.error)}</p>
+        </div>
         <div class="field-group">
           <label class="field-label" for="tx-date-input">日付</label>
           <input
@@ -6215,13 +6322,16 @@ function renderEditTransactionSheet(sheet) {
 
   const syncValidationState = () => {
     const av = validateAmount(form.amountRaw);
+    const nv = validateTransactionName(form.name);
     const mv = validateMemo(form.memo);
     const dp = parseDateString(form.date);
     amountErrorEl.textContent = av.error;
     amountInput.setAttribute('aria-invalid', String(!av.valid));
+    const nameErrEl = document.getElementById('tx-name-error');
+    if (nameErrEl) nameErrEl.textContent = nv.error;
     const memoErrEl = document.getElementById('tx-memo-error');
     if (memoErrEl) memoErrEl.textContent = mv.error;
-    saveBtn.disabled = !(av.valid && mv.valid && Boolean(dp));
+    saveBtn.disabled = !(av.valid && nv.valid && mv.valid && Boolean(dp));
   };
 
   amountInput.addEventListener('input', () => {
@@ -6235,6 +6345,14 @@ function renderEditTransactionSheet(sheet) {
 
   bindCategoryGridSelection(dom.sheetContent, 'data-tx-cat', (nextCatId) => {
     form.categoryId = nextCatId;
+  });
+
+  const nameInput = document.getElementById('tx-name-input');
+  const nameCount = document.getElementById('tx-name-count');
+  nameInput.addEventListener('input', () => {
+    form.name = nameInput.value;
+    nameCount.textContent = `${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}`;
+    syncValidationState();
   });
 
   const dateInput = document.getElementById('tx-date-input');
@@ -6269,9 +6387,10 @@ function renderEditTransactionSheet(sheet) {
 
 async function handleSaveTransaction(form) {
   const av = validateAmount(form.amountRaw);
+  const nv = validateTransactionName(form.name);
   const mv = validateMemo(form.memo);
   const parsedDate = parseDateString(form.date);
-  if (!av.valid || !mv.valid || !parsedDate) return;
+  if (!av.valid || !nv.valid || !mv.valid || !parsedDate) return;
 
   const now = Date.now();
   const yearMonth = form.date.slice(0, 7);
@@ -6291,6 +6410,7 @@ async function handleSaveTransaction(form) {
     date: form.date,
     yearMonth,
     fiscalYear,
+    name: nv.value,
     memo: mv.value,
     createdAt: form.isEdit && form.createdAt ? form.createdAt : now,
     updatedAt: now,

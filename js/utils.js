@@ -5,6 +5,7 @@
 
 export const MAX_AMOUNT = 999999999;
 export const MIN_AMOUNT = 1;
+export const MAX_TRANSACTION_NAME_LENGTH = 40;
 export const MAX_MEMO_LENGTH = 100;
 export const MAX_CATEGORY_NAME_LENGTH = 20;
 
@@ -303,6 +304,30 @@ export function validateCategoryName(raw) {
     };
   }
   return { valid: true, value: trimmed, error: '' };
+}
+
+/**
+ * 明細・定型の任意名の検証（trim後 0〜40文字）
+ */
+export function validateTransactionName(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (trimmed.length > MAX_TRANSACTION_NAME_LENGTH) {
+    return {
+      valid: false,
+      value: trimmed,
+      error: `名前は${MAX_TRANSACTION_NAME_LENGTH}文字以内で入力してください`,
+    };
+  }
+  return { valid: true, value: trimmed, error: '' };
+}
+
+/**
+ * 明細・定型の表示タイトルを生成（名前がある場合は「カテゴリ名-任意の名前」、ない場合はカテゴリ名のみ）
+ */
+export function formatTransactionDisplayTitle(categoryName, itemName) {
+  const base = String(categoryName || '未分類');
+  const trimmedName = String(itemName ?? '').trim();
+  return trimmedName ? `${base}-${trimmedName}` : base;
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   MAX_AMOUNT,
   MAX_CATEGORY_NAME_LENGTH,
   MAX_MEMO_LENGTH,
+  MAX_TRANSACTION_NAME_LENGTH,
   MIN_AMOUNT,
   getFiscalYear,
   getTodayString,
@@ -280,6 +281,16 @@ export function validateBackupJson(jsonText) {
         error: `${label}の年度（fiscalYear）が日付と一致しません。`,
       };
     }
+    if (t.name !== undefined && typeof t.name !== 'string') {
+      return { ok: false, error: `${label}の名前が文字列ではありません。` };
+    }
+    const name = (t.name ?? '').trim();
+    if (name.length > MAX_TRANSACTION_NAME_LENGTH) {
+      return {
+        ok: false,
+        error: `${label}の名前が${MAX_TRANSACTION_NAME_LENGTH}文字を超えています。`,
+      };
+    }
     if (t.memo !== undefined && typeof t.memo !== 'string') {
       return { ok: false, error: `${label}のメモが文字列ではありません。` };
     }
@@ -342,6 +353,7 @@ export function validateBackupJson(jsonText) {
       date: t.date,
       yearMonth: expectedYM,
       fiscalYear: expectedFY,
+      name,
       memo,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
@@ -407,6 +419,16 @@ export function validateBackupJson(jsonText) {
           error: `${label}の種別と参照先カテゴリの種別が一致しません。`,
         };
       }
+      if (tpl.name !== undefined && typeof tpl.name !== 'string') {
+        return { ok: false, error: `${label}の名前が文字列ではありません。` };
+      }
+      const tplName = (tpl.name ?? '').trim();
+      if (tplName.length > MAX_TRANSACTION_NAME_LENGTH) {
+        return {
+          ok: false,
+          error: `${label}の名前が${MAX_TRANSACTION_NAME_LENGTH}文字を超えています。`,
+        };
+      }
       if (tpl.memo !== undefined && typeof tpl.memo !== 'string') {
         return { ok: false, error: `${label}のメモが文字列ではありません。` };
       }
@@ -453,6 +475,7 @@ export function validateBackupJson(jsonText) {
         type: tpl.type,
         amount: tpl.amount,
         categoryId: tpl.categoryId,
+        name: tplName,
         memo: tplMemo,
         createdAt: tpl.createdAt,
         updatedAt: tpl.updatedAt,
@@ -488,7 +511,7 @@ export function escapeCsvField(value) {
 
 /**
  * CSV本文を生成（UTF-8 BOMは呼び出し側またはBlob生成時に付与）
- * カラム: 日付,年度,月,種別,カテゴリ名,金額,メモ
+ * カラム: 日付,年度,月,種別,カテゴリ名,名前,金額,メモ
  * ソート: 日付昇順、同日内 createdAt 昇順
  * @param {Array} transactions
  * @param {Array} categories
@@ -509,7 +532,7 @@ export function buildCsvContent(transactions, categories, fiscalYearFilter = 'al
     return a.createdAt - b.createdAt;
   });
 
-  const rows = ['日付,年度,月,種別,カテゴリ名,金額,メモ'];
+  const rows = ['日付,年度,月,種別,カテゴリ名,名前,金額,メモ'];
 
   for (const tx of filtered) {
     const parsed = parseDateString(tx.date);
@@ -523,6 +546,7 @@ export function buildCsvContent(transactions, categories, fiscalYearFilter = 'al
       `${monthNum}`,
       typeLabel,
       catName,
+      tx.name ?? '',
       `${tx.amount}`,
       tx.memo ?? '',
     ].map(escapeCsvField);

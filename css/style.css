@@ -3041,12 +3041,6 @@ body.is-swipe-view .app-header {
   height: 15px;
 }
 
-.sheet-list-hint {
-  margin: 0 2px;
-  font-size: 0.74rem;
-  color: var(--text-tertiary);
-}
-
 .sheet-picker-list {
   border: 1px solid var(--border-subtle);
   box-shadow: none;
