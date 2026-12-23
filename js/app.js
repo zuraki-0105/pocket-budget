@@ -101,13 +101,23 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '2.3.0',
+    version: '2.3.1',
     date: '2026-12-24',
     tag: '最新',
+    title: '明細入力・履歴参照時にそのまま定型へ追加できる機能を追加',
+    items: [
+      '収支の「入力」タブおよび「履歴」タブから参照して入力する際、「今回の入力を定型にも追加」を ON にして保存と同時に定型登録できるよう対応',
+      '既存明細の編集画面からも同じ操作で定型へ追加できるよう対応',
+    ],
+  },
+  {
+    version: '2.3.0',
+    date: '2026-12-24',
+    tag: '',
     title: 'GitHub 非公開リポジトリへの自動バックアップ・復元連携を追加',
     items: [
       '設定の「バックアップ・CSV出力」に GitHub 自動バックアップ連携を追加し、同一の JSON ファイルへ自動で上書き保存できるよう対応',
@@ -6024,6 +6034,7 @@ function createEmptyAddDraft(type = 'expense') {
     categoryId: cats[0]?.id || SYSTEM_CATEGORY_IDS[type],
     name: '',
     memo: '',
+    saveAsTemplate: false,
   };
 }
 
@@ -6065,6 +6076,7 @@ function openTransactionSheet(existingTx) {
       name: existingTx.name || '',
       memo: existingTx.memo || '',
       flagged: Boolean(existingTx.flagged),
+      saveAsTemplate: false,
     };
     state.sheet = { mode: 'transaction', isEdit: true, form };
   } else {
@@ -6417,6 +6429,24 @@ function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
         >
         <p id="tx-memo-error-${key}" class="field-error">${escapeHtml(memoValidation.error)}</p>
       </div>
+      ${
+        key === 'manual' || key === 'history'
+          ? `
+            <button
+              type="button"
+              class="template-toggle-row ${draft.saveAsTemplate ? 'is-active' : ''}"
+              id="tx-save-tpl-btn-${key}"
+              aria-pressed="${Boolean(draft.saveAsTemplate)}"
+            >
+              <span class="template-toggle-row__icon">
+                ${renderUiIcon('bookmarkPlus', 'template-toggle-row__svg')}
+              </span>
+              <span class="template-toggle-row__label">今回の入力を定型にも追加</span>
+              <span class="template-toggle-row__state">${draft.saveAsTemplate ? 'ON' : 'OFF'}</span>
+            </button>
+          `
+          : ''
+      }
     </div>
   `;
 }
@@ -6441,6 +6471,7 @@ function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
   const memoInput = document.getElementById(`tx-memo-input-${key}`);
   const memoCount = document.getElementById(`tx-memo-count-${key}`);
   const memoErrEl = document.getElementById(`tx-memo-error-${key}`);
+  const saveTplBtn = document.getElementById(`tx-save-tpl-btn-${key}`);
 
   if (amountInput) {
     amountInput.addEventListener('input', () => {
@@ -6476,6 +6507,17 @@ function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
       const mv = validateMemo(draft.memo);
       memoErrEl.textContent = mv.error;
       syncAddSheetSaveButtonState();
+    });
+  }
+
+  if (saveTplBtn) {
+    saveTplBtn.addEventListener('click', () => {
+      draft.saveAsTemplate = !draft.saveAsTemplate;
+      saveTplBtn.classList.toggle('is-active', draft.saveAsTemplate);
+      saveTplBtn.setAttribute('aria-pressed', String(draft.saveAsTemplate));
+      const stateEl = saveTplBtn.querySelector('.template-toggle-row__state');
+      if (stateEl) stateEl.textContent = draft.saveAsTemplate ? 'ON' : 'OFF';
+      syncAddSheetFooter();
     });
   }
 }
@@ -6952,6 +6994,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tx.type],
             name: tx.name || '',
             memo: tx.memo || '',
+            saveAsTemplate: false,
           };
           renderAddSheetPane('history', { resetScroll: true });
           syncAddSheetFooter();
@@ -7058,7 +7101,9 @@ function syncAddSheetFooter() {
     Boolean(dateParsed);
 
   const saveLabel = draft
-    ? '保存する'
+    ? draft.saveAsTemplate
+      ? '保存して定型にも追加'
+      : '保存する'
     : sheet.tab === 'templates'
       ? '定型を選択してください'
       : '履歴を選択してください';
@@ -7136,6 +7181,7 @@ function syncAddSheetFooter() {
       memo: activeDraft.memo,
       date: sheet.date,
       flagged: sheet.flagged,
+      saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
     });
   });
 }
@@ -7521,11 +7567,25 @@ function renderEditTransactionSheet(sheet) {
         <span class="flag-toggle-row__state">${form.flagged ? 'ON' : 'OFF'}</span>
       </button>
 
+      <!-- 定型にも追加 -->
+      <button
+        type="button"
+        class="template-toggle-row ${form.saveAsTemplate ? 'is-active' : ''}"
+        id="tx-edit-save-tpl-btn"
+        aria-pressed="${Boolean(form.saveAsTemplate)}"
+      >
+        <span class="template-toggle-row__icon">
+          ${renderUiIcon('bookmarkPlus', 'template-toggle-row__svg')}
+        </span>
+        <span class="template-toggle-row__label">この内容を定型にも追加</span>
+        <span class="template-toggle-row__state">${form.saveAsTemplate ? 'ON' : 'OFF'}</span>
+      </button>
+
       <!-- 下部アクションボタン（親指領域） -->
       <div class="sheet-footer">
         <button type="button" class="btn btn--danger-outline" id="tx-delete-btn">削除</button>
         <button type="submit" class="btn btn--primary btn--grow" id="tx-save-btn" ${canSave ? '' : 'disabled'}>
-          保存する
+          ${form.saveAsTemplate ? '保存して定型にも追加' : '保存する'}
         </button>
       </div>
     </form>
@@ -7604,6 +7664,18 @@ function renderEditTransactionSheet(sheet) {
     renderTransactionSheetContent();
   });
 
+  const editSaveTplBtn = document.getElementById('tx-edit-save-tpl-btn');
+  if (editSaveTplBtn) {
+    editSaveTplBtn.addEventListener('click', () => {
+      form.saveAsTemplate = !form.saveAsTemplate;
+      editSaveTplBtn.classList.toggle('is-active', form.saveAsTemplate);
+      editSaveTplBtn.setAttribute('aria-pressed', String(form.saveAsTemplate));
+      const stateEl = editSaveTplBtn.querySelector('.template-toggle-row__state');
+      if (stateEl) stateEl.textContent = form.saveAsTemplate ? 'ON' : 'OFF';
+      saveBtn.textContent = form.saveAsTemplate ? '保存して定型にも追加' : '保存する';
+    });
+  }
+
   const deleteBtn = document.getElementById('tx-delete-btn');
   if (deleteBtn) {
     deleteBtn.addEventListener('click', () => handleDeleteTransaction(form.id));
@@ -7652,14 +7724,32 @@ async function handleSaveTransaction(form) {
     record.historyDeletedAt = form.historyDeletedAt;
   }
 
+  const shouldAddTemplate = Boolean(form.saveAsTemplate);
+  const templateRecord = shouldAddTemplate
+    ? {
+        id: generateId('tpl'),
+        type: form.type,
+        amount: av.value,
+        categoryId,
+        name: nv.value,
+        memo: mv.value,
+        createdAt: now,
+        updatedAt: now,
+      }
+    : null;
+
   // 楽観的更新
-  const snapshot = state.allTransactions;
+  const snapshotTxs = state.allTransactions;
+  const snapshotTpls = state.allTemplates;
   if (form.isEdit) {
     state.allTransactions = state.allTransactions.map((t) =>
       t.id === record.id ? record : t
     );
   } else {
     state.allTransactions = [record, ...state.allTransactions];
+  }
+  if (templateRecord) {
+    state.allTemplates = [templateRecord, ...state.allTemplates];
   }
   syncDerivedLists();
 
@@ -7668,21 +7758,45 @@ async function handleSaveTransaction(form) {
   renderCurrentRoute('none');
 
   if (viewingYM && viewingYM !== yearMonth) {
-    showToast(`${parsedDate.year}年${parsedDate.month}月に保存しました`, 'success');
+    showToast(
+      templateRecord
+        ? `${parsedDate.year}年${parsedDate.month}月に保存し、定型にも追加しました`
+        : `${parsedDate.year}年${parsedDate.month}月に保存しました`,
+      'success'
+    );
+  } else if (templateRecord) {
+    showToast(
+      form.isEdit
+        ? '記録を更新し、定型にも追加しました'
+        : '記録を保存し、定型にも追加しました',
+      'success'
+    );
   } else {
     showToast(form.isEdit ? '記録を更新しました' : '記録を保存しました', 'success');
   }
 
+  let txSaved = false;
   try {
     await putTransaction(record);
+    txSaved = true;
+    if (templateRecord) {
+      await putTemplate(templateRecord);
+    }
   } catch (err) {
     console.error(err);
     // 失敗時はロールバック
-    state.allTransactions = snapshot;
+    if (!txSaved) {
+      state.allTransactions = snapshotTxs;
+    }
+    if (templateRecord) {
+      state.allTemplates = snapshotTpls;
+    }
     syncDerivedLists();
     renderCurrentRoute('none');
     if (isQuotaExceededError(err)) {
       showQuotaErrorToast();
+    } else if (txSaved && templateRecord) {
+      showToast('記録は保存しましたが、定型への追加に失敗しました。', 'error');
     } else {
       showToast('保存に失敗しました。もう一度お試しください。', 'error');
     }
