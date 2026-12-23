@@ -76,13 +76,24 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 
 const CHANGELOG_ENTRIES = [
   {
+    version: '1.5.0',
+    date: '2026-12-23',
+    tag: '最新',
+    title: '左右スライドを滑らかに改良・年度まとめのスワイプ切替に対応',
+    items: [
+      '年度まとめ画面で左右スワイプによる年度の切り替えに対応',
+      '月別・年度まとめのスワイプが指に追従し、前の画面を保持したまま滑らかにスライドするよう改良',
+      '月・年度の切替ボタンやフォルダ・設定の画面遷移も、前後の画面が連続してスライドするアニメーションに変更',
+    ],
+  },
+  {
     version: '1.4.1',
     date: '2026-12-22',
-    tag: '最新',
+    tag: '',
     title: 'フォルダの任意年度追加・削除と更新処理を改善',
     items: [
       'フォルダ画面で任意の年度を追加・削除できるよう変更',
@@ -273,7 +284,7 @@ async function bootstrap() {
   setupGlobalErrorBoundary();
   setupStaticInteractions();
   setupBottomSheetGestures();
-  setupMonthSwipeGesture();
+  setupPageSwipeGesture();
   registerServiceWorker();
   requestPersistentStorage();
 
@@ -621,13 +632,24 @@ function getTransitionKind(prev, next) {
 function handleHashChange() {
   const parsed = parseHashRoute(window.location.hash);
   if (!parsed) {
+    consumePendingSwipe(null);
     const today = getTodayParts();
     navigateTo(`#/month/${today.yearMonth}`, { replace: true });
     return;
   }
 
+  const pendingSwipe = consumePendingSwipe(window.location.hash);
+  if (!pendingSwipe) {
+    finishActiveTransition();
+    if (swipeGesture.mode === 'dragging') abortSwipeDrag();
+  }
+
   const prev = state.route;
-  const transition = getTransitionKind(prev, parsed);
+  let transition = pendingSwipe ? 'swipe' : getTransitionKind(prev, parsed);
+  if (SLIDE_KINDS.has(transition) && !canAnimatePageSlides()) transition = 'fade';
+  // 旧画面は描画前に保持（スクロール位置そのままの見た目）
+  const oldSnapshot = SLIDE_KINDS.has(transition) ? captureCurrentPageSnapshot() : null;
+
   state.prevRoute = prev;
   state.route = parsed;
 
@@ -657,26 +679,24 @@ function handleHashChange() {
   renderCurrentRoute(transition);
   dom.main.scrollTop = 0;
   window.scrollTo(0, 0);
+
+  if (pendingSwipe) completeSwipeTransition(pendingSwipe);
+  else if (oldSnapshot) playPageSlide(transition, oldSnapshot);
 }
 
-function renderCurrentRoute(transition = 'none') {
-  if (!state.route) return;
-
-  renderBottomNav();
-  dom.fab.hidden = state.route.view !== 'month';
-
-  switch (state.route.view) {
+function renderRouteContent(route) {
+  switch (route.view) {
     case 'month':
-      renderMonthView(state.route);
+      renderMonthView(route);
       break;
     case 'folders':
       renderFoldersView();
       break;
     case 'folderYear':
-      renderFolderYearView(state.route.fiscalYear);
+      renderFolderYearView(route.fiscalYear);
       break;
     case 'annual':
-      renderAnnualView(state.route.fiscalYear);
+      renderAnnualView(route.fiscalYear);
       break;
     case 'settings':
       renderSettingsView();
@@ -697,22 +717,24 @@ function renderCurrentRoute(transition = 'none') {
       renderTrashView();
       break;
   }
+}
 
+function renderCurrentRoute(transition = 'none') {
+  if (!state.route) return;
+
+  renderBottomNav();
+  dom.fab.hidden = state.route.view !== 'month';
+  document.body.classList.toggle('is-swipe-view', isSwipeableView());
+  renderRouteContent(state.route);
   applyViewTransition(transition);
 }
 
+// 左右スライドはスナップショットレイヤーで行うため、ここではタブ切替のフェードのみ扱う
 function applyViewTransition(transition) {
-  dom.main.classList.remove(
-    'anim-fade',
-    'anim-slide-forward',
-    'anim-slide-back',
-    'anim-slide-next',
-    'anim-slide-prev'
-  );
-  if (transition === 'none') return;
-  // リフローさせて確実にアニメーションを再発火
+  dom.main.classList.remove('anim-fade');
+  if (transition !== 'fade') return;
   void dom.main.offsetWidth;
-  dom.main.classList.add(`anim-${transition}`);
+  dom.main.classList.add('anim-fade');
 }
 
 /* ============================================================================
@@ -1100,72 +1122,470 @@ function renderMonthView(route) {
 }
 
 /* ============================================================================
- * 月別ページ 横スワイプジェスチャー（iOSエッジスワイプ24px回避）
+ * ページスライド遷移（iOSホーム画面風：前の画面を保持したまま滑らかにスライド）
+ * - 遷移中は旧画面・新画面のスナップショット（DOMクローン）を固定レイヤー上で動かす
+ * - 月別・年度まとめは指に追従するインタラクティブスワイプ（左右端24pxはiOS戻る操作のため無視）
  * ========================================================================== */
 
-function setupMonthSwipeGesture() {
-  let startX = 0;
-  let startY = 0;
-  let tracking = false;
-  const EDGE_GUARD_PX = 24;
-  const SWIPE_THRESHOLD_PX = 50;
+const SLIDE_KINDS = new Set(['slide-next', 'slide-prev', 'slide-forward', 'slide-back']);
+const SLIDE_DURATION_MS = 300;
+const SLIDE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const PUSH_PARALLAX_RATIO = 0.3;
+const SWIPE_EDGE_GUARD_PX = 24;
+const SWIPE_LOCK_SLOP_PX = 8;
+const SWIPE_COMMIT_RATIO = 0.3;
+const SWIPE_FLICK_VELOCITY = 0.35; // px/ms
 
-  dom.main.addEventListener(
-    'touchstart',
-    (e) => {
-      if (state.route?.view !== 'month') return;
-      if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden) return;
-      if (e.touches.length !== 1) return;
+const pageTransition = {
+  layer: null,
+  animations: [],
+  cleanup: null,
+  token: 0,
+  pendingSwipe: null,
+  pendingSwipeTimer: null,
+};
 
-      const touch = e.touches[0];
-      // iOS標準「戻る」エッジスワイプ競合回避：左右端24px以内開始は無視
-      if (
-        touch.clientX <= EDGE_GUARD_PX ||
-        touch.clientX >= window.innerWidth - EDGE_GUARD_PX
-      ) {
-        tracking = false;
+const swipeGesture = {
+  mode: 'idle', // idle | pending | dragging | ignored
+  startX: 0,
+  startY: 0,
+  offset: 0,
+  samples: [],
+  target: null,
+  current: null,
+  neighbors: { prev: undefined, next: undefined }, // undefined=未生成, null=隣なし
+  neighborHashes: { prev: null, next: null },
+  suppressClickTarget: null,
+  suppressClickUntil: 0,
+};
+
+function prefersReducedMotion() {
+  return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function canAnimatePageSlides() {
+  return typeof Element.prototype.animate === 'function' && !prefersReducedMotion();
+}
+function getViewportWidth() {
+  return document.documentElement.clientWidth || window.innerWidth;
+}
+function isSwipeableView() {
+  const view = state.route?.view;
+  return view === 'month' || view === 'annual';
+}
+
+function ensureTransitionLayer() {
+  if (!pageTransition.layer) {
+    const layer = document.createElement('div');
+    layer.className = 'page-transition-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.hidden = true;
+    dom.app.appendChild(layer);
+    pageTransition.layer = layer;
+  }
+  return pageTransition.layer;
+}
+function clearTransitionLayer() {
+  const layer = pageTransition.layer;
+  if (!layer) return;
+  layer.replaceChildren();
+  layer.hidden = true;
+}
+
+function sanitizeSnapshotClone(clone) {
+  clone.removeAttribute('id');
+  clone.removeAttribute('tabindex');
+  clone.classList.remove('anim-fade');
+  clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  // radio のグループ共有などで本物のフォームに影響しないよう name も除去
+  clone.querySelectorAll('[name]').forEach((el) => el.removeAttribute('name'));
+}
+function copyFormState(source, clone) {
+  const src = source.querySelectorAll('input, select, textarea');
+  const dst = clone.querySelectorAll('input, select, textarea');
+  src.forEach((field, i) => {
+    const target = dst[i];
+    if (!target) return;
+    if (field.type === 'checkbox' || field.type === 'radio') target.checked = field.checked;
+    else if (field.type !== 'file') target.value = field.value;
+  });
+}
+function buildPageSnapshot({ headerTop, mainTop }) {
+  const page = document.createElement('div');
+  page.className = 'page-snapshot';
+  page.inert = true;
+
+  const mainClone = dom.main.cloneNode(true);
+  sanitizeSnapshotClone(mainClone);
+  copyFormState(dom.main, mainClone);
+  mainClone.classList.add('page-snapshot__main');
+  mainClone.style.minHeight = '';
+  mainClone.style.top = `${mainTop}px`;
+
+  const headerClone = dom.header.cloneNode(true);
+  sanitizeSnapshotClone(headerClone);
+  headerClone.classList.add('page-snapshot__header');
+  headerClone.style.top = `${headerTop}px`;
+
+  const shade = document.createElement('div');
+  shade.className = 'page-snapshot__shade';
+
+  page.append(mainClone, headerClone, shade);
+  return page;
+}
+// 現在のスクロール位置どおりの見た目
+function captureCurrentPageSnapshot() {
+  return buildPageSnapshot({
+    headerTop: dom.header.getBoundingClientRect().top,
+    mainTop: dom.main.getBoundingClientRect().top,
+  });
+}
+// スクロール0の見た目（遷移後の新画面は常に先頭表示）。sticky ヘッダーの offsetTop は使わない
+function getTopLayoutPositions() {
+  const mainTop = dom.main.offsetTop;
+  return { headerTop: Math.max(0, mainTop - dom.header.offsetHeight), mainTop };
+}
+// 隣の月/年度を、表示中の画面を壊さずに描画してクローンを得る
+function captureRoutePreviewSnapshot(route) {
+  const savedRoute = state.route;
+  const savedSelection = {
+    monthSelectedCategoryId: state.monthSelectedCategoryId,
+    annualSelectedMonth: state.annualSelectedMonth,
+    annualSelectedCategoryId: state.annualSelectedCategoryId,
+  };
+  const scrollY = window.scrollY;
+  const headerFrag = document.createDocumentFragment();
+  const mainFrag = document.createDocumentFragment();
+  dom.main.style.minHeight = `${dom.main.offsetHeight}px`; // 文書高さ縮小によるスクロール位置クランプ防止
+  headerFrag.append(...dom.header.childNodes);
+  mainFrag.append(...dom.main.childNodes);
+  try {
+    state.route = route;
+    state.monthSelectedCategoryId = null;
+    state.annualSelectedMonth = null;
+    state.annualSelectedCategoryId = null;
+    renderRouteContent(route);
+    return buildPageSnapshot(getTopLayoutPositions());
+  } finally {
+    dom.header.replaceChildren(headerFrag);
+    dom.main.replaceChildren(mainFrag);
+    dom.main.style.minHeight = '';
+    Object.assign(state, savedSelection);
+    state.route = savedRoute;
+    if (window.scrollY !== scrollY) window.scrollTo(0, scrollY);
+  }
+}
+
+function setSnapshotX(el, x) {
+  el.style.transform = `translate3d(${x}px, 0, 0)`;
+}
+
+function finishActiveTransition() {
+  const anims = pageTransition.animations;
+  pageTransition.animations = [];
+  anims.forEach((anim) => {
+    try { anim.finish(); } catch (_) { /* noop */ }
+  });
+  const cleanup = pageTransition.cleanup;
+  pageTransition.cleanup = null;
+  if (cleanup) cleanup();
+}
+
+// specs: [{ el, from, to, shadeFrom?, shadeTo? }]
+function runSnapshotAnimations(specs, durationMs, onDone) {
+  const token = ++pageTransition.token;
+  const duration = canAnimatePageSlides() ? durationMs : 0;
+  const anims = [];
+  specs.forEach(({ el, from, to, shadeFrom, shadeTo }) => {
+    setSnapshotX(el, to);
+    if (duration > 0) {
+      anims.push(el.animate(
+        [{ transform: `translate3d(${from}px, 0, 0)` }, { transform: `translate3d(${to}px, 0, 0)` }],
+        { duration, easing: SLIDE_EASING }
+      ));
+    }
+    const shade = el.querySelector('.page-snapshot__shade');
+    if (shade && shadeTo != null) {
+      shade.style.opacity = String(shadeTo);
+      if (duration > 0 && shadeFrom != null) {
+        anims.push(shade.animate([{ opacity: shadeFrom }, { opacity: shadeTo }], { duration, easing: SLIDE_EASING }));
+      }
+    }
+  });
+  pageTransition.animations = anims;
+  pageTransition.cleanup = onDone;
+  if (!anims.length) {
+    finishActiveTransition();
+    return;
+  }
+  Promise.all(anims.map((a) => a.finished)).then(
+    () => { if (token === pageTransition.token) finishActiveTransition(); },
+    () => {}
+  );
+}
+
+// ボタン操作・画面階層移動のスライド（旧画面スナップショット + 描画済み新画面のスナップショット）
+function playPageSlide(kind, oldSnapshot) {
+  const layer = ensureTransitionLayer();
+  const W = getViewportWidth();
+  const newSnapshot = buildPageSnapshot(getTopLayoutPositions());
+  layer.replaceChildren();
+  let specs;
+  if (kind === 'slide-next') {
+    layer.append(oldSnapshot, newSnapshot);
+    specs = [{ el: oldSnapshot, from: 0, to: -W }, { el: newSnapshot, from: W, to: 0 }];
+  } else if (kind === 'slide-prev') {
+    layer.append(oldSnapshot, newSnapshot);
+    specs = [{ el: oldSnapshot, from: 0, to: W }, { el: newSnapshot, from: -W, to: 0 }];
+  } else if (kind === 'slide-forward') {
+    newSnapshot.classList.add('page-snapshot--front');
+    layer.append(oldSnapshot, newSnapshot);
+    specs = [
+      { el: oldSnapshot, from: 0, to: -W * PUSH_PARALLAX_RATIO, shadeFrom: 0, shadeTo: 1 },
+      { el: newSnapshot, from: W, to: 0 },
+    ];
+  } else {
+    oldSnapshot.classList.add('page-snapshot--front');
+    layer.append(newSnapshot, oldSnapshot);
+    specs = [
+      { el: newSnapshot, from: -W * PUSH_PARALLAX_RATIO, to: 0, shadeFrom: 1, shadeTo: 0 },
+      { el: oldSnapshot, from: 0, to: W },
+    ];
+  }
+  layer.hidden = false;
+  runSnapshotAnimations(specs, SLIDE_DURATION_MS, clearTransitionLayer);
+}
+
+function computeSettleDuration(distance, velocity) {
+  const speed = Math.max(Math.abs(velocity), 0.5);
+  return Math.round(Math.min(340, Math.max(180, (distance / speed) * 1.6)));
+}
+function rubberBand(dx, width) {
+  const sign = Math.sign(dx);
+  return sign * (1 - 1 / ((Math.abs(dx) * 0.55) / width + 1)) * width;
+}
+function getSwipeNeighborHash(direction) {
+  const route = state.route;
+  if (!route) return null;
+  if (route.view === 'month') {
+    const ym = direction === 'prev'
+      ? getPrevYearMonth(route.year, route.month)
+      : getNextYearMonth(route.year, route.month);
+    return `#/month/${ym.yearMonth}`;
+  }
+  if (route.view === 'annual') {
+    return `#/annual/${route.fiscalYear + (direction === 'prev' ? -1 : 1)}`;
+  }
+  return null;
+}
+function ensureSwipeNeighbor(direction) {
+  if (swipeGesture.neighbors[direction] !== undefined) return swipeGesture.neighbors[direction];
+  const hash = getSwipeNeighborHash(direction);
+  const route = hash ? parseHashRoute(hash) : null; // 1900〜2199 年度の範囲外は null → ラバーバンド
+  let el = null;
+  if (route) {
+    el = captureRoutePreviewSnapshot(route);
+    el.style.visibility = 'hidden';
+    pageTransition.layer.appendChild(el);
+  }
+  swipeGesture.neighbors[direction] = el;
+  swipeGesture.neighborHashes[direction] = route ? hash : null;
+  return el;
+}
+
+function beginSwipeDrag() {
+  finishActiveTransition();
+  const layer = ensureTransitionLayer();
+  layer.replaceChildren();
+  swipeGesture.current = captureCurrentPageSnapshot();
+  swipeGesture.neighbors = { prev: undefined, next: undefined };
+  swipeGesture.neighborHashes = { prev: null, next: null };
+  layer.appendChild(swipeGesture.current);
+  layer.hidden = false;
+  swipeGesture.mode = 'dragging';
+}
+function updateSwipeDrag(dx) {
+  const W = getViewportWidth();
+  const direction = dx < 0 ? 'next' : 'prev';
+  const neighbor = dx === 0 ? null : ensureSwipeNeighbor(direction);
+  const offset = neighbor ? Math.max(-W, Math.min(W, dx)) : rubberBand(dx, W);
+  swipeGesture.offset = offset;
+  setSnapshotX(swipeGesture.current, offset);
+  ['prev', 'next'].forEach((dir) => {
+    const el = swipeGesture.neighbors[dir];
+    if (!el) return;
+    if (dir === direction && offset !== 0) {
+      el.style.visibility = '';
+      setSnapshotX(el, dir === 'prev' ? offset - W : offset + W);
+    } else {
+      el.style.visibility = 'hidden';
+    }
+  });
+}
+function recordSwipeSample(x) {
+  const t = performance.now();
+  swipeGesture.samples.push({ x, t });
+  while (swipeGesture.samples.length > 2 && t - swipeGesture.samples[0].t > 100) swipeGesture.samples.shift();
+}
+function computeSwipeVelocity() {
+  const s = swipeGesture.samples;
+  if (s.length < 2) return 0;
+  const a = s[0];
+  const b = s[s.length - 1];
+  if (performance.now() - b.t > 100) return 0; // 指を止めてから離した
+  const dt = b.t - a.t;
+  return dt > 0 ? (b.x - a.x) / dt : 0;
+}
+function resetSwipeDragRefs() {
+  swipeGesture.current = null;
+  swipeGesture.neighbors = { prev: undefined, next: undefined };
+  swipeGesture.neighborHashes = { prev: null, next: null };
+}
+function abortSwipeDrag() {
+  swipeGesture.mode = 'ignored';
+  resetSwipeDragRefs();
+  clearTransitionLayer();
+}
+function endSwipeDrag({ cancelled }) {
+  const W = getViewportWidth();
+  const offset = swipeGesture.offset;
+  const velocity = computeSwipeVelocity();
+  const direction = offset < 0 ? 'next' : 'prev';
+  const neighbor = offset !== 0 ? swipeGesture.neighbors[direction] : null;
+  const hash = neighbor ? swipeGesture.neighborHashes[direction] : null;
+  const fast = Math.abs(velocity) >= SWIPE_FLICK_VELOCITY;
+  const sameDirFlick = fast && Math.sign(velocity) === Math.sign(offset);
+  const oppositeFlick = fast && Math.sign(velocity) === -Math.sign(offset);
+  const commit = !cancelled && !!hash && !oppositeFlick
+    && (Math.abs(offset) >= W * SWIPE_COMMIT_RATIO || sameDirFlick);
+
+  swipeGesture.mode = 'idle';
+  swipeGesture.suppressClickTarget = swipeGesture.target;
+  swipeGesture.suppressClickUntil = performance.now() + 500;
+  ['prev', 'next'].forEach((dir) => {
+    const el = swipeGesture.neighbors[dir];
+    if (el && el !== neighbor) el.remove();
+  });
+  const current = swipeGesture.current;
+  resetSwipeDragRefs();
+
+  if (commit) {
+    setPendingSwipe({ hash, direction, current, neighbor, offset, velocity });
+    navigateTo(hash); // hashchange → handleHashChange → completeSwipeTransition
+    return;
+  }
+  const specs = [{ el: current, from: offset, to: 0 }];
+  if (neighbor) {
+    specs.push({
+      el: neighbor,
+      from: direction === 'prev' ? offset - W : offset + W,
+      to: direction === 'prev' ? -W : W,
+    });
+  }
+  runSnapshotAnimations(specs, computeSettleDuration(Math.abs(offset), velocity), clearTransitionLayer);
+}
+function setPendingSwipe(data) {
+  pageTransition.pendingSwipe = data;
+  clearTimeout(pageTransition.pendingSwipeTimer);
+  pageTransition.pendingSwipeTimer = window.setTimeout(() => {
+    pageTransition.pendingSwipeTimer = null;
+    if (pageTransition.pendingSwipe === data) {
+      pageTransition.pendingSwipe = null;
+      clearTransitionLayer();
+    }
+  }, 1000);
+}
+function consumePendingSwipe(hash) {
+  const pending = pageTransition.pendingSwipe;
+  pageTransition.pendingSwipe = null;
+  clearTimeout(pageTransition.pendingSwipeTimer);
+  pageTransition.pendingSwipeTimer = null;
+  if (!pending) return null;
+  if (pending.hash === hash) return pending;
+  clearTransitionLayer();
+  return null;
+}
+function completeSwipeTransition(pending) {
+  const W = getViewportWidth();
+  const { current, neighbor, offset, velocity, direction } = pending;
+  runSnapshotAnimations(
+    [
+      { el: current, from: offset, to: direction === 'next' ? -W : W },
+      { el: neighbor, from: direction === 'next' ? offset + W : offset - W, to: 0 },
+    ],
+    computeSettleDuration(W - Math.abs(offset), velocity),
+    clearTransitionLayer
+  );
+}
+
+function setupPageSwipeGesture() {
+  const onTouchStart = (e) => {
+    if (swipeGesture.mode === 'dragging') {
+      if (e.touches.length > 1) endSwipeDrag({ cancelled: true });
+      return;
+    }
+    swipeGesture.mode = 'idle';
+    if (!isSwipeableView()) return;
+    if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden) return;
+    if (e.touches.length !== 1 || pageTransition.pendingSwipe) return;
+    const touch = e.touches[0];
+    if (touch.clientX <= SWIPE_EDGE_GUARD_PX || touch.clientX >= window.innerWidth - SWIPE_EDGE_GUARD_PX) return;
+    finishActiveTransition(); // アニメーション中でも次のスワイプを受け付ける
+    swipeGesture.mode = 'pending';
+    swipeGesture.startX = touch.clientX;
+    swipeGesture.startY = touch.clientY;
+    swipeGesture.offset = 0;
+    swipeGesture.samples = [];
+    swipeGesture.target = e.target;
+    recordSwipeSample(touch.clientX);
+  };
+  const onTouchMove = (e) => {
+    if (swipeGesture.mode !== 'pending' && swipeGesture.mode !== 'dragging') return;
+    if (e.touches.length !== 1) {
+      if (swipeGesture.mode === 'dragging') endSwipeDrag({ cancelled: true });
+      else swipeGesture.mode = 'ignored';
+      return;
+    }
+    const touch = e.touches[0];
+    const dx = touch.clientX - swipeGesture.startX;
+    const dy = touch.clientY - swipeGesture.startY;
+    if (swipeGesture.mode === 'pending') {
+      if (Math.abs(dx) < SWIPE_LOCK_SLOP_PX && Math.abs(dy) < SWIPE_LOCK_SLOP_PX) return;
+      if (Math.abs(dx) <= Math.abs(dy) * 1.2 || !e.cancelable) {
+        swipeGesture.mode = 'ignored'; // 縦スクロールとして扱う
         return;
       }
-      startX = touch.clientX;
-      startY = touch.clientY;
-      tracking = true;
-    },
-    { passive: true }
-  );
-
-  dom.main.addEventListener(
-    'touchcancel',
-    () => {
-      tracking = false;
-    },
-    { passive: true }
-  );
-
-  dom.main.addEventListener(
-    'touchend',
-    (e) => {
-      if (!tracking || state.route?.view !== 'month') return;
-      tracking = false;
-      if (!e.changedTouches.length) return;
-
-      const touch = e.changedTouches[0];
-      const dx = touch.clientX - startX;
-      const dy = touch.clientY - startY;
-
-      // 水平移動50px以上かつ垂直移動より明確に大きい場合のみ発火
-      if (Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
-        const { year, month } = state.route;
-        if (dx > 0) {
-          const prev = getPrevYearMonth(year, month);
-          navigateTo(`#/month/${prev.yearMonth}`);
-        } else {
-          const next = getNextYearMonth(year, month);
-          navigateTo(`#/month/${next.yearMonth}`);
-        }
-      }
-    },
-    { passive: true }
-  );
+      beginSwipeDrag();
+    }
+    e.preventDefault();
+    recordSwipeSample(touch.clientX);
+    updateSwipeDrag(dx);
+  };
+  const onTouchEnd = (e) => {
+    if (swipeGesture.mode === 'dragging') {
+      if (e.touches.length === 0) endSwipeDrag({ cancelled: false });
+      return;
+    }
+    if (e.touches.length === 0) swipeGesture.mode = 'idle';
+  };
+  const onTouchCancel = () => {
+    if (swipeGesture.mode === 'dragging') endSwipeDrag({ cancelled: true });
+    swipeGesture.mode = 'idle';
+  };
+  [dom.main, dom.header].forEach((el) => {
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+  });
+  // ドラッグ直後に指を離した要素へ誤タップが飛ぶのを防止
+  document.addEventListener('click', (e) => {
+    const t = swipeGesture.suppressClickTarget;
+    if (t && performance.now() < swipeGesture.suppressClickUntil && (e.target === t || t.contains?.(e.target))) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    swipeGesture.suppressClickTarget = null;
+  }, true);
 }
 
 /* ============================================================================
