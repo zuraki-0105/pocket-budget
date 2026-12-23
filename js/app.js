@@ -33,16 +33,31 @@ import {
   restoreTemplateFromTrash,
   restoreTransactionFromTrash,
   setCategoryFavorite,
+  setOnDataMutated,
   setTransactionFlagged,
   setTransactionHistoryDeleted,
 } from './db.js';
 import {
+  buildBackupJson,
   clearLastBackupAt,
   downloadBackupJson,
   downloadCsv,
   getLastBackupAt,
+  setLastBackupAt,
   validateBackupJson,
 } from './export.js';
+import {
+  clearGithubSyncConfig,
+  downloadBackupFromGithub,
+  getGithubSyncConfig,
+  getGithubSyncState,
+  parseRepoInput,
+  saveGithubSyncConfig,
+  testGithubConnection,
+  updateGithubSyncState,
+  uploadBackupToGithub,
+  validateRepoFilePath,
+} from './github-sync.js';
 import {
   CATEGORY_ICONS,
   ICON_GROUPS,
@@ -86,13 +101,24 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 
 const CHANGELOG_ENTRIES = [
   {
+    version: '2.3.0',
+    date: '2026-12-24',
+    tag: '最新',
+    title: 'GitHub 非公開リポジトリへの自動バックアップ・復元連携を追加',
+    items: [
+      '設定の「バックアップ・CSV出力」に GitHub 自動バックアップ連携を追加し、同一の JSON ファイルへ自動で上書き保存できるよう対応',
+      '明細・カテゴリ・定型の変更時に自動でバックアップし、オフライン中の変更もオンライン復帰時に自動送信',
+      '公開（Public）リポジトリへの誤保存防止チェック、空データ上書き確認、GitHub からのワンタップ復元に対応',
+    ],
+  },
+  {
     version: '2.2.0',
     date: '2026-12-23',
-    tag: '最新',
+    tag: '',
     title: 'スマホ画面端スワイプでの誤戻り防止に対応',
     items: [
       'iPhone等の画面端スワイプによる意図しないブラウザ戻る／進むを抑止（アプリ内遷移で履歴を積まない方式へ変更）',
@@ -301,6 +327,10 @@ const state = {
   extraFolderYears: loadCustomFolderYears(),
   lastViewedAnnualFY: getTodayParts().fiscalYear,
   csvExportRange: 'all',
+  githubSyncBusy: false,
+  githubEditingConfig: false,
+  githubTokenVisible: false,
+  githubFormDraft: null,
   changelogMajorTab: null,
   swRegistration: null,
   waitingWorker: null,
@@ -350,6 +380,7 @@ async function bootstrap() {
   setupCategoryDragReorder();
   setupSheetPagerGestures();
   setupPageSwipeGesture();
+  setupGithubSyncLifecycle();
   registerServiceWorker();
   requestPersistentStorage();
 
@@ -366,6 +397,9 @@ async function bootstrap() {
     );
     return;
   }
+
+  // 未送信の GitHub 自動バックアップがあればオンライン時に自動同期
+  flushPendingGithubBackupIfNeeded();
 
   renderBottomNav();
 
@@ -739,6 +773,11 @@ function handleHashChange() {
   state.route = parsed;
 
   // 画面切替時にグラフの一時選択をクリア
+  if (!prev || prev.view !== parsed.view) {
+    state.githubEditingConfig = false;
+    state.githubTokenVisible = false;
+    state.githubFormDraft = null;
+  }
   if (!prev || prev.view !== parsed.view || prev.yearMonth !== parsed.yearMonth) {
     state.monthSelectedCategoryId = null;
   }
@@ -3349,9 +3388,37 @@ function renderSettingsView() {
   const shouldRecommendBackup =
     state.transactions.length > 0 && daysElapsed >= 30;
 
-  const backupSubText = lastBackupIso
+  const ghConfig = getGithubSyncConfig();
+  const ghState = getGithubSyncState();
+  let backupBadgeHtml = shouldRecommendBackup
+    ? '<span class="badge-pill badge-pill--warn">推奨</span>'
+    : '';
+  let backupSubText = lastBackupIso
     ? `最終保存: ${formatDateTimeLabel(lastBackupIso)}`
     : '最終保存: まだありません';
+
+  if (ghConfig) {
+    if (state.githubSyncBusy) {
+      backupBadgeHtml = '<span class="badge-pill">同期中</span>';
+      backupSubText = `GitHub へバックアップ中（${ghConfig.owner}/${ghConfig.repo}）`;
+    } else if (ghState.lastError) {
+      backupBadgeHtml = '<span class="badge-pill badge-pill--danger">要確認</span>';
+      backupSubText = 'GitHub バックアップでエラーが発生しています';
+    } else if (ghConfig.autoSync && ghState.dirty) {
+      backupBadgeHtml = '<span class="badge-pill badge-pill--warn">未同期</span>';
+      backupSubText = 'GitHub 自動同期待機中（オンライン時に自動送信）';
+    } else if (ghConfig.autoSync) {
+      backupBadgeHtml = '<span class="badge-pill badge-pill--success">自動同期</span>';
+      const syncedIso = ghState.lastSyncedAt || lastBackupIso;
+      backupSubText = syncedIso
+        ? `GitHub 自動同期ON・最終: ${formatDateTimeLabel(syncedIso)}`
+        : 'GitHub 自動同期ON';
+    } else {
+      backupSubText = lastBackupIso
+        ? `GitHub連携済（自動OFF）・最終: ${formatDateTimeLabel(lastBackupIso)}`
+        : 'GitHub連携済（自動バックアップOFF）';
+    }
+  }
 
   const trashedTxCount = state.trashedTransactions.length;
   const trashedCatCount = state.trashedCategories.length;
@@ -3402,7 +3469,7 @@ function renderSettingsView() {
             <span class="settings-row__body">
               <span class="settings-row__label-row">
                 <span class="settings-row__label">バックアップ・CSV出力</span>
-                ${shouldRecommendBackup ? '<span class="badge-pill badge-pill--warn">推奨</span>' : ''}
+                ${backupBadgeHtml}
               </span>
               <span class="settings-row__sub tabular-nums">${escapeHtml(backupSubText)}</span>
             </span>
@@ -3460,7 +3527,11 @@ function renderSettingsView() {
           </div>
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">保存先</span>
-            <span class="settings-meta-row__val">端末内のみ（IndexedDB）</span>
+            <span class="settings-meta-row__val">${
+              ghConfig && ghConfig.autoSync
+                ? '端末内 ＋ GitHub（非公開）'
+                : '端末内のみ（IndexedDB）'
+            }</span>
           </div>
         </div>
       </section>
@@ -3601,6 +3672,260 @@ async function handleManualAppRefresh(btnEl) {
   window.location.reload();
 }
 
+/* ============================================================================
+ * GitHub 非公開リポジトリ自動バックアップ・復元制御（v2.3.0）
+ * ========================================================================== */
+
+const GITHUB_AUTO_SYNC_DEBOUNCE_MS = 2500;
+const githubSyncRuntime = {
+  timer: null,
+  inFlight: false,
+  pendingRerun: false,
+};
+
+function cancelGithubAutoSyncTimer() {
+  if (githubSyncRuntime.timer) {
+    clearTimeout(githubSyncRuntime.timer);
+    githubSyncRuntime.timer = null;
+  }
+}
+
+function refreshGithubUiIfVisible() {
+  if (!state.route) return;
+  if (state.route.view === 'backup' && !state.githubEditingConfig) {
+    renderBackupView();
+  } else if (state.route.view === 'settings') {
+    renderSettingsView();
+  }
+}
+
+function setupGithubSyncLifecycle() {
+  setOnDataMutated(() => {
+    scheduleGithubAutoBackup();
+  });
+
+  window.addEventListener('online', () => {
+    flushPendingGithubBackupIfNeeded();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      flushPendingGithubBackupIfNeeded();
+    }
+  });
+}
+
+function flushPendingGithubBackupIfNeeded() {
+  const config = getGithubSyncConfig();
+  if (!config || !config.autoSync) return;
+  const syncState = getGithubSyncState();
+  if (!syncState.dirty || !navigator.onLine) return;
+  scheduleGithubAutoBackup({ immediate: true });
+}
+
+function scheduleGithubAutoBackup({ immediate = false } = {}) {
+  const config = getGithubSyncConfig();
+  if (!config || !config.autoSync) return;
+
+  updateGithubSyncState({ dirty: true });
+  cancelGithubAutoSyncTimer();
+
+  if (!navigator.onLine) {
+    refreshGithubUiIfVisible();
+    return;
+  }
+
+  if (githubSyncRuntime.inFlight) {
+    githubSyncRuntime.pendingRerun = true;
+    return;
+  }
+
+  const delay = immediate ? 0 : GITHUB_AUTO_SYNC_DEBOUNCE_MS;
+  githubSyncRuntime.timer = window.setTimeout(() => {
+    githubSyncRuntime.timer = null;
+    runGithubBackup({ manual: false });
+  }, delay);
+}
+
+async function runGithubBackup({ manual = false, forceEmpty = false } = {}) {
+  const config = getGithubSyncConfig();
+  if (!config) return false;
+
+  if (githubSyncRuntime.inFlight) {
+    if (manual) {
+      showToast('現在 GitHub へバックアップ中です', 'info', 2000);
+    } else {
+      githubSyncRuntime.pendingRerun = true;
+    }
+    return false;
+  }
+
+  if (!navigator.onLine) {
+    updateGithubSyncState({ dirty: true });
+    if (manual) {
+      showToast('オフラインのため送信できません。通信接続後に再度お試しください。', 'error', 3500);
+    }
+    refreshGithubUiIfVisible();
+    return false;
+  }
+
+  cancelGithubAutoSyncTimer();
+
+  // 手動実行時：ローカル明細0件で GitHub 側に既存バックアップがある場合は誤上書きを確認
+  if (manual && !forceEmpty && state.transactions.length === 0) {
+    try {
+      const check = await testGithubConnection(config);
+      if (check.fileExists) {
+        const confirmed = await showConfirmDialog({
+          title: '空データで上書き確認',
+          message: `現在この端末には明細が0件です。\nGitHub（${config.owner}/${config.repo} の ${config.path}）上の既存バックアップを上書きしてよろしいですか？`,
+          confirmLabel: '上書きする',
+          destructive: true,
+        });
+        if (!confirmed) return false;
+      }
+    } catch (err) {
+      updateGithubSyncState({ lastError: err.message || '接続確認に失敗しました。' });
+      refreshGithubUiIfVisible();
+      await showAlertDialog('GitHub バックアップ失敗', err.message || '接続確認に失敗しました。');
+      return false;
+    }
+  }
+
+  githubSyncRuntime.inFlight = true;
+  githubSyncRuntime.pendingRerun = false;
+  state.githubSyncBusy = true;
+  refreshGithubUiIfVisible();
+
+  try {
+    const [categories, transactions, templates] = await Promise.all([
+      getAllCategories(),
+      getAllTransactions(),
+      getAllTemplates(),
+    ]);
+    const jsonText = buildBackupJson(categories, transactions, templates);
+    const res = await uploadBackupToGithub(config, jsonText);
+
+    setLastBackupAt(res.syncedAt);
+    updateGithubSyncState({
+      lastSyncedAt: res.syncedAt,
+      dirty: githubSyncRuntime.pendingRerun,
+      lastError: '',
+    });
+
+    if (manual) {
+      showToast('GitHub にバックアップを上書き保存しました', 'success');
+    }
+    return true;
+  } catch (err) {
+    console.error('[GitHubSync]', err);
+    if (err && err.isNetworkError && !manual) {
+      // 自動バックアップ時のオフライン・一時的切断はサイレントで次回再試行
+      updateGithubSyncState({ dirty: true });
+    } else {
+      const msg = err?.message || 'GitHub への保存に失敗しました。';
+      updateGithubSyncState({ dirty: true, lastError: msg });
+      if (manual) {
+        await showAlertDialog('GitHub バックアップ失敗', msg);
+      } else {
+        showToast(`GitHub自動バックアップ失敗: ${msg}`, 'error', 5000);
+      }
+    }
+    return false;
+  } finally {
+    githubSyncRuntime.inFlight = false;
+    state.githubSyncBusy = false;
+    const shouldRerun = githubSyncRuntime.pendingRerun;
+    githubSyncRuntime.pendingRerun = false;
+    refreshGithubUiIfVisible();
+    if (shouldRerun) {
+      scheduleGithubAutoBackup({ immediate: true });
+    }
+  }
+}
+
+async function handleGithubRestore() {
+  const config = getGithubSyncConfig();
+  if (!config) return;
+  if (githubSyncRuntime.inFlight) {
+    showToast('現在 GitHub と同期中です。少しお待ちください。', 'info', 2000);
+    return;
+  }
+  if (!navigator.onLine) {
+    showToast('オフラインのため GitHub から読み込めません。', 'error', 3500);
+    return;
+  }
+
+  githubSyncRuntime.inFlight = true;
+  state.githubSyncBusy = true;
+  refreshGithubUiIfVisible();
+
+  let downloaded;
+  try {
+    downloaded = await downloadBackupFromGithub(config);
+  } catch (err) {
+    console.error('[GitHubRestore]', err);
+    const msg = err?.message || 'GitHub からの読み込みに失敗しました。';
+    updateGithubSyncState({ lastError: msg });
+    githubSyncRuntime.inFlight = false;
+    state.githubSyncBusy = false;
+    refreshGithubUiIfVisible();
+    await showAlertDialog('GitHub 復元エラー', msg);
+    return;
+  }
+
+  githubSyncRuntime.inFlight = false;
+  state.githubSyncBusy = false;
+  refreshGithubUiIfVisible();
+
+  const result = validateBackupJson(downloaded.jsonText);
+  if (!result.ok) {
+    await showAlertDialog(
+      '復元できません',
+      `GitHub 上のファイル形式が不正です。\n${result.error}\n\n現在のデータは変更されていません。`
+    );
+    return;
+  }
+
+  const tplCount = result.templates ? result.templates.length : 0;
+  const tplMsg = tplCount > 0 ? `、定型 ${tplCount} 件` : '';
+  const confirmed = await showConfirmDialog({
+    title: 'GitHub から復元',
+    message: `GitHub（${config.owner}/${config.repo}）のバックアップで現在のデータをすべて上書きします（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）。実行しますか？`,
+    confirmLabel: '上書きして復元',
+    destructive: true,
+  });
+  if (!confirmed) return;
+
+  try {
+    cancelGithubAutoSyncTimer();
+    await restoreAllData(
+      result.categories,
+      result.transactions,
+      result.templates || []
+    );
+    await reloadMemoryState();
+    const nowIso = new Date().toISOString();
+    setLastBackupAt(nowIso);
+    updateGithubSyncState({ lastSyncedAt: nowIso, dirty: false, lastError: '' });
+    showToast(
+      `GitHub から復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）`,
+      'success'
+    );
+    renderCurrentRoute('none');
+  } catch (err) {
+    console.error(err);
+    if (isQuotaExceededError(err)) {
+      showQuotaErrorToast();
+    } else {
+      await showAlertDialog(
+        '復元に失敗しました',
+        'データベースへの書き込み中にエラーが発生しました。既存データはロールバックにより保護されています。'
+      );
+    }
+  }
+}
+
 function renderBackupView() {
   dom.header.innerHTML = `
     <div class="header-bar header-bar--sub">
@@ -3622,6 +3947,217 @@ function renderBackupView() {
   const shouldRecommendBackup =
     state.transactions.length > 0 && daysElapsed >= 30;
 
+  const ghConfig = getGithubSyncConfig();
+  const ghState = getGithubSyncState();
+  const showGhForm = !ghConfig || state.githubEditingConfig;
+
+  let ghStatusBadgeHtml = '<span class="badge-pill badge-pill--muted">未設定</span>';
+  if (ghConfig) {
+    if (state.githubSyncBusy) {
+      ghStatusBadgeHtml = '<span class="badge-pill">同期中...</span>';
+    } else if (ghState.lastError) {
+      ghStatusBadgeHtml = '<span class="badge-pill badge-pill--danger">エラー</span>';
+    } else if (ghConfig.autoSync && ghState.dirty) {
+      ghStatusBadgeHtml = '<span class="badge-pill badge-pill--warn">未同期あり</span>';
+    } else if (ghConfig.autoSync) {
+      ghStatusBadgeHtml = '<span class="badge-pill badge-pill--success">自動同期ON</span>';
+    } else {
+      ghStatusBadgeHtml = '<span class="badge-pill badge-pill--muted">手動のみ</span>';
+    }
+  }
+
+  const formDraft = state.githubFormDraft || {
+    repoInput: ghConfig ? `${ghConfig.owner}/${ghConfig.repo}` : '',
+    branch: ghConfig ? ghConfig.branch : 'main',
+    path: ghConfig ? ghConfig.path : 'backup.json',
+    token: ghConfig ? ghConfig.token : '',
+    autoSync: ghConfig ? ghConfig.autoSync : true,
+  };
+
+  const githubGuideHtml = `
+    <details class="github-guide">
+      <summary class="github-guide__summary">初回セットアップ手順（Fine-grained トークン）</summary>
+      <ol class="github-guide__steps">
+        <li>GitHub でバックアップ専用の <strong>Private（非公開）</strong> リポジトリを作成します（例：<code>kakeibo-backup</code>／作成時に <em>Add a README file</em> を ON）。</li>
+        <li>GitHub の <strong>Settings → Developer settings → Personal access tokens → Fine-grained tokens</strong> で新しいトークンを作成します。</li>
+        <li>Repository access で <strong>Only select repositories</strong> を選び、作成した非公開リポジトリだけを指定します。</li>
+        <li>Permissions → Repository permissions → <strong>Contents</strong> を <strong>Read and write</strong> にして生成したトークンを下に入力します。</li>
+      </ol>
+    </details>
+  `;
+
+  const githubCardHtml = showGhForm
+    ? `
+      <div class="card settings-card">
+        <div class="github-card-head">
+          <span class="github-card-head__title">GitHub リポジトリ連携</span>
+          ${ghStatusBadgeHtml}
+        </div>
+        <p class="settings-help">
+          非公開リポジトリ上の同じ JSON ファイルへ毎回自動で上書き保存します。設定情報とトークンはこの端末内だけに保存され、バックアップデータには含まれません。
+        </p>
+        ${githubGuideHtml}
+        <form id="github-config-form" class="github-form" novalidate>
+          <div class="field-group">
+            <label class="field-label" for="gh-repo-input">非公開リポジトリ（ユーザー名/リポジトリ名）</label>
+            <input
+              type="text"
+              id="gh-repo-input"
+              class="text-input"
+              placeholder="例: username/kakeibo-backup"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              value="${escapeHtml(formDraft.repoInput)}"
+            >
+          </div>
+          <div class="github-form__row">
+            <div class="field-group">
+              <label class="field-label" for="gh-branch-input">ブランチ</label>
+              <input
+                type="text"
+                id="gh-branch-input"
+                class="text-input"
+                placeholder="main"
+                autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                value="${escapeHtml(formDraft.branch)}"
+              >
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="gh-path-input">ファイル名</label>
+              <input
+                type="text"
+                id="gh-path-input"
+                class="text-input"
+                placeholder="backup.json"
+                autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                value="${escapeHtml(formDraft.path)}"
+              >
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="gh-token-input">Personal Access Token（Fine-grained）</label>
+            <div class="password-input-wrap">
+              <input
+                type="${state.githubTokenVisible ? 'text' : 'password'}"
+                id="gh-token-input"
+                class="text-input password-input-wrap__field"
+                placeholder="github_pat_..."
+                autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                value="${escapeHtml(formDraft.token)}"
+              >
+              <button
+                type="button"
+                class="password-toggle-btn"
+                id="gh-token-toggle-btn"
+                aria-label="${state.githubTokenVisible ? 'トークンを隠す' : 'トークンを表示'}"
+              >
+                ${renderUiIcon(state.githubTokenVisible ? 'eyeOff' : 'eye', 'password-toggle-btn__svg')}
+              </button>
+            </div>
+          </div>
+          <label class="toggle-row" for="gh-auto-sync-checkbox">
+            <span class="toggle-row__text">
+              <span class="toggle-row__label">変更時に自動バックアップ</span>
+              <span class="toggle-row__sub">記録やカテゴリを変更すると自動で上書き保存</span>
+            </span>
+            <span class="ios-switch">
+              <input
+                type="checkbox"
+                id="gh-auto-sync-checkbox"
+                class="ios-switch__input"
+                ${formDraft.autoSync ? 'checked' : ''}
+              >
+              <span class="ios-switch__track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <p id="gh-form-error" class="field-error" role="alert"></p>
+          <div class="settings-btn-stack">
+            <button type="submit" class="btn btn--primary btn--full" id="gh-save-config-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
+              ${renderUiIcon('cloudUpload', 'btn__svg')}
+              <span id="gh-save-config-label">接続テストして保存</span>
+            </button>
+            ${
+              ghConfig
+                ? '<button type="button" class="btn btn--secondary btn--full" id="gh-cancel-edit-btn">キャンセル</button>'
+                : ''
+            }
+          </div>
+        </form>
+      </div>
+    `
+    : `
+      <div class="card settings-card">
+        <div class="github-card-head">
+          <span class="github-card-head__title">GitHub リポジトリ連携</span>
+          ${ghStatusBadgeHtml}
+        </div>
+        <div class="github-meta-list">
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">保存先</span>
+            <span class="settings-meta-row__val github-meta-mono">${escapeHtml(ghConfig.owner)}/${escapeHtml(ghConfig.repo)}</span>
+          </div>
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">対象ファイル</span>
+            <span class="settings-meta-row__val github-meta-mono">${escapeHtml(ghConfig.branch)} : ${escapeHtml(ghConfig.path)}</span>
+          </div>
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">最終同期</span>
+            <span class="settings-meta-row__val tabular-nums">${escapeHtml(formatDateTimeLabel(ghState.lastSyncedAt))}</span>
+          </div>
+        </div>
+        ${
+          ghState.lastError
+            ? `
+              <div class="github-error-box" role="alert">
+                <span class="github-error-box__icon">${renderUiIcon('alert', 'github-error-box__svg')}</span>
+                <span class="github-error-box__text">${escapeHtml(ghState.lastError)}</span>
+              </div>
+            `
+            : ''
+        }
+        <label class="toggle-row" for="gh-auto-sync-live">
+          <span class="toggle-row__text">
+            <span class="toggle-row__label">変更時に自動バックアップ</span>
+            <span class="toggle-row__sub">オフライン中の変更もオンライン復帰時に自動送信</span>
+          </span>
+          <span class="ios-switch">
+            <input
+              type="checkbox"
+              id="gh-auto-sync-live"
+              class="ios-switch__input"
+              ${ghConfig.autoSync ? 'checked' : ''}
+            >
+            <span class="ios-switch__track" aria-hidden="true"></span>
+          </span>
+        </label>
+        <div class="settings-btn-stack">
+          <button type="button" class="btn btn--primary btn--full" id="gh-backup-now-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
+            ${renderUiIcon('cloudUpload', 'btn__svg')}
+            <span>${state.githubSyncBusy ? '同期中...' : '今すぐ GitHub にバックアップ'}</span>
+          </button>
+          <button type="button" class="btn btn--secondary btn--full" id="gh-restore-now-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
+            ${renderUiIcon('cloudDownload', 'btn__svg')}
+            <span>GitHub から復元</span>
+          </button>
+        </div>
+        <div class="github-footer-links">
+          <button type="button" class="github-text-link" id="gh-edit-config-btn" ${state.githubSyncBusy ? 'disabled' : ''}>連携設定を編集</button>
+          <button type="button" class="github-text-link github-text-link--danger" id="gh-disconnect-btn" ${state.githubSyncBusy ? 'disabled' : ''}>連携を解除</button>
+        </div>
+      </div>
+    `;
+
   const availableYears = getAvailableFiscalYears();
   if (
     state.csvExportRange !== 'all' &&
@@ -3641,9 +4177,15 @@ function renderBackupView() {
 
   dom.main.innerHTML = `
     <div class="page-container">
-      <!-- JSONバックアップ・復元 -->
+      <!-- GitHub 自動バックアップ -->
       <section class="settings-section">
-        <h2 class="settings-section__title">バックアップと復元（JSON）</h2>
+        <h2 class="settings-section__title">GitHub 自動バックアップ</h2>
+        ${githubCardHtml}
+      </section>
+
+      <!-- 手動 JSONバックアップ・復元 -->
+      <section class="settings-section">
+        <h2 class="settings-section__title">手動バックアップと復元（JSON）</h2>
         ${
           shouldRecommendBackup
             ? `
@@ -3654,7 +4196,7 @@ function renderBackupView() {
                   lastBackupIso
                     ? '前回のバックアップから30日以上経過しています。'
                     : 'まだバックアップが作成されていません。'
-                }端末変更やブラウザ消去に備え、JSONバックアップの保存をおすすめします。
+                }端末変更やブラウザ消去に備え、バックアップの保存をおすすめします。
               </p>
             </div>
           `
@@ -3666,9 +4208,9 @@ function renderBackupView() {
             <span class="settings-meta-row__val tabular-nums">${escapeHtml(formatDateTimeLabel(lastBackupIso))}</span>
           </div>
           <div class="settings-btn-stack">
-            <button type="button" class="btn btn--primary btn--full" id="export-json-btn">
+            <button type="button" class="btn btn--secondary btn--full" id="export-json-btn">
               ${renderUiIcon('download', 'btn__svg')}
-              <span>JSONバックアップを保存</span>
+              <span>JSONファイルをダウンロード</span>
             </button>
             <button type="button" class="btn btn--secondary btn--full" id="import-json-btn">
               ${renderUiIcon('upload', 'btn__svg')}
@@ -3718,15 +4260,172 @@ function renderBackupView() {
           </div>
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">データ保存先</span>
-            <span class="settings-meta-row__val">この端末のみ（IndexedDB）</span>
+            <span class="settings-meta-row__val">${
+              ghConfig && ghConfig.autoSync
+                ? 'この端末 ＋ GitHub（非公開）'
+                : 'この端末のみ（IndexedDB）'
+            }</span>
           </div>
           <p class="settings-help">
-            すべての家計簿データはこの端末内だけに保存され、外部サーバーへ送信されることはありません。
+            ${
+              ghConfig
+                ? '通常データはこの端末の IndexedDB に保存され、GitHub 連携時は指定したご自身の非公開リポジトリのみにバックアップが保存されます。'
+                : 'すべての家計簿データはこの端末内だけに保存され、外部サーバーへ送信されることはありません。'
+            }
           </p>
         </div>
       </section>
     </div>
   `;
+
+  // GitHub 連携フォーム／ステータス操作のイベントバインド
+  if (showGhForm) {
+    const repoInput = document.getElementById('gh-repo-input');
+    const branchInput = document.getElementById('gh-branch-input');
+    const pathInput = document.getElementById('gh-path-input');
+    const tokenInput = document.getElementById('gh-token-input');
+    const autoSyncCheckbox = document.getElementById('gh-auto-sync-checkbox');
+    const formErrorEl = document.getElementById('gh-form-error');
+    const saveBtn = document.getElementById('gh-save-config-btn');
+    const saveLabel = document.getElementById('gh-save-config-label');
+
+    const snapshotDraft = () => ({
+      repoInput: repoInput.value,
+      branch: branchInput.value,
+      path: pathInput.value,
+      token: tokenInput.value,
+      autoSync: autoSyncCheckbox.checked,
+    });
+
+    document.getElementById('gh-token-toggle-btn').addEventListener('click', () => {
+      state.githubFormDraft = snapshotDraft();
+      state.githubTokenVisible = !state.githubTokenVisible;
+      renderBackupView();
+    });
+
+    const cancelEditBtn = document.getElementById('gh-cancel-edit-btn');
+    if (cancelEditBtn) {
+      cancelEditBtn.addEventListener('click', () => {
+        state.githubEditingConfig = false;
+        state.githubTokenVisible = false;
+        state.githubFormDraft = null;
+        renderBackupView();
+      });
+    }
+
+    document.getElementById('github-config-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      formErrorEl.textContent = '';
+
+      const parsedRepo = parseRepoInput(repoInput.value);
+      if (!parsedRepo.ok) {
+        formErrorEl.textContent = parsedRepo.error;
+        repoInput.focus();
+        return;
+      }
+      const pathVal = validateRepoFilePath(pathInput.value);
+      if (!pathVal.ok) {
+        formErrorEl.textContent = pathVal.error;
+        pathInput.focus();
+        return;
+      }
+      const token = tokenInput.value.trim();
+      if (!token) {
+        formErrorEl.textContent = 'Personal Access Token を入力してください。';
+        tokenInput.focus();
+        return;
+      }
+      const branch = branchInput.value.trim() || 'main';
+      const candidate = {
+        owner: parsedRepo.owner,
+        repo: parsedRepo.repo,
+        branch,
+        path: pathVal.path,
+        token,
+        autoSync: autoSyncCheckbox.checked,
+      };
+
+      saveBtn.disabled = true;
+      saveLabel.textContent = '接続を確認中...';
+      try {
+        const check = await testGithubConnection(candidate);
+        const saved = saveGithubSyncConfig({
+          ...candidate,
+          branch: check.branch,
+        });
+        updateGithubSyncState({ lastError: '', dirty: false });
+        state.githubEditingConfig = false;
+        state.githubTokenVisible = false;
+        state.githubFormDraft = null;
+        renderBackupView();
+
+        if (check.fileExists) {
+          showToast(
+            'GitHub に接続しました（既存バックアップが見つかりました）',
+            'success',
+            3600
+          );
+        } else if (saved.autoSync && state.transactions.length > 0) {
+          showToast('GitHub に接続しました。初回バックアップを保存します', 'success', 2600);
+          runGithubBackup({ manual: false });
+        } else {
+          showToast('GitHub 連携を設定しました', 'success');
+        }
+      } catch (err) {
+        formErrorEl.textContent = err?.message || '接続テストに失敗しました。';
+        saveBtn.disabled = false;
+        saveLabel.textContent = '接続テストして保存';
+      }
+    });
+  } else {
+    document.getElementById('gh-auto-sync-live').addEventListener('change', (e) => {
+      const enabled = e.target.checked;
+      saveGithubSyncConfig({ ...ghConfig, autoSync: enabled });
+      if (!enabled) {
+        cancelGithubAutoSyncTimer();
+      } else {
+        flushPendingGithubBackupIfNeeded();
+      }
+      renderBackupView();
+      showToast(
+        enabled ? '自動バックアップを ON にしました' : '自動バックアップを OFF にしました',
+        'info',
+        2000
+      );
+    });
+
+    document.getElementById('gh-backup-now-btn').addEventListener('click', () => {
+      runGithubBackup({ manual: true });
+    });
+
+    document.getElementById('gh-restore-now-btn').addEventListener('click', () => {
+      handleGithubRestore();
+    });
+
+    document.getElementById('gh-edit-config-btn').addEventListener('click', () => {
+      state.githubEditingConfig = true;
+      state.githubTokenVisible = false;
+      state.githubFormDraft = null;
+      renderBackupView();
+    });
+
+    document.getElementById('gh-disconnect-btn').addEventListener('click', async () => {
+      const confirmed = await showConfirmDialog({
+        title: 'GitHub 連携を解除',
+        message: 'この端末から GitHub の接続設定とトークンを削除します。\n※GitHub 上に保存済みのバックアップファイル自体は削除されません。',
+        confirmLabel: '連携を解除',
+        destructive: true,
+      });
+      if (!confirmed) return;
+      cancelGithubAutoSyncTimer();
+      clearGithubSyncConfig();
+      state.githubEditingConfig = false;
+      state.githubTokenVisible = false;
+      state.githubFormDraft = null;
+      renderBackupView();
+      showToast('GitHub 連携を解除しました', 'info');
+    });
+  }
 
   document.getElementById('export-json-btn').addEventListener('click', () => {
     try {
@@ -4586,6 +5285,7 @@ async function handleJsonImportFile(file) {
       result.templates || []
     );
     await reloadMemoryState();
+    scheduleGithubAutoBackup();
     showToast(
       `復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）`,
       'success'
@@ -7895,8 +8595,15 @@ function openResetFlowDialog() {
       execBtn.disabled = true;
       execBtn.textContent = '初期化中...';
       try {
+        cancelGithubAutoSyncTimer();
         await resetAllData();
         clearLastBackupAt();
+        // 初期化後の空データで GitHub 上のバックアップが自動上書きされないよう自動同期を一時 OFF にする
+        const existingGh = getGithubSyncConfig();
+        if (existingGh && existingGh.autoSync) {
+          saveGithubSyncConfig({ ...existingGh, autoSync: false });
+        }
+        updateGithubSyncState({ dirty: false, lastError: '' });
         await reloadMemoryState();
         state.extraFolderYears.clear();
         saveCustomFolderYears(state.extraFolderYears);

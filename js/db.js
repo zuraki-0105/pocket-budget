@@ -63,6 +63,25 @@ export function getInitialSeedCategories() {
 }
 
 let dbPromise = null;
+let onDataMutatedCallback = null;
+
+/**
+ * ユーザー操作による IndexedDB 書き込み完了時のフックを登録（GitHub 自動バックアップ用）
+ * ※初回シード・復元・初期化では自動発火しない
+ */
+export function setOnDataMutated(callback) {
+  onDataMutatedCallback = typeof callback === 'function' ? callback : null;
+}
+
+function notifyDataMutated() {
+  if (onDataMutatedCallback) {
+    try {
+      onDataMutatedCallback();
+    } catch (err) {
+      console.error('[onDataMutated]', err);
+    }
+  }
+}
 
 function requestToPromise(request) {
   return new Promise((resolve, reject) => {
@@ -238,6 +257,7 @@ export async function putTemplate(template) {
   const tx = db.transaction(STORE_TEMPLATES, 'readwrite');
   tx.objectStore(STORE_TEMPLATES).put(template);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return template;
 }
 
@@ -249,6 +269,7 @@ export async function removeTemplate(id) {
   const tx = db.transaction(STORE_TEMPLATES, 'readwrite');
   tx.objectStore(STORE_TEMPLATES).delete(id);
   await transactionToPromise(tx);
+  notifyDataMutated();
 }
 
 /**
@@ -267,6 +288,7 @@ export async function moveTemplateToTrash(id) {
   const updated = { ...item, deletedAt: now, updatedAt: now };
   store.put(updated);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return updated;
 }
 
@@ -299,6 +321,7 @@ export async function restoreTemplateFromTrash(id) {
 
   tplStore.put(next);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return next;
 }
 
@@ -318,6 +341,7 @@ export async function setTransactionFlagged(id, flagged) {
   if (!updated.flagged) delete updated.flagged;
   store.put(updated);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return updated;
 }
 
@@ -341,6 +365,7 @@ export async function setTransactionHistoryDeleted(id, deletedAt) {
   }
   store.put(updated);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return updated;
 }
 
@@ -352,6 +377,7 @@ export async function putTransaction(record) {
   const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
   tx.objectStore(STORE_TRANSACTIONS).put(record);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return record;
 }
 
@@ -363,6 +389,7 @@ export async function removeTransaction(id) {
   const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
   tx.objectStore(STORE_TRANSACTIONS).delete(id);
   await transactionToPromise(tx);
+  notifyDataMutated();
 }
 
 /**
@@ -385,6 +412,7 @@ export async function setCategoryFavorite(id, favorite) {
   }
   store.put(updated);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return updated;
 }
 
@@ -396,6 +424,7 @@ export async function putCategory(category) {
   const tx = db.transaction(STORE_CATEGORIES, 'readwrite');
   tx.objectStore(STORE_CATEGORIES).put(category);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return category;
 }
 
@@ -410,6 +439,7 @@ export async function putCategoriesBatch(categories) {
     store.put(cat);
   }
   await transactionToPromise(tx);
+  notifyDataMutated();
 }
 
 /**
@@ -439,6 +469,7 @@ export async function moveTransactionToTrash(id) {
   const updated = { ...item, deletedAt: now, updatedAt: now };
   store.put(updated);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return updated;
 }
 
@@ -471,6 +502,7 @@ export async function restoreTransactionFromTrash(id) {
 
   txStore.put(next);
   await transactionToPromise(tx);
+  notifyDataMutated();
   return next;
 }
 
@@ -536,6 +568,7 @@ export async function moveCategoryToTrash(categoryId) {
     deletedAt: now,
   });
   await transactionToPromise(tx);
+  notifyDataMutated();
 
   return {
     trashedCategory: category,
@@ -609,6 +642,7 @@ export async function restoreCategoryFromTrash(categoryId) {
   }
 
   await transactionToPromise(tx);
+  notifyDataMutated();
   return { category: restoredCat, restoredTxCount };
 }
 
@@ -670,6 +704,7 @@ export async function permanentlyDeleteCategory(categoryId) {
 
   catStore.delete(categoryId);
   await transactionToPromise(tx);
+  notifyDataMutated();
 }
 
 /**
@@ -692,6 +727,7 @@ export async function moveFiscalYearTransactionsToTrash(fiscalYear) {
   }
 
   await transactionToPromise(tx);
+  if (movedCount > 0) notifyDataMutated();
   return movedCount;
 }
 
@@ -750,6 +786,7 @@ export async function emptyTrashAll() {
   }
 
   await transactionToPromise(tx);
+  notifyDataMutated();
 }
 
 /**

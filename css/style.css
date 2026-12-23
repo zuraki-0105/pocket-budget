@@ -799,6 +799,16 @@ body.is-swipe-view .app-header {
   color: #92400E;
 }
 
+.badge-pill--success {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
+.badge-pill--danger {
+  background: rgba(220, 38, 38, 0.12);
+  color: #B91C1C;
+}
+
 .cat-badge {
   width: 40px;
   height: 40px;
@@ -2092,6 +2102,264 @@ body.is-swipe-view .app-header {
 
 .settings-help--page {
   padding: 0 6px;
+}
+
+/* GitHub 自動バックアップ連携UI */
+.github-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.github-card-head__title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.github-meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.github-meta-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+.github-guide {
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  padding: 10px 12px;
+}
+
+.github-guide__summary {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--accent);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.github-guide__summary::-webkit-details-marker {
+  display: none;
+}
+
+.github-guide__summary::after {
+  content: "▸";
+  font-size: 0.85rem;
+  color: var(--text-tertiary);
+  transition: transform 160ms var(--ease-ios);
+}
+
+.github-guide[open] .github-guide__summary::after {
+  transform: rotate(90deg);
+}
+
+.github-guide__steps {
+  margin: 10px 0 2px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.github-guide__steps strong {
+  color: var(--text-primary);
+}
+
+.github-guide__steps code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.06);
+  font-size: 0.75rem;
+}
+
+.github-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.github-form__row {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 10px;
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap__field {
+  padding-right: 46px;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 2px;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.password-toggle-btn:active {
+  background: var(--bg-pressed);
+}
+
+.password-toggle-btn__svg {
+  width: 19px;
+  height: 19px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+
+.toggle-row__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toggle-row__label {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.toggle-row__sub {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.ios-switch {
+  position: relative;
+  width: 50px;
+  height: 30px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.ios-switch__input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.ios-switch__track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #D1D1D6;
+  transition: background-color 180ms var(--ease-ios);
+}
+
+.ios-switch__track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+  transition: transform 200ms var(--ease-ios);
+}
+
+.ios-switch__input:checked + .ios-switch__track {
+  background: #34C759;
+}
+
+.ios-switch__input:checked + .ios-switch__track::after {
+  transform: translateX(20px);
+}
+
+.ios-switch__input:focus-visible + .ios-switch__track {
+  box-shadow: 0 0 0 3px rgba(0, 102, 204, 0.25);
+}
+
+.github-error-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(220, 38, 38, 0.22);
+  color: #B91C1C;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+.github-error-box__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.github-error-box__svg {
+  width: 17px;
+  height: 17px;
+}
+
+.github-footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.github-text-link {
+  min-height: 40px;
+  padding: 4px 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--accent);
+  border-radius: 8px;
+}
+
+.github-text-link:active:not(:disabled) {
+  background: var(--bg-pressed);
+}
+
+.github-text-link--danger {
+  color: var(--danger);
 }
 
 .notice-banner {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v15';
+const CACHE_NAME = 'kakeibo-shell-v16';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -10,6 +10,7 @@ const APP_SHELL_ASSETS = [
   './js/icons.js',
   './js/charts.js',
   './js/export.js',
+  './js/github-sync.js',
   './js/utils.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

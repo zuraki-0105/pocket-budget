@@ -676,6 +676,10 @@ export const UI_ICONS = {
   bookmark: '<path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.5L6 21V4.5Z"/>',
   bookmarkPlus: '<path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.5L6 21V4.5Z"/><path d="M12 7.5v5"/><path d="M9.5 10h5"/>',
   filter: '<path d="M3.5 5h17l-6.5 7.5V19l-4-2v-4.5L3.5 5Z"/>',
+  cloudUpload: '<path d="M7 18h10a4 4 0 0 0 .9-7.9A5.5 5.5 0 0 0 7.4 8.7 4 4 0 0 0 7 18Z"/><path d="M12 16v-5"/><path d="M9.5 13.5L12 11l2.5 2.5"/>',
+  cloudDownload: '<path d="M7 18h10a4 4 0 0 0 .9-7.9A5.5 5.5 0 0 0 7.4 8.7 4 4 0 0 0 7 18Z"/><path d="M12 11v5"/><path d="M9.5 13.5L12 16l2.5-2.5"/>',
+  eye: '<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 10.6a2.7 2.7 0 0 0 3.8 3.8"/><path d="M9.4 5.4A9.8 9.8 0 0 1 12 5c6 0 9.5 7 9.5 7a16.8 16.8 0 0 1-3.3 4.1"/><path d="M6.3 6.3C3.9 8 2.5 12 2.5 12s3.5 7 9.5 7c1.6 0 3-.4 4.3-1.1"/>',
 };
 
 export const ICON_MAP = new Map(CATEGORY_ICONS.map((item) => [item.id, item]));

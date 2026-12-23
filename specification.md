@@ -131,6 +131,11 @@
     * 承認後、**単一のIndexedDB `readwrite` トランザクション内**で該当トランザクションの `categoryId` を同種別の「未分類」へ一括更新し、カテゴリを削除する。
 
 ### 5.5 バックアップ・エクスポート機能（設定タブ内）
+* **GitHub 非公開リポジトリ自動バックアップ・復元（v2.3.0追加・任意設定）:**
+  * ユーザーが自身で用意した GitHub の **Private（非公開）リポジトリ** と Fine-grained Personal Access Token（`Contents: Read and write`）を端末内 `localStorage` に保存し、GitHub REST API（Contents API）経由で同一ファイル（デフォルト `backup.json`）へ自動上書き保存する。
+  * **プライバシー保護:** トークンおよび設定値はバックアップ JSON には一切含めない。接続テスト時に `private !== true` の Public リポジトリはエラーで拒否する。未設定時は外部通信を一切行わない。
+  * **自動同期とオフライン耐性:** 明細・カテゴリ・定型の書き込み完了後にデバウンス（2.5秒）して自動上書きし、オフライン中の変更は未同期フラグを保持してオンライン復帰・アプリ再表示時に自動送信する。家計簿初期化時は空データでの誤上書き防止のため自動バックアップを自動で OFF にする。
+  * **復元:** ワンタップで GitHub 上のバックアップ（1MB超は Git Blob API へ自動フォールバック）を取得し、通常の JSON インポートと同一の厳格バリデーションと確認ダイアログを経て原子的に復元する。
 * **JSONエクスポート（完全バックアップ）:**
   * `schemaVersion`（現在 `1`）、`exportedAt`（ISO 8601形式）、`categories`、`transactions` を含む単一のJSONファイルを生成し、`kakeibo_backup_YYYY-MM-DD.json` としてダウンロード。
   * 成功時に最終バックアップ日時を記録・更新する。
@@ -252,6 +257,7 @@
     ├── icons.js         # 内蔵SVGアイコン定義集（25〜30種）
     ├── charts.js        # 自前SVG/Canvasグラフ描画（円グラフ・棒グラフ・インタラクション）
     ├── export.js        # JSONバリデーション/復元・BOM付きCSVエクスポート
+    ├── github-sync.js   # GitHub 非公開リポジトリ自動バックアップ・復元（Contents/Blob API）
     └── utils.js         # 年度計算・日付処理・通貨フォーマット・カラー検証
 ```
 
