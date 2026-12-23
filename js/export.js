@@ -167,6 +167,9 @@ export function validateBackupJson(jsonText) {
     if (typeof c.isSystem !== 'boolean') {
       return { ok: false, error: `${label}のisSystemフラグが真偽値ではありません。` };
     }
+    if (c.favorite !== undefined && typeof c.favorite !== 'boolean') {
+      return { ok: false, error: `${label}のfavoriteフラグが真偽値ではありません。` };
+    }
 
     if (c.deletedAt !== undefined) {
       if (
@@ -190,6 +193,9 @@ export function validateBackupJson(jsonText) {
       order: c.order,
       isSystem: c.isSystem,
     };
+    if (c.favorite === true) {
+      cleanCat.favorite = true;
+    }
     if (c.deletedAt !== undefined) {
       cleanCat.deletedAt = c.deletedAt;
     }

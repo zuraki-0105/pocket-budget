@@ -10,7 +10,6 @@ import { renderAnnualBarChart, renderDonutChart } from './charts.js';
 import {
   DbUnavailableError,
   SYSTEM_CATEGORY_IDS,
-  countTransactionsByCategory,
   emptyTrashAll,
   getAllCategories,
   getAllTemplates,
@@ -33,6 +32,7 @@ import {
   restoreCategoryFromTrash,
   restoreTemplateFromTrash,
   restoreTransactionFromTrash,
+  setCategoryFavorite,
   setTransactionFlagged,
   setTransactionHistoryDeleted,
 } from './db.js';
@@ -86,13 +86,24 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.1.0';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '2.0.1',
+    version: '2.1.0',
     date: '2026-12-23',
     tag: '最新',
+    title: 'カテゴリ管理のスワイプ操作（お気に入り・削除）と長押し並び替えに対応',
+    items: [
+      'カテゴリ管理の左スワイプでお気に入りスター（左側）・ゴミ箱（右側）を表示し、左へ振り切るとそのまま削除できる操作に対応（5秒間の元に戻すトースト付き）',
+      '各カテゴリ右端の三本線マークを長押しドラッグで直感的に並び替えできるよう刷新（左スワイプ時は三本線マークが非表示になり、代わりにスター・削除を表示）',
+      'お気に入りスターを付けたカテゴリに星マークを表示（カテゴリ管理・収支入力のカテゴリ選択・JSONバックアップ/復元に対応）',
+    ],
+  },
+  {
+    version: '2.0.1',
+    date: '2026-12-23',
+    tag: '',
     title: '明細に任意の名前を付けられる機能を追加',
     items: [
       '明細や定型明細に任意の名前を付けられるようになり、一覧では「カテゴリ名-任意の名前」形式（例：食費-くら寿司）で表示（未入力時は従来通りカテゴリ名のみ）',
@@ -326,6 +337,7 @@ async function bootstrap() {
   setupStaticInteractions();
   setupBottomSheetGestures();
   setupSwipeRowGestures();
+  setupCategoryDragReorder();
   setupSheetPagerGestures();
   setupPageSwipeGesture();
   registerServiceWorker();
@@ -698,6 +710,7 @@ function handleHashChange() {
 
   const prev = state.route;
   closeOpenSwipeRow({ immediate: true });
+  abortCategoryReorder();
   let transition = pendingSwipe ? 'swipe' : getTransitionKind(prev, parsed);
   if (SLIDE_KINDS.has(transition) && !canAnimatePageSlides()) transition = 'fade';
   // 旧画面は描画前に保持（スクロール位置そのままの見た目）
@@ -1483,12 +1496,31 @@ function getSwipeRowParts(row) {
     actions: row.querySelector('.swipe-row__actions'),
     secondaryBtn: row.querySelector('[data-swipe-action="secondary"]'),
     primaryBtn: row.querySelector('[data-swipe-action="primary"]'),
+    dragHandle: row.querySelector('.cat-drag-handle'),
   };
 }
 
 function applySwipeRowVisual(parts, offset, isFullSwipe) {
   const reveal = Math.max(0, -offset);
   parts.content.style.transform = offset === 0 ? '' : `translate3d(${offset}px, 0, 0)`;
+  if (parts.dragHandle) {
+    if (reveal > 0) {
+      const handleOpacity = Math.max(0, 1 - reveal / 32);
+      parts.dragHandle.style.opacity = String(handleOpacity);
+      parts.dragHandle.style.visibility = handleOpacity <= 0 ? 'hidden' : '';
+      parts.dragHandle.style.pointerEvents = 'none';
+    } else {
+      parts.dragHandle.style.opacity = '';
+      parts.dragHandle.style.visibility = '';
+      parts.dragHandle.style.pointerEvents = '';
+    }
+  }
+  if (!parts.primaryBtn) {
+    if (parts.secondaryBtn) {
+      parts.secondaryBtn.style.width = reveal > 0 ? `${reveal}px` : '';
+    }
+    return;
+  }
   if (isFullSwipe) {
     parts.primaryBtn.style.width = `${reveal}px`;
     parts.secondaryBtn.style.width = '0px';
@@ -1512,7 +1544,7 @@ function closeSwipeRow(row, { immediate = false } = {}) {
   else row.classList.remove('is-dragging');
   row.classList.remove('is-open', 'is-full-swipe');
   if (parts.actions) parts.actions.setAttribute('aria-hidden', 'true');
-  if (parts.content && parts.secondaryBtn && parts.primaryBtn) {
+  if (parts.content && parts.secondaryBtn) {
     applySwipeRowVisual(parts, 0, false);
   }
   if (immediate) {
@@ -1535,10 +1567,11 @@ function openSwipeRowSnap(row) {
     closeSwipeRow(swipeRowState.openRow);
   }
   const parts = getSwipeRowParts(row);
+  const revealWidth = parts.primaryBtn ? SWIPE_ROW_REVEAL_W : SWIPE_ROW_ACTION_W;
   row.classList.remove('is-dragging', 'is-full-swipe');
   row.classList.add('is-open');
   if (parts.actions) parts.actions.setAttribute('aria-hidden', 'false');
-  applySwipeRowVisual(parts, -SWIPE_ROW_REVEAL_W, false);
+  applySwipeRowVisual(parts, -revealWidth, false);
   swipeRowState.openRow = row;
 }
 
@@ -1565,11 +1598,14 @@ function triggerSwipeRowDeleteAnimation(row, scope, id) {
 
 function setupSwipeRowGestures() {
   const startRowTracking = (row, clientX, clientY, isMouse) => {
+    if (categoryReorderState.dragging) return;
     if (swipeRowState.openRow && swipeRowState.openRow !== row) {
       closeSwipeRow(swipeRowState.openRow);
     }
     const parts = getSwipeRowParts(row);
-    if (!parts.content || !parts.primaryBtn || !parts.secondaryBtn) return;
+    if (!parts.content || !parts.secondaryBtn) return;
+    const hasPrimary = Boolean(parts.primaryBtn);
+    const revealWidth = hasPrimary ? SWIPE_ROW_REVEAL_W : SWIPE_ROW_ACTION_W;
     const isOpen = row.classList.contains('is-open');
     const rowWidth = row.offsetWidth || 360;
     const fullThreshold = Math.max(185, Math.min(240, Math.round(rowWidth * 0.56)));
@@ -1578,10 +1614,12 @@ function setupSwipeRowGestures() {
       parts,
       scope: row.getAttribute('data-swipe-scope'),
       id: row.getAttribute('data-swipe-id'),
+      hasPrimary,
+      revealWidth,
       startX: clientX,
       startY: clientY,
-      baseOffset: isOpen ? -SWIPE_ROW_REVEAL_W : 0,
-      offset: isOpen ? -SWIPE_ROW_REVEAL_W : 0,
+      baseOffset: isOpen ? -revealWidth : 0,
+      offset: isOpen ? -revealWidth : 0,
       rowWidth,
       fullThreshold,
       mode: 'pending',
@@ -1592,6 +1630,10 @@ function setupSwipeRowGestures() {
   };
 
   const moveRowTracking = (clientX, clientY, ev) => {
+    if (categoryReorderState.dragging) {
+      swipeRowState.active = null;
+      return;
+    }
     const a = swipeRowState.active;
     if (!a || a.mode === 'ignored') return;
     const dx = clientX - a.startX;
@@ -1608,6 +1650,7 @@ function setupSwipeRowGestures() {
         a.mode = 'ignored';
         return;
       }
+      cancelCategoryReorderPending();
       a.mode = 'dragging';
       a.row.classList.add('is-dragging');
       if (a.parts.actions) a.parts.actions.setAttribute('aria-hidden', 'false');
@@ -1620,16 +1663,27 @@ function setupSwipeRowGestures() {
     while (a.samples.length > 2 && now - a.samples[0].t > 100) a.samples.shift();
 
     const raw = a.baseOffset + dx;
-    const offset = Math.max(-a.rowWidth, Math.min(0, raw));
+    let offset;
+    if (a.hasPrimary) {
+      offset = Math.max(-a.rowWidth, Math.min(0, raw));
+    } else if (raw >= 0) {
+      offset = 0;
+    } else if (-raw <= a.revealWidth) {
+      offset = raw;
+    } else {
+      offset = -(a.revealWidth + rubberBand(-raw - a.revealWidth, a.rowWidth) * 0.35);
+    }
     a.offset = offset;
     const reveal = -offset;
 
-    if (!a.isFullSwipe && reveal >= a.fullThreshold) {
-      a.isFullSwipe = true;
-      a.row.classList.add('is-full-swipe');
-    } else if (a.isFullSwipe && reveal < a.fullThreshold - 18) {
-      a.isFullSwipe = false;
-      a.row.classList.remove('is-full-swipe');
+    if (a.hasPrimary) {
+      if (!a.isFullSwipe && reveal >= a.fullThreshold) {
+        a.isFullSwipe = true;
+        a.row.classList.add('is-full-swipe');
+      } else if (a.isFullSwipe && reveal < a.fullThreshold - 18) {
+        a.isFullSwipe = false;
+        a.row.classList.remove('is-full-swipe');
+      }
     }
 
     applySwipeRowVisual(a.parts, offset, a.isFullSwipe);
@@ -1650,14 +1704,14 @@ function setupSwipeRowGestures() {
     }
 
     const reveal = -a.offset;
-    if (!cancelled && a.isFullSwipe) {
+    if (!cancelled && a.hasPrimary && a.isFullSwipe) {
       triggerSwipeRowDeleteAnimation(a.row, a.scope, a.id);
       return;
     }
 
     if (
       !cancelled &&
-      (reveal >= SWIPE_ROW_REVEAL_W * 0.45 ||
+      (reveal >= a.revealWidth * 0.45 ||
         (velocity < -0.35 && reveal > 24))
     ) {
       openSwipeRowSnap(a.row);
@@ -1671,6 +1725,7 @@ function setupSwipeRowGestures() {
       'touchstart',
       (e) => {
         swipeRowState.lastTouchTime = Date.now();
+        if (categoryReorderState.dragging) return;
         if (e.touches.length !== 1) return;
         const row = e.target.closest('.swipe-row');
         if (!row) {
@@ -1679,10 +1734,12 @@ function setupSwipeRowGestures() {
         }
         if (e.target.closest('.swipe-row__actions')) return;
         const t = e.touches[0];
+        const scope = row.getAttribute('data-swipe-scope');
+        const rightEdgeGuard = scope === 'category' ? 4 : SWIPE_EDGE_GUARD_PX;
         if (
           container === dom.main &&
           (t.clientX <= SWIPE_EDGE_GUARD_PX ||
-            t.clientX >= window.innerWidth - SWIPE_EDGE_GUARD_PX)
+            t.clientX >= window.innerWidth - rightEdgeGuard)
         ) {
           return;
         }
@@ -1830,6 +1887,15 @@ async function handleSwipeRowAction(scope, id, action) {
       }
     } else if (action === 'primary') {
       await handleSwipeDeleteTemplate(id);
+    }
+    return;
+  }
+
+  if (scope === 'category') {
+    if (action === 'secondary') {
+      await handleToggleCategoryFavorite(id);
+    } else if (action === 'primary') {
+      await handleSwipeDeleteCategory(id);
     }
   }
 }
@@ -4521,7 +4587,344 @@ async function handleJsonImportFile(file) {
 
 /* ============================================================================
  * 5. カテゴリ管理画面（設定サブ画面）
+ * - 左スワイプでお気に入りスター（左）・ゴミ箱（右）／左へ振り切りで即削除＆5秒元に戻すトースト
+ * - 右端の三本線マーク長押しドラッグで滑らかな並び替え（左スライド時は三本線マーク非表示）
  * ========================================================================== */
+
+const CATEGORY_REORDER_HOLD_MS = 260;
+const CATEGORY_REORDER_MOVE_TOLERANCE_PX = 10;
+
+const categoryReorderState = {
+  pending: null,
+  dragging: null,
+  suppressClickTarget: null,
+  suppressClickUntil: 0,
+  lastTouchTime: 0,
+};
+
+function cancelCategoryReorderPending() {
+  const p = categoryReorderState.pending;
+  if (!p) return;
+  clearTimeout(p.timer);
+  categoryReorderState.pending = null;
+}
+
+function abortCategoryReorder() {
+  cancelCategoryReorderPending();
+  const d = categoryReorderState.dragging;
+  if (!d) return;
+  categoryReorderState.dragging = null;
+  if (d.autoScrollRaf) cancelAnimationFrame(d.autoScrollRaf);
+  document.body.classList.remove('is-cat-reordering');
+  if (d.listEl) d.listEl.classList.remove('is-reordering');
+  d.items.forEach((item) => {
+    item.el.classList.remove('is-reordering-item', 'is-dropping');
+    item.el.style.transform = '';
+  });
+}
+
+function setupCategoryDragReorder() {
+  const applyShiftForTarget = (d, nextTargetIdx) => {
+    d.targetIdx = nextTargetIdx;
+    const shiftPx = d.draggedHeight;
+    d.items.forEach((item, idx) => {
+      if (idx === d.draggedIdx) return;
+      let shift = 0;
+      if (d.draggedIdx < nextTargetIdx && idx > d.draggedIdx && idx <= nextTargetIdx) {
+        shift = -shiftPx;
+      } else if (d.draggedIdx > nextTargetIdx && idx >= nextTargetIdx && idx < d.draggedIdx) {
+        shift = shiftPx;
+      }
+      item.el.style.transform = shift === 0 ? '' : `translate3d(0, ${shift}px, 0)`;
+    });
+  };
+
+  const updateDragPosition = (clientY) => {
+    const d = categoryReorderState.dragging;
+    if (!d) return;
+    d.currentClientY = clientY;
+    const rawDy = (clientY - d.startY) + (window.scrollY - d.startScrollY);
+    const draggedItem = d.items[d.draggedIdx];
+    const firstItem = d.items[0];
+    const lastItem = d.items[d.items.length - 1];
+    const minDy = firstItem.topDoc - draggedItem.topDoc - 14;
+    const maxDy = lastItem.bottomDoc - draggedItem.bottomDoc + 14;
+    const dy = Math.max(minDy, Math.min(maxDy, rawDy));
+    d.lastDy = dy;
+
+    draggedItem.el.style.transform = `translate3d(0, ${dy}px, 0) scale(1.02)`;
+
+    const currentMidDoc = draggedItem.midDoc + dy;
+    let nextTargetIdx = d.draggedIdx;
+    if (dy < 0) {
+      for (let i = d.draggedIdx - 1; i >= 0; i -= 1) {
+        if (currentMidDoc < d.items[i].midDoc) nextTargetIdx = i;
+      }
+    } else if (dy > 0) {
+      for (let i = d.draggedIdx + 1; i < d.items.length; i += 1) {
+        if (currentMidDoc > d.items[i].midDoc) nextTargetIdx = i;
+      }
+    }
+
+    if (nextTargetIdx !== d.targetIdx) {
+      applyShiftForTarget(d, nextTargetIdx);
+      if (typeof navigator.vibrate === 'function') {
+        try { navigator.vibrate(6); } catch { /* ignore */ }
+      }
+    }
+  };
+
+  const tickAutoScroll = () => {
+    const d = categoryReorderState.dragging;
+    if (!d) return;
+    const topZone = 96;
+    const bottomZone = window.innerHeight - 104;
+    let delta = 0;
+    if (d.currentClientY < topZone) {
+      delta = -Math.ceil(((topZone - d.currentClientY) / topZone) * 10);
+    } else if (d.currentClientY > bottomZone) {
+      delta = Math.ceil(((d.currentClientY - bottomZone) / 104) * 10);
+    }
+    if (delta !== 0) {
+      const before = window.scrollY;
+      window.scrollBy(0, delta);
+      if (window.scrollY !== before) {
+        updateDragPosition(d.currentClientY);
+      }
+    }
+    d.autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+  };
+
+  const beginDrag = (pending) => {
+    categoryReorderState.pending = null;
+    if (!pending.row.isConnected || !pending.listEl.isConnected) return;
+    if (pending.row.classList.contains('is-open') || pending.row.classList.contains('is-full-swipe')) return;
+
+    // 進行中のスワイプ待機を解除し、ドラッグ並び替えを優先
+    swipeRowState.active = null;
+    closeOpenSwipeRow({ immediate: true });
+
+    const rowEls = Array.from(
+      pending.listEl.querySelectorAll('.swipe-row[data-swipe-scope="category"]')
+    );
+    const draggedIdx = rowEls.indexOf(pending.row);
+    if (draggedIdx < 0 || rowEls.length < 2) return;
+
+    const scrollY = window.scrollY;
+    const items = rowEls.map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        id: el.getAttribute('data-swipe-id'),
+        el,
+        height: r.height,
+        topDoc: r.top + scrollY,
+        bottomDoc: r.bottom + scrollY,
+        midDoc: r.top + r.height / 2 + scrollY,
+      };
+    });
+
+    const d = {
+      listEl: pending.listEl,
+      items,
+      draggedIdx,
+      targetIdx: draggedIdx,
+      draggedHeight: items[draggedIdx].height,
+      startY: pending.currentY,
+      startScrollY: scrollY,
+      currentClientY: pending.currentY,
+      lastDy: 0,
+      autoScrollRaf: null,
+      isMouse: pending.isMouse,
+    };
+
+    categoryReorderState.dragging = d;
+    document.body.classList.add('is-cat-reordering');
+    d.listEl.classList.add('is-reordering');
+    items[draggedIdx].el.classList.add('is-reordering-item');
+    items[draggedIdx].el.style.transform = 'translate3d(0, 0, 0) scale(1.02)';
+
+    if (typeof navigator.vibrate === 'function') {
+      try { navigator.vibrate(14); } catch { /* ignore */ }
+    }
+
+    d.autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+  };
+
+  const finishDrag = ({ cancelled = false } = {}) => {
+    const d = categoryReorderState.dragging;
+    if (!d) return;
+    categoryReorderState.dragging = null;
+    if (d.autoScrollRaf) cancelAnimationFrame(d.autoScrollRaf);
+    document.body.classList.remove('is-cat-reordering');
+    categoryReorderState.suppressClickTarget = d.items[d.draggedIdx].el;
+    categoryReorderState.suppressClickUntil = performance.now() + 450;
+
+    const draggedItem = d.items[d.draggedIdx];
+    const targetItem = d.items[d.targetIdx];
+    const moved = !cancelled && d.targetIdx !== d.draggedIdx;
+
+    let finalOffsetY = 0;
+    if (moved) {
+      finalOffsetY =
+        d.targetIdx > d.draggedIdx
+          ? targetItem.bottomDoc - draggedItem.bottomDoc
+          : targetItem.topDoc - draggedItem.topDoc;
+    }
+
+    draggedItem.el.classList.add('is-dropping');
+    draggedItem.el.style.transform = `translate3d(0, ${finalOffsetY}px, 0) scale(1)`;
+
+    const delay = prefersReducedMotion() ? 0 : 165;
+    window.setTimeout(() => {
+      if (d.listEl.isConnected) d.listEl.classList.remove('is-reordering');
+      d.items.forEach((item) => {
+        if (!item.el.isConnected) return;
+        item.el.classList.remove('is-reordering-item', 'is-dropping');
+        item.el.style.transform = '';
+      });
+
+      if (moved) {
+        const orderedIds = d.items.map((it) => it.id);
+        const [movedId] = orderedIds.splice(d.draggedIdx, 1);
+        orderedIds.splice(d.targetIdx, 0, movedId);
+        handleReorderCategories(orderedIds);
+      }
+    }, delay);
+  };
+
+  const startHold = (target, clientX, clientY, isMouse) => {
+    const handle = target.closest('[data-cat-drag-handle]');
+    if (!handle) return;
+    const row = handle.closest('.swipe-row[data-swipe-scope="category"]');
+    const listEl = row?.closest('#cat-manage-list');
+    if (!row || !listEl) return;
+    if (row.classList.contains('is-open') || row.classList.contains('is-full-swipe')) return;
+
+    cancelCategoryReorderPending();
+    const pending = {
+      handle,
+      row,
+      listEl,
+      startX: clientX,
+      startY: clientY,
+      currentY: clientY,
+      isMouse,
+      timer: null,
+    };
+    pending.timer = window.setTimeout(() => beginDrag(pending), CATEGORY_REORDER_HOLD_MS);
+    categoryReorderState.pending = pending;
+  };
+
+  const handleMove = (clientX, clientY, ev, isMouse) => {
+    const d = categoryReorderState.dragging;
+    if (d && d.isMouse === isMouse) {
+      if (ev && ev.cancelable) ev.preventDefault();
+      updateDragPosition(clientY);
+      return;
+    }
+    const p = categoryReorderState.pending;
+    if (p && p.isMouse === isMouse) {
+      p.currentY = clientY;
+      if (
+        Math.hypot(clientX - p.startX, clientY - p.startY) >
+        CATEGORY_REORDER_MOVE_TOLERANCE_PX
+      ) {
+        cancelCategoryReorderPending();
+      }
+    }
+  };
+
+  const handleEnd = (isMouse, cancelled) => {
+    if (categoryReorderState.pending?.isMouse === isMouse) {
+      cancelCategoryReorderPending();
+    }
+    if (categoryReorderState.dragging?.isMouse === isMouse) {
+      finishDrag({ cancelled });
+    }
+  };
+
+  dom.main.addEventListener(
+    'touchstart',
+    (e) => {
+      categoryReorderState.lastTouchTime = Date.now();
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      startHold(e.target, t.clientX, t.clientY, false);
+    },
+    { passive: true }
+  );
+
+  dom.main.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!categoryReorderState.pending && !categoryReorderState.dragging) return;
+      if (e.touches.length !== 1) {
+        handleEnd(false, true);
+        return;
+      }
+      const t = e.touches[0];
+      handleMove(t.clientX, t.clientY, e, false);
+    },
+    { passive: false }
+  );
+
+  dom.main.addEventListener(
+    'touchend',
+    () => {
+      categoryReorderState.lastTouchTime = Date.now();
+      handleEnd(false, false);
+    },
+    { passive: true }
+  );
+
+  dom.main.addEventListener(
+    'touchcancel',
+    () => {
+      handleEnd(false, true);
+    },
+    { passive: true }
+  );
+
+  dom.main.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (Date.now() - categoryReorderState.lastTouchTime < 600) return;
+    startHold(e.target, e.clientX, e.clientY, true);
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!categoryReorderState.pending && !categoryReorderState.dragging) return;
+    handleMove(e.clientX, e.clientY, e, true);
+  });
+
+  window.addEventListener('mouseup', () => {
+    handleEnd(true, false);
+  });
+
+  dom.main.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('[data-cat-drag-handle]')) {
+      e.preventDefault();
+    }
+  });
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      const target = categoryReorderState.suppressClickTarget;
+      if (
+        target &&
+        performance.now() < categoryReorderState.suppressClickUntil &&
+        (e.target === target || target.contains(e.target))
+      ) {
+        categoryReorderState.suppressClickTarget = null;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      categoryReorderState.suppressClickTarget = null;
+    },
+    true
+  );
+}
 
 function renderCategoriesView() {
   const activeType = state.categoryManageType;
@@ -4546,63 +4949,79 @@ function renderCategoriesView() {
   });
 
   const rowsHtml = list
-    .map((cat, idx) => {
-      const isFirst = idx === 0;
-      const isLast = idx === list.length - 1;
+    .map((cat) => {
       const txCount = state.transactions.filter((t) => t.categoryId === cat.id).length;
+      const isFav = Boolean(cat.favorite);
 
       return `
-        <div class="cat-manage-row" data-cat-row="${escapeHtml(cat.id)}">
-          <button
-            type="button"
-            class="cat-manage-row__main"
-            data-cat-edit="${escapeHtml(cat.id)}"
-            aria-label="${escapeHtml(cat.name)}を編集"
-          >
-            <span
-              class="cat-badge"
-              style="background:${hexToRgba(cat.color, 0.16)}; color:${escapeHtml(cat.color)}"
+        <div
+          class="swipe-row swipe-row--category"
+          data-swipe-scope="category"
+          data-swipe-id="${escapeHtml(cat.id)}"
+        >
+          <div class="swipe-row__actions" aria-hidden="true">
+            <button
+              type="button"
+              class="swipe-row__btn swipe-row__btn--star"
+              data-swipe-action="secondary"
+              aria-label="${isFav ? 'お気に入りを解除' : 'お気に入りに登録'}"
             >
-              ${renderCategoryIcon(cat.iconId, 'cat-badge__svg')}
-            </span>
-            <span class="cat-manage-row__info">
-              <span class="cat-manage-row__name-row">
-                <span class="cat-manage-row__name">${escapeHtml(cat.name)}</span>
-                ${cat.isSystem ? '<span class="badge-pill badge-pill--muted">固定</span>' : ''}
-              </span>
-              <span class="cat-manage-row__meta tabular-nums">
-                <span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>
-                ${escapeHtml(cat.color)}・記録 ${txCount}件
-              </span>
-            </span>
-          </button>
-          <div class="cat-manage-row__actions">
-            <button
-              type="button"
-              class="mini-icon-btn"
-              data-cat-move="up"
-              data-cat-id="${escapeHtml(cat.id)}"
-              aria-label="${escapeHtml(cat.name)}を上に移動"
-              ${isFirst ? 'disabled' : ''}
-            >${renderUiIcon('arrowUp', 'mini-icon-btn__svg')}</button>
-            <button
-              type="button"
-              class="mini-icon-btn"
-              data-cat-move="down"
-              data-cat-id="${escapeHtml(cat.id)}"
-              aria-label="${escapeHtml(cat.name)}を下に移動"
-              ${isLast ? 'disabled' : ''}
-            >${renderUiIcon('arrowDown', 'mini-icon-btn__svg')}</button>
+              ${renderUiIcon(isFav ? 'starFilled' : 'star', 'swipe-row__icon')}
+              <span class="swipe-row__label">${isFav ? '解除' : 'お気に入り'}</span>
+            </button>
             ${
               cat.isSystem
-                ? `<span class="mini-icon-btn mini-icon-btn--locked" title="削除不可" aria-label="システム固定カテゴリのため削除不可">${renderUiIcon('lock', 'mini-icon-btn__svg')}</span>`
+                ? ''
                 : `<button
                     type="button"
-                    class="mini-icon-btn mini-icon-btn--danger"
-                    data-cat-delete="${escapeHtml(cat.id)}"
-                    aria-label="${escapeHtml(cat.name)}を削除"
-                  >${renderUiIcon('trash', 'mini-icon-btn__svg')}</button>`
+                    class="swipe-row__btn swipe-row__btn--trash"
+                    data-swipe-action="primary"
+                    aria-label="ゴミ箱へ移動"
+                  >
+                    ${renderUiIcon('trash', 'swipe-row__icon')}
+                    <span class="swipe-row__label">ゴミ箱</span>
+                  </button>`
             }
+          </div>
+          <div class="swipe-row__content">
+            <div class="cat-manage-row" data-cat-row="${escapeHtml(cat.id)}">
+              <button
+                type="button"
+                class="cat-manage-row__main"
+                data-cat-edit="${escapeHtml(cat.id)}"
+                aria-label="${escapeHtml(cat.name)}を編集"
+              >
+                <span
+                  class="cat-badge"
+                  style="background:${hexToRgba(cat.color, 0.16)}; color:${escapeHtml(cat.color)}"
+                >
+                  ${renderCategoryIcon(cat.iconId, 'cat-badge__svg')}
+                </span>
+                <span class="cat-manage-row__info">
+                  <span class="cat-manage-row__name-row">
+                    <span class="cat-manage-row__name">${escapeHtml(cat.name)}</span>
+                    ${
+                      isFav
+                        ? `<span class="cat-star-badge" aria-label="お気に入り">${renderUiIcon('starFilled', 'cat-star-badge__svg')}</span>`
+                        : ''
+                    }
+                    ${cat.isSystem ? '<span class="badge-pill badge-pill--muted">固定</span>' : ''}
+                  </span>
+                  <span class="cat-manage-row__meta tabular-nums">
+                    <span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>
+                    ${escapeHtml(cat.color)}・記録 ${txCount}件
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="cat-drag-handle"
+                data-cat-drag-handle="${escapeHtml(cat.id)}"
+                aria-label="${escapeHtml(cat.name)}を長押しして並び替え"
+              >
+                ${renderUiIcon('grip', 'cat-drag-handle__svg')}
+              </button>
+            </div>
           </div>
         </div>
       `;
@@ -4628,12 +5047,12 @@ function renderCategoriesView() {
         >収入カテゴリ</button>
       </div>
 
-      <div class="card card--list">
+      <div class="card card--list" id="cat-manage-list">
         ${rowsHtml}
       </div>
 
       <p class="settings-help settings-help--page">
-        カテゴリ名・色・アイコンを変更すると、過去の明細や集計画面にも即時反映されます。「未分類」は削除や名称変更ができません（色とアイコンは変更できます）。
+        行をタップで編集、右端の三本線を長押しで並び替えできます。左スワイプでお気に入り登録・削除ができます。「未分類」は削除や名称変更ができません（色とアイコンは変更できます）。
       </p>
     </div>
   `;
@@ -4642,6 +5061,8 @@ function renderCategoriesView() {
     btn.addEventListener('click', () => {
       const next = btn.getAttribute('data-cat-manage-type');
       if (next !== state.categoryManageType) {
+        closeOpenSwipeRow({ immediate: true });
+        abortCategoryReorder();
         state.categoryManageType = next;
         renderCategoriesView();
       }
@@ -4656,45 +5077,33 @@ function renderCategoriesView() {
       if (cat) openCategorySheet(cat, cat.type);
     });
   });
-
-  dom.main.querySelectorAll('[data-cat-move]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const dir = btn.getAttribute('data-cat-move');
-      const id = btn.getAttribute('data-cat-id');
-      handleMoveCategory(id, dir);
-    });
-  });
-
-  dom.main.querySelectorAll('[data-cat-delete]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-cat-delete');
-      handleDeleteCategory(id);
-    });
-  });
 }
 
-async function handleMoveCategory(categoryId, direction) {
+async function handleReorderCategories(orderedIds) {
   const list = getCategoriesByType(state.categoryManageType);
-  const idx = list.findIndex((c) => c.id === categoryId);
-  if (idx < 0) return;
+  const byId = new Map(list.map((c) => [c.id, c]));
+  const updatedSameType = [];
 
-  const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-  if (swapIdx < 0 || swapIdx >= list.length) return;
+  for (const id of orderedIds) {
+    const cat = byId.get(id);
+    if (cat) {
+      updatedSameType.push({ ...cat, order: updatedSameType.length + 1 });
+      byId.delete(id);
+    }
+  }
+  for (const rest of byId.values()) {
+    updatedSameType.push({ ...rest, order: updatedSameType.length + 1 });
+  }
 
-  const reordered = [...list];
-  const [moved] = reordered.splice(idx, 1);
-  reordered.splice(swapIdx, 0, moved);
-
-  const updatedSameType = reordered.map((c, i) => ({ ...c, order: i + 1 }));
   const snapshot = state.allCategories;
-
-  // 楽観的更新
+  const scrollY = window.scrollY;
   const updatedMap = new Map(updatedSameType.map((c) => [c.id, c]));
   state.allCategories = sortCategories(
     state.allCategories.map((c) => updatedMap.get(c.id) || c)
   );
   syncDerivedLists();
   renderCategoriesView();
+  window.scrollTo(0, scrollY);
 
   try {
     await putCategoriesBatch(updatedSameType);
@@ -4703,41 +5112,63 @@ async function handleMoveCategory(categoryId, direction) {
     state.allCategories = snapshot;
     syncDerivedLists();
     renderCategoriesView();
+    window.scrollTo(0, scrollY);
     showToast('並び替えの保存に失敗しました。', 'error');
   }
 }
 
-async function handleDeleteCategory(categoryId) {
+async function handleToggleCategoryFavorite(categoryId) {
+  const target = state.categories.find((c) => c.id === categoryId);
+  if (!target) return;
+  const nextFav = !target.favorite;
+  const snapshot = state.allCategories;
+  const scrollY = window.scrollY;
+
+  state.allCategories = sortCategories(
+    state.allCategories.map((c) => {
+      if (c.id !== categoryId) return c;
+      const updated = { ...c };
+      if (nextFav) updated.favorite = true;
+      else delete updated.favorite;
+      return updated;
+    })
+  );
+  syncDerivedLists();
+  renderCurrentRoute('none');
+  window.scrollTo(0, scrollY);
+  showToast(
+    nextFav ? 'お気に入りに登録しました' : 'お気に入りを解除しました',
+    'info',
+    1800
+  );
+
+  try {
+    await setCategoryFavorite(categoryId, nextFav);
+  } catch (err) {
+    console.error(err);
+    state.allCategories = snapshot;
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+    showToast('お気に入りの更新に失敗しました。', 'error');
+  }
+}
+
+async function handleSwipeDeleteCategory(categoryId) {
   const target = state.categories.find((c) => c.id === categoryId);
   if (!target || target.isSystem) return;
 
-  let linkedCount = 0;
-  try {
-    linkedCount = await countTransactionsByCategory(categoryId);
-  } catch {
-    linkedCount = state.transactions.filter((t) => t.categoryId === categoryId).length;
-  }
-
-  const message =
-    linkedCount > 0
-      ? `このカテゴリには ${linkedCount} 件の記録があります。ゴミ箱へ移動すると一時的に『未分類』へ移動されます（復元すると元に戻ります）。ゴミ箱へ移動しますか？`
-      : `カテゴリ「${target.name}」をゴミ箱に移動しますか？\n設定の「ゴミ箱」からいつでも復元できます。`;
-
-  const confirmed = await showConfirmDialog({
-    title: 'カテゴリをゴミ箱へ移動',
-    message,
-    confirmLabel: 'ゴミ箱へ移動',
-    destructive: true,
-  });
-
-  if (!confirmed) return;
-
   const prevAllCategories = state.allCategories;
   const prevAllTransactions = state.allTransactions;
+  const prevAllTemplates = state.allTemplates;
+  const scrollY = window.scrollY;
   const fallbackId = SYSTEM_CATEGORY_IDS[target.type];
   const now = Date.now();
+  const linkedCount = state.transactions.filter(
+    (t) => t.categoryId === categoryId
+  ).length;
 
-  // 楽観的更新（ゴミ箱へ移動＋紐付き記録を一時的に未分類へ）
+  // 楽観的更新（ゴミ箱へ移動＋紐付き記録・定型を一時的に未分類へ）
   state.allCategories = state.allCategories.map((c) =>
     c.id === categoryId ? { ...c, deletedAt: now } : c
   );
@@ -4746,26 +5177,101 @@ async function handleDeleteCategory(categoryId) {
       ? { ...t, categoryId: fallbackId, previousCategoryId: categoryId, updatedAt: now }
       : t
   );
+  state.allTemplates = state.allTemplates.map((t) =>
+    t.categoryId === categoryId
+      ? { ...t, categoryId: fallbackId, previousCategoryId: categoryId, updatedAt: now }
+      : t
+  );
   syncDerivedLists();
-  renderCategoriesView();
+  renderCurrentRoute('none');
+  window.scrollTo(0, scrollY);
+
+  const toastMsg =
+    linkedCount > 0
+      ? `カテゴリをゴミ箱へ移動しました（${linkedCount}件を未分類へ移動）`
+      : 'カテゴリをゴミ箱へ移動しました';
+  showToast(toastMsg, 'info', 5000, {
+    label: '元に戻す',
+    onClick: () => handleUndoTrashCategory(categoryId),
+  });
 
   try {
-    const res = await moveCategoryToTrash(categoryId);
-    await reloadMemoryState();
-    renderCategoriesView();
-    showToast(
-      res.reassignedCount > 0
-        ? `ゴミ箱に移動しました（${res.reassignedCount}件を未分類へ移動）`
-        : 'カテゴリをゴミ箱に移動しました',
-      'success'
-    );
+    await moveCategoryToTrash(categoryId);
   } catch (err) {
     console.error(err);
     state.allCategories = prevAllCategories;
     state.allTransactions = prevAllTransactions;
+    state.allTemplates = prevAllTemplates;
     syncDerivedLists();
-    renderCategoriesView();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
     showToast('ゴミ箱への移動に失敗しました。', 'error');
+  }
+}
+
+async function handleUndoTrashCategory(categoryId) {
+  const scrollY = window.scrollY;
+  const prevAllCategories = state.allCategories;
+  const prevAllTransactions = state.allTransactions;
+  const prevAllTemplates = state.allTemplates;
+  const target = state.allCategories.find((c) => c.id === categoryId);
+
+  if (target) {
+    const fallbackId = SYSTEM_CATEGORY_IDS[target.type];
+    const now = Date.now();
+    state.allCategories = sortCategories(
+      state.allCategories.map((c) => {
+        if (c.id !== categoryId) return c;
+        const restored = { ...c };
+        delete restored.deletedAt;
+        return restored;
+      })
+    );
+    state.allTransactions = state.allTransactions.map((t) => {
+      if (
+        t.previousCategoryId === categoryId &&
+        t.categoryId === fallbackId &&
+        t.type === target.type
+      ) {
+        const next = { ...t, categoryId, updatedAt: now };
+        delete next.previousCategoryId;
+        return next;
+      }
+      return t;
+    });
+    state.allTemplates = state.allTemplates.map((t) => {
+      if (
+        t.previousCategoryId === categoryId &&
+        t.categoryId === fallbackId &&
+        t.type === target.type
+      ) {
+        const next = { ...t, categoryId, updatedAt: now };
+        delete next.previousCategoryId;
+        return next;
+      }
+      return t;
+    });
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+  }
+
+  showToast('カテゴリを元に戻しました', 'success', 2000);
+
+  try {
+    await restoreCategoryFromTrash(categoryId);
+    await reloadMemoryState();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+  } catch (err) {
+    console.error(err);
+    state.allCategories = prevAllCategories;
+    state.allTransactions = prevAllTransactions;
+    state.allTemplates = prevAllTemplates;
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+    showToast('元に戻せませんでした。', 'error');
   }
 }
 
@@ -4929,6 +5435,11 @@ function renderCategoryGridButtons(cats, selectedCategoryId, attrName) {
           class="cat-grid__item ${selected ? 'is-selected' : ''}"
           ${attrName}="${escapeHtml(cat.id)}"
         >
+          ${
+            cat.favorite
+              ? `<span class="cat-grid__star" aria-label="お気に入り">${renderUiIcon('starFilled', 'cat-grid__star-svg')}</span>`
+              : ''
+          }
           <span class="cat-grid__icon" style="${bgStyle}">
             ${renderCategoryIcon(cat.iconId, 'cat-grid__svg')}
           </span>
@@ -6504,6 +7015,7 @@ function openCategorySheet(existingCat, type) {
     id: isEdit ? existingCat.id : null,
     type: isEdit ? existingCat.type : type,
     isSystem: isEdit ? Boolean(existingCat.isSystem) : false,
+    favorite: isEdit ? Boolean(existingCat.favorite) : false,
     order: isEdit ? existingCat.order : null,
     name: isEdit ? existingCat.name : '',
     color: isEdit ? existingCat.color.toUpperCase() : '#3B82F6',
@@ -6850,6 +7362,9 @@ async function handleSaveCategory(form) {
     order,
     isSystem: form.isSystem,
   };
+  if (form.favorite) {
+    category.favorite = true;
+  }
 
   const snapshot = state.allCategories;
   if (form.isEdit) {

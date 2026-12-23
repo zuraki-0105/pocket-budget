@@ -1479,6 +1479,14 @@ body.is-swipe-view .app-header {
   background: #E08600;
 }
 
+.swipe-row__btn--star {
+  background: #F59E0B;
+}
+
+.swipe-row__btn--star:active {
+  background: #D97706;
+}
+
 .swipe-row__btn--template {
   background: var(--accent);
 }
@@ -2606,19 +2614,10 @@ body.is-swipe-view .app-header {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px 6px 12px;
+  padding: 6px 6px 6px 12px;
   min-height: 60px;
   position: relative;
-}
-
-.cat-manage-row + .cat-manage-row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 64px;
-  right: 0;
-  height: 1px;
-  background: var(--border-subtle);
+  background: var(--bg-card);
 }
 
 .cat-manage-row__main {
@@ -2648,6 +2647,7 @@ body.is-swipe-view .app-header {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .cat-manage-row__name {
@@ -2657,6 +2657,19 @@ body.is-swipe-view .app-header {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cat-star-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #F59E0B;
+  flex-shrink: 0;
+}
+
+.cat-star-badge__svg {
+  width: 15px;
+  height: 15px;
 }
 
 .cat-manage-row__meta {
@@ -2675,11 +2688,101 @@ body.is-swipe-view .app-header {
   border: 1px solid rgba(0, 0, 0, 0.12);
 }
 
-.cat-manage-row__actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+/* 右端の並び替え三本線ハンドル（長押しで並び替え・左スライド時は非表示） */
+.cat-drag-handle {
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #AEAEB2;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: opacity 150ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.cat-drag-handle:active {
+  color: var(--text-secondary);
+  background: var(--bg-pressed);
+}
+
+.cat-drag-handle__svg {
+  width: 20px;
+  height: 20px;
+}
+
+.swipe-row.is-dragging .cat-drag-handle {
+  transition: none;
+}
+
+.swipe-row.is-open:not(.is-dragging) .cat-drag-handle,
+.swipe-row.is-full-swipe .cat-drag-handle {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* 長押しドラッグ並び替え中の演出 */
+body.is-cat-reordering {
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+}
+
+#cat-manage-list.is-reordering {
+  overflow: visible;
+}
+
+#cat-manage-list.is-reordering .swipe-row:first-child {
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+}
+
+#cat-manage-list.is-reordering .swipe-row:last-child {
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
+}
+
+#cat-manage-list.is-reordering .swipe-row {
+  transition: transform 180ms var(--ease-ios);
+  will-change: transform;
+}
+
+#cat-manage-list.is-reordering .swipe-row.is-reordering-item {
+  position: relative;
+  z-index: 20;
+  overflow: visible;
+  border-radius: 14px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+  transition: box-shadow 150ms ease;
+}
+
+#cat-manage-list.is-reordering .swipe-row.is-reordering-item::before,
+#cat-manage-list.is-reordering .swipe-row.is-reordering-item + .swipe-row::before {
+  opacity: 0;
+}
+
+#cat-manage-list.is-reordering .swipe-row.is-reordering-item .swipe-row__content {
+  border-radius: 14px;
+}
+
+#cat-manage-list.is-reordering .swipe-row.is-reordering-item .cat-manage-row {
+  border-radius: 14px;
+}
+
+#cat-manage-list.is-reordering .swipe-row.is-reordering-item .cat-drag-handle {
+  color: var(--accent);
+  cursor: grabbing;
+}
+
+#cat-manage-list.is-reordering .swipe-row.is-reordering-item.is-dropping {
+  transition: transform 160ms var(--ease-ios), box-shadow 160ms ease;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
 }
 
 .mini-icon-btn {
@@ -3288,6 +3391,7 @@ body.is-swipe-view .app-header {
 }
 
 .cat-grid__item {
+  position: relative;
   min-height: 70px;
   padding: 6px 4px;
   border-radius: 13px;
@@ -3299,6 +3403,22 @@ body.is-swipe-view .app-header {
   background: var(--bg-subtle);
   border: 1.5px solid transparent;
   transition: transform 100ms var(--ease-ios), background-color 120ms ease, border-color 120ms ease;
+}
+
+.cat-grid__star {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #F59E0B;
+  pointer-events: none;
+}
+
+.cat-grid__star-svg {
+  width: 12px;
+  height: 12px;
 }
 
 .cat-grid__item:active {

@@ -366,6 +366,29 @@ export async function removeTransaction(id) {
 }
 
 /**
+ * カテゴリのお気に入り状態を更新
+ */
+export async function setCategoryFavorite(id, favorite) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_CATEGORIES, 'readwrite');
+  const store = tx.objectStore(STORE_CATEGORIES);
+  const item = await requestToPromise(store.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('対象のカテゴリが見つかりません。');
+  }
+  const updated = { ...item };
+  if (favorite) {
+    updated.favorite = true;
+  } else {
+    delete updated.favorite;
+  }
+  store.put(updated);
+  await transactionToPromise(tx);
+  return updated;
+}
+
+/**
  * カテゴリ保存（新規・更新）
  */
 export async function putCategory(category) {
