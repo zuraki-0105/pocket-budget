@@ -52,6 +52,7 @@ import {
   validateBackupJson,
 } from './export.js';
 import {
+  checkRemoteGithubBackup,
   clearGithubSyncConfig,
   downloadBackupFromGithub,
   getGithubSyncConfig,
@@ -111,13 +112,24 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 
 const CHANGELOG_ENTRIES = [
   {
+    version: '2.4.1',
+    date: '2026-12-26',
+    tag: '最新',
+    title: 'GitHub 未取得データの起動時ダウンロード通知とバージョン更新通知マークを追加',
+    items: [
+      'GitHub 連携時にアプリを開いた際、他端末などから更新されて未ダウンロードのデータがあれば確認ダイアログで通知し、その場でダウンロード・反映できるよう対応',
+      'アプリの新しい更新データが届いている場合や、アップデート後の未読バージョン履歴がある場合に、設定タブと設定画面の「バージョン履歴」に通知マークを表示するよう対応',
+      '設定画面の「サポート・情報」にこのアプリの URL 表示・コピー・共有機能を追加',
+    ],
+  },
+  {
     version: '2.4.0',
     date: '2026-12-25',
-    tag: '最新',
+    tag: '',
     title: '固定費・定型統合管理、金額電卓、お気に入り活用、タブ内右スワイプ戻りを追加',
     items: [
       'フォルダ子画面・設定サブ画面（カテゴリ管理・固定費/定型・バックアップ・ゴミ箱・ガイド・履歴）で、戻るボタン以外に画面の右スライドで前の画面へ戻れるよう対応',
@@ -307,6 +319,35 @@ const CAT_FAV_PIN_TOP_KEY = 'kakeibo_cat_fav_pin_top';
 const CAT_FAV_ONLY_KEY = 'kakeibo_cat_fav_only';
 const TEMPLATE_SORT_BY_KEY = 'kakeibo_template_sort_by';
 const TEMPLATE_SORT_DIR_KEY = 'kakeibo_template_sort_dir';
+const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
+
+function getLastSeenAppVersion() {
+  try {
+    return localStorage.getItem(LAST_SEEN_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function markChangelogSeen() {
+  try {
+    localStorage.setItem(LAST_SEEN_VERSION_KEY, APP_VERSION);
+  } catch {
+    // ストレージ制限時は無音スキップ
+  }
+}
+
+function hasPendingAppUpdate() {
+  return Boolean(state.waitingWorker);
+}
+
+function hasUnreadChangelog() {
+  return getLastSeenAppVersion() !== APP_VERSION;
+}
+
+function hasVersionNotification() {
+  return hasPendingAppUpdate() || hasUnreadChangelog();
+}
 
 function loadStringPref(key, allowed, defaultValue) {
   try {
@@ -406,6 +447,7 @@ const state = {
   lastViewedAnnualFY: getTodayParts().fiscalYear,
   csvExportRange: 'all',
   githubSyncBusy: false,
+  githubPendingRemoteUpdate: null,
   githubEditingConfig: false,
   githubTokenVisible: false,
   githubFormDraft: null,
@@ -486,9 +528,6 @@ async function bootstrap() {
     }
   });
 
-  // 未送信の GitHub 自動バックアップがあればオンライン時に自動同期
-  flushPendingGithubBackupIfNeeded();
-
   renderBottomNav();
 
   window.addEventListener('hashchange', handleHashChange);
@@ -500,6 +539,13 @@ async function bootstrap() {
   } else {
     handleHashChange();
   }
+
+  // 起動時に GitHub 上の未ダウンロード更新を確認し、更新がなければ未送信分を自動同期
+  checkGithubRemoteUpdate({ trigger: 'launch', force: true }).then((hasRemoteUpdate) => {
+    if (!hasRemoteUpdate) {
+      flushPendingGithubBackupIfNeeded();
+    }
+  });
 }
 
 async function reloadMemoryState() {
@@ -708,18 +754,28 @@ function registerServiceWorker() {
   });
 }
 
+function applyWaitingAppUpdate() {
+  if (!state.waitingWorker) return false;
+  state.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  if (dom.updateApplyBtn) {
+    dom.updateApplyBtn.disabled = true;
+    dom.updateApplyBtn.textContent = '更新中...';
+  }
+  return true;
+}
+
 function showUpdateBanner(worker) {
   state.waitingWorker = worker;
   dom.updateBanner.hidden = false;
+  renderBottomNav();
+  if (state.route?.view === 'settings' || state.route?.view === 'changelog') {
+    renderCurrentRoute('none');
+  }
 }
 
 function setupStaticInteractions() {
   dom.updateApplyBtn.addEventListener('click', () => {
-    if (state.waitingWorker) {
-      state.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-      dom.updateApplyBtn.disabled = true;
-      dom.updateApplyBtn.textContent = '更新中...';
-    }
+    applyWaitingAppUpdate();
   });
 
   dom.updateDismissBtn.addEventListener('click', () => {
@@ -1062,6 +1118,9 @@ function renderBottomNav() {
     },
   ];
 
+  const hasSettingsDot =
+    hasVersionNotification() || Boolean(state.githubPendingRemoteUpdate);
+
   dom.bottomNav.innerHTML = tabs
     .map(
       (tab) => `
@@ -1071,7 +1130,14 @@ function renderBottomNav() {
         aria-current="${tab.active ? 'page' : 'false'}"
         data-tab-id="${tab.id}"
       >
-        <span class="bottom-nav__icon">${renderUiIcon(tab.icon, 'bottom-nav__svg')}</span>
+        <span class="bottom-nav__icon">
+          ${renderUiIcon(tab.icon, 'bottom-nav__svg')}
+          ${
+            tab.id === 'settings' && hasSettingsDot
+              ? '<span class="bottom-nav__dot" aria-label="通知あり"></span>'
+              : ''
+          }
+        </span>
         <span class="bottom-nav__label">${tab.label}</span>
       </a>
     `
@@ -2466,6 +2532,7 @@ const pageTransition = {
   token: 0,
   pendingSwipe: null,
   pendingSwipeTimer: null,
+  capturingPreview: false,
 };
 
 const swipeGesture = {
@@ -2609,6 +2676,7 @@ function captureRoutePreviewSnapshot(route) {
   dom.main.style.minHeight = `${dom.main.offsetHeight}px`; // 文書高さ縮小によるスクロール位置クランプ防止
   headerFrag.append(...dom.header.childNodes);
   mainFrag.append(...dom.main.childNodes);
+  pageTransition.capturingPreview = true;
   try {
     state.route = route;
     state.monthSelectedCategoryId = null;
@@ -2617,6 +2685,7 @@ function captureRoutePreviewSnapshot(route) {
     renderRouteContent(route);
     return buildPageSnapshot(getTopLayoutPositions());
   } finally {
+    pageTransition.capturingPreview = false;
     dom.header.replaceChildren(headerFrag);
     dom.main.replaceChildren(mainFrag);
     dom.main.style.minHeight = '';
@@ -3705,6 +3774,7 @@ function renderSettingsView() {
 
   const ghConfig = getGithubSyncConfig();
   const ghState = getGithubSyncState();
+  const hasRemoteBackupUpdate = Boolean(state.githubPendingRemoteUpdate);
   let backupBadgeHtml = shouldRecommendBackup
     ? '<span class="badge-pill badge-pill--warn">推奨</span>'
     : '';
@@ -3716,6 +3786,12 @@ function renderSettingsView() {
     if (state.githubSyncBusy) {
       backupBadgeHtml = '<span class="badge-pill">同期中</span>';
       backupSubText = `GitHub へバックアップ中（${ghConfig.owner}/${ghConfig.repo}）`;
+    } else if (hasRemoteBackupUpdate) {
+      backupBadgeHtml = '<span class="badge-pill badge-pill--warn">更新あり</span>';
+      const remoteAt = state.githubPendingRemoteUpdate?.updatedAt;
+      backupSubText = remoteAt
+        ? `GitHub に未取得データあり（${formatDateTimeLabel(remoteAt)}）`
+        : 'GitHub に未ダウンロードの更新データがあります';
     } else if (ghState.lastError) {
       backupBadgeHtml = '<span class="badge-pill badge-pill--danger">要確認</span>';
       backupSubText = 'GitHub バックアップでエラーが発生しています';
@@ -3752,6 +3828,14 @@ function renderSettingsView() {
       : 'ゴミ箱は空です';
   const appUrl = getAppShareUrl();
   const canWebShare = typeof navigator.share === 'function' && Boolean(appUrl);
+  const pendingAppUpdate = hasPendingAppUpdate();
+  const unreadChangelog = hasUnreadChangelog();
+  const showVersionNotify = pendingAppUpdate || unreadChangelog;
+  const changelogSubText = pendingAppUpdate
+    ? '新しいバージョンの更新データがあります'
+    : unreadChangelog
+      ? `v${APP_VERSION} の新機能・改善点を確認できます`
+      : '機能追加や改善の記録';
 
   dom.main.innerHTML = `
     <div class="page-container">
@@ -3805,7 +3889,10 @@ function renderSettingsView() {
           </button>
 
           <button type="button" class="settings-row" id="open-backup-btn">
-            <span class="settings-row__icon settings-row__icon--green">${renderUiIcon('backup', 'settings-row__svg')}</span>
+            <span class="settings-row__icon settings-row__icon--green">
+              ${renderUiIcon('backup', 'settings-row__svg')}
+              ${hasRemoteBackupUpdate ? '<span class="settings-row__dot" aria-label="未取得データあり"></span>' : ''}
+            </span>
             <span class="settings-row__body">
               <span class="settings-row__label-row">
                 <span class="settings-row__label">バックアップ・CSV出力</span>
@@ -3844,13 +3931,23 @@ function renderSettingsView() {
           </button>
 
           <button type="button" class="settings-row" id="open-changelog-btn">
-            <span class="settings-row__icon settings-row__icon--purple">${renderUiIcon('history', 'settings-row__svg')}</span>
+            <span class="settings-row__icon settings-row__icon--purple">
+              ${renderUiIcon('history', 'settings-row__svg')}
+              ${showVersionNotify ? '<span class="settings-row__dot" aria-label="バージョン更新通知あり"></span>' : ''}
+            </span>
             <span class="settings-row__body">
               <span class="settings-row__label-row">
                 <span class="settings-row__label">バージョン履歴</span>
                 <span class="badge-pill badge-pill--muted tabular-nums">v${APP_VERSION}</span>
+                ${
+                  pendingAppUpdate
+                    ? '<span class="badge-pill badge-pill--danger">更新あり</span>'
+                    : unreadChangelog
+                      ? '<span class="badge-pill badge-pill--danger">NEW</span>'
+                      : ''
+                }
               </span>
-              <span class="settings-row__sub">機能追加や改善の記録</span>
+              <span class="settings-row__sub">${escapeHtml(changelogSubText)}</span>
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>
@@ -4090,10 +4187,15 @@ async function handleManualAppRefresh(btnEl) {
  * ========================================================================== */
 
 const GITHUB_AUTO_SYNC_DEBOUNCE_MS = 2500;
+const GITHUB_REMOTE_CHECK_COOLDOWN_MS = 30000;
 const githubSyncRuntime = {
   timer: null,
   inFlight: false,
   pendingRerun: false,
+  checkingRemote: false,
+  lastRemoteCheckAt: 0,
+  promptedRemoteSha: null,
+  remotePromptOpen: false,
 };
 
 function cancelGithubAutoSyncTimer() {
@@ -4104,6 +4206,7 @@ function cancelGithubAutoSyncTimer() {
 }
 
 function refreshGithubUiIfVisible() {
+  renderBottomNav();
   if (!state.route) return;
   if (state.route.view === 'backup' && !state.githubEditingConfig) {
     renderBackupView();
@@ -4118,14 +4221,129 @@ function setupGithubSyncLifecycle() {
   });
 
   window.addEventListener('online', () => {
-    flushPendingGithubBackupIfNeeded();
+    checkGithubRemoteUpdate({ trigger: 'online' }).then((hasRemoteUpdate) => {
+      if (!hasRemoteUpdate) {
+        flushPendingGithubBackupIfNeeded();
+      }
+    });
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      flushPendingGithubBackupIfNeeded();
+      checkGithubRemoteUpdate({ trigger: 'visibility' }).then((hasRemoteUpdate) => {
+        if (!hasRemoteUpdate) {
+          flushPendingGithubBackupIfNeeded();
+        }
+      });
     }
   });
+}
+
+async function promptGithubRemoteUpdate(pending) {
+  const config = getGithubSyncConfig();
+  if (!config || !pending || !pending.sha) return;
+  if (githubSyncRuntime.remotePromptOpen) return;
+  if (githubSyncRuntime.promptedRemoteSha === pending.sha) return;
+
+  // ボトムシートや他の確認ダイアログが開いている最中は割り込まず、トーストとバッジで通知
+  if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden) {
+    githubSyncRuntime.promptedRemoteSha = pending.sha;
+    showToast('GitHub に新しいバックアップデータがあります', 'info', 5500, {
+      label: '確認',
+      onClick: () => navigateTo('#/settings/backup'),
+    });
+    return;
+  }
+
+  githubSyncRuntime.remotePromptOpen = true;
+  githubSyncRuntime.promptedRemoteSha = pending.sha;
+  try {
+    const ghState = getGithubSyncState();
+    const lines = [
+      `GitHub（${config.owner}/${config.repo}）に、この端末へまだダウンロードされていない更新データがあります。`,
+    ];
+    if (pending.updatedAt) {
+      lines.push(`更新日時: ${formatDateTimeLabel(pending.updatedAt)}`);
+    }
+    if (ghState.dirty) {
+      lines.push('※この端末に未送信の変更があります。ダウンロードすると現在の端末データは上書きされます。');
+    } else {
+      lines.push('ダウンロードすると現在の端末データは GitHub の最新データで上書きされます。');
+    }
+    lines.push('\n今すぐダウンロードして反映しますか？');
+
+    const confirmed = await showConfirmDialog({
+      title: 'GitHub に新しいデータがあります',
+      message: lines.join('\n'),
+      confirmLabel: 'ダウンロードする',
+      cancelLabel: 'あとで',
+      destructive: false,
+    });
+    if (confirmed) {
+      await handleGithubRestore({ skipConfirm: true });
+    }
+  } finally {
+    githubSyncRuntime.remotePromptOpen = false;
+  }
+}
+
+async function checkGithubRemoteUpdate({ trigger = 'launch', force = false } = {}) {
+  const config = getGithubSyncConfig();
+  if (!config) {
+    state.githubPendingRemoteUpdate = null;
+    return false;
+  }
+  if (!navigator.onLine || githubSyncRuntime.inFlight || githubSyncRuntime.checkingRemote) {
+    return Boolean(state.githubPendingRemoteUpdate);
+  }
+  const now = Date.now();
+  if (
+    !force &&
+    trigger === 'visibility' &&
+    now - githubSyncRuntime.lastRemoteCheckAt < GITHUB_REMOTE_CHECK_COOLDOWN_MS
+  ) {
+    return Boolean(state.githubPendingRemoteUpdate);
+  }
+
+  githubSyncRuntime.checkingRemote = true;
+  githubSyncRuntime.lastRemoteCheckAt = now;
+
+  try {
+    const ghState = getGithubSyncState();
+    const result = await checkRemoteGithubBackup(config, {
+      knownSha: ghState.lastSyncedSha,
+      lastSyncedAt: ghState.lastSyncedAt,
+    });
+
+    if (result.shouldAdoptSha && result.sha) {
+      updateGithubSyncState({ lastSyncedSha: result.sha });
+    }
+
+    if (result.hasUpdate && result.sha) {
+      cancelGithubAutoSyncTimer();
+      const pending = {
+        sha: result.sha,
+        updatedAt: result.updatedAt || null,
+        size: result.size || 0,
+      };
+      state.githubPendingRemoteUpdate = pending;
+      refreshGithubUiIfVisible();
+      void promptGithubRemoteUpdate(pending);
+      return true;
+    }
+
+    if (state.githubPendingRemoteUpdate) {
+      state.githubPendingRemoteUpdate = null;
+      refreshGithubUiIfVisible();
+    }
+    return false;
+  } catch (err) {
+    // 起動・復帰時の自動チェック失敗はサイレントにスキップ（手動操作時は通常通りエラー表示）
+    console.warn('[GitHubRemoteCheck]', err);
+    return Boolean(state.githubPendingRemoteUpdate);
+  } finally {
+    githubSyncRuntime.checkingRemote = false;
+  }
 }
 
 function flushPendingGithubBackupIfNeeded() {
@@ -4143,7 +4361,7 @@ function scheduleGithubAutoBackup({ immediate = false } = {}) {
   updateGithubSyncState({ dirty: true });
   cancelGithubAutoSyncTimer();
 
-  if (!navigator.onLine) {
+  if (!navigator.onLine || githubSyncRuntime.remotePromptOpen || githubSyncRuntime.checkingRemote) {
     refreshGithubUiIfVisible();
     return;
   }
@@ -4163,6 +4381,9 @@ function scheduleGithubAutoBackup({ immediate = false } = {}) {
 async function runGithubBackup({ manual = false, forceEmpty = false } = {}) {
   const config = getGithubSyncConfig();
   if (!config) return false;
+  if (!manual && (githubSyncRuntime.remotePromptOpen || githubSyncRuntime.checkingRemote)) {
+    return false;
+  }
 
   if (githubSyncRuntime.inFlight) {
     if (manual) {
@@ -4221,8 +4442,11 @@ async function runGithubBackup({ manual = false, forceEmpty = false } = {}) {
     const res = await uploadBackupToGithub(config, jsonText);
 
     setLastBackupAt(res.syncedAt);
+    state.githubPendingRemoteUpdate = null;
+    githubSyncRuntime.promptedRemoteSha = null;
     updateGithubSyncState({
       lastSyncedAt: res.syncedAt,
+      lastSyncedSha: res.sha || getGithubSyncState().lastSyncedSha,
       dirty: githubSyncRuntime.pendingRerun,
       lastError: '',
     });
@@ -4258,7 +4482,7 @@ async function runGithubBackup({ manual = false, forceEmpty = false } = {}) {
   }
 }
 
-async function handleGithubRestore() {
+async function handleGithubRestore({ skipConfirm = false } = {}) {
   const config = getGithubSyncConfig();
   if (!config) return;
   if (githubSyncRuntime.inFlight) {
@@ -4310,13 +4534,16 @@ async function handleGithubRestore() {
     .filter(Boolean)
     .join('、');
   const tplMsg = extraMsg ? `、${extraMsg}` : '';
-  const confirmed = await showConfirmDialog({
-    title: 'GitHub から復元',
-    message: `GitHub（${config.owner}/${config.repo}）のバックアップで現在のデータをすべて上書きします（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）。実行しますか？`,
-    confirmLabel: '上書きして復元',
-    destructive: true,
-  });
-  if (!confirmed) return;
+
+  if (!skipConfirm) {
+    const confirmed = await showConfirmDialog({
+      title: 'GitHub から復元',
+      message: `GitHub（${config.owner}/${config.repo}）のバックアップで現在のデータをすべて上書きします（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）。実行しますか？`,
+      confirmLabel: '上書きして復元',
+      destructive: true,
+    });
+    if (!confirmed) return;
+  }
 
   try {
     cancelGithubAutoSyncTimer();
@@ -4329,7 +4556,15 @@ async function handleGithubRestore() {
     await reloadMemoryState();
     const nowIso = new Date().toISOString();
     setLastBackupAt(nowIso);
-    updateGithubSyncState({ lastSyncedAt: nowIso, dirty: false, lastError: '' });
+    state.githubPendingRemoteUpdate = null;
+    githubSyncRuntime.promptedRemoteSha = null;
+    updateGithubSyncState({
+      lastSyncedAt: nowIso,
+      lastSyncedSha: downloaded.sha || null,
+      dirty: false,
+      lastError: '',
+    });
+    renderBottomNav();
     showToast(
       `GitHub から復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）`,
       'success'
@@ -4371,12 +4606,15 @@ function renderBackupView() {
 
   const ghConfig = getGithubSyncConfig();
   const ghState = getGithubSyncState();
+  const pendingRemote = state.githubPendingRemoteUpdate;
   const showGhForm = !ghConfig || state.githubEditingConfig;
 
   let ghStatusBadgeHtml = '<span class="badge-pill badge-pill--muted">未設定</span>';
   if (ghConfig) {
     if (state.githubSyncBusy) {
       ghStatusBadgeHtml = '<span class="badge-pill">同期中...</span>';
+    } else if (pendingRemote) {
+      ghStatusBadgeHtml = '<span class="badge-pill badge-pill--warn">更新あり</span>';
     } else if (ghState.lastError) {
       ghStatusBadgeHtml = '<span class="badge-pill badge-pill--danger">エラー</span>';
     } else if (ghConfig.autoSync && ghState.dirty) {
@@ -4538,6 +4776,28 @@ function renderBackupView() {
             <span class="settings-meta-row__val tabular-nums">${escapeHtml(formatDateTimeLabel(ghState.lastSyncedAt))}</span>
           </div>
         </div>
+        ${
+          pendingRemote
+            ? `
+              <div class="github-remote-banner" role="status">
+                <div class="github-remote-banner__body">
+                  <span class="github-remote-banner__title">未ダウンロードの更新データがあります</span>
+                  <span class="github-remote-banner__sub tabular-nums">
+                    ${
+                      pendingRemote.updatedAt
+                        ? `GitHub 最終更新: ${escapeHtml(formatDateTimeLabel(pendingRemote.updatedAt))}`
+                        : '別端末などから更新されたバックアップが保存されています'
+                    }
+                  </span>
+                </div>
+                <button type="button" class="btn btn--primary github-remote-banner__btn" id="gh-download-pending-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
+                  ${renderUiIcon('cloudDownload', 'btn__svg')}
+                  <span>ダウンロード</span>
+                </button>
+              </div>
+            `
+            : ''
+        }
         ${
           ghState.lastError
             ? `
@@ -4779,18 +5039,45 @@ function renderBackupView() {
           ...candidate,
           branch: check.branch,
         });
+        const prevSha = getGithubSyncState().lastSyncedSha;
+        const hasExistingRemoteDiff = Boolean(
+          check.fileExists && check.fileSha && check.fileSha !== prevSha
+        );
         updateGithubSyncState({ lastError: '', dirty: false });
         state.githubEditingConfig = false;
         state.githubTokenVisible = false;
         state.githubFormDraft = null;
+        if (hasExistingRemoteDiff) {
+          state.githubPendingRemoteUpdate = {
+            sha: check.fileSha,
+            updatedAt: null,
+            size: check.fileSize || 0,
+          };
+          githubSyncRuntime.promptedRemoteSha = check.fileSha;
+        } else {
+          state.githubPendingRemoteUpdate = null;
+        }
+        renderBottomNav();
         renderBackupView();
 
-        if (check.fileExists) {
-          showToast(
-            'GitHub に接続しました（既存バックアップが見つかりました）',
-            'success',
-            3600
-          );
+        if (hasExistingRemoteDiff) {
+          const wantsDownload = await showConfirmDialog({
+            title: 'GitHub に既存データがあります',
+            message: `GitHub（${saved.owner}/${saved.repo}）に保存済みのバックアップが見つかりました。\n今すぐダウンロードしてこの端末へ反映しますか？（現在の端末データは上書きされます）`,
+            confirmLabel: 'ダウンロードする',
+            cancelLabel: 'あとで',
+          });
+          if (wantsDownload) {
+            await handleGithubRestore({ skipConfirm: true });
+          } else {
+            showToast(
+              'GitHub に接続しました（あとから「GitHub から復元」で取り込めます）',
+              'success',
+              3600
+            );
+          }
+        } else if (check.fileExists) {
+          showToast('GitHub に接続しました', 'success');
         } else if (saved.autoSync && state.transactions.length > 0) {
           showToast('GitHub に接続しました。初回バックアップを保存します', 'success', 2600);
           runGithubBackup({ manual: false });
@@ -4820,6 +5107,13 @@ function renderBackupView() {
       );
     });
 
+    const downloadPendingBtn = document.getElementById('gh-download-pending-btn');
+    if (downloadPendingBtn) {
+      downloadPendingBtn.addEventListener('click', () => {
+        handleGithubRestore({ skipConfirm: false });
+      });
+    }
+
     document.getElementById('gh-backup-now-btn').addEventListener('click', () => {
       runGithubBackup({ manual: true });
     });
@@ -4845,9 +5139,12 @@ function renderBackupView() {
       if (!confirmed) return;
       cancelGithubAutoSyncTimer();
       clearGithubSyncConfig();
+      state.githubPendingRemoteUpdate = null;
+      githubSyncRuntime.promptedRemoteSha = null;
       state.githubEditingConfig = false;
       state.githubTokenVisible = false;
       state.githubFormDraft = null;
+      renderBottomNav();
       renderBackupView();
       showToast('GitHub 連携を解除しました', 'info');
     });
@@ -5148,6 +5445,12 @@ function getMajorVersionKey(versionStr) {
 }
 
 function renderChangelogView() {
+  // バージョン履歴を開いた時点で現在バージョンを既読化（プレビュー描画中は除く）
+  if (!pageTransition.capturingPreview && hasUnreadChangelog()) {
+    markChangelogSeen();
+    renderBottomNav();
+  }
+
   dom.header.innerHTML = `
     <div class="header-bar header-bar--sub">
       <button type="button" class="back-btn" id="changelog-back-btn">
@@ -5162,6 +5465,25 @@ function renderChangelogView() {
   document.getElementById('changelog-back-btn').addEventListener('click', () => {
     navigateTo('#/settings');
   });
+
+  const pendingAppUpdate = hasPendingAppUpdate();
+  const pendingUpdateCardHtml = pendingAppUpdate
+    ? `
+      <div class="card changelog-update-card" role="status">
+        <div class="changelog-update-card__head">
+          <span class="badge-pill badge-pill--danger">更新あり</span>
+          <span class="changelog-update-card__title">新しいバージョンの更新データがあります</span>
+        </div>
+        <p class="changelog-update-card__desc">
+          再読み込みすると最新バージョンが適用されます（家計簿データはそのまま保持されます）。
+        </p>
+        <button type="button" class="btn btn--primary btn--full" id="changelog-apply-update-btn">
+          ${renderUiIcon('refresh', 'btn__svg')}
+          <span>今すぐ更新して再読み込み</span>
+        </button>
+      </div>
+    `
+    : '';
 
   // メジャーバージョン別（v2, v1 ...）に自動グループ化
   const majorGroups = [];
@@ -5223,6 +5545,7 @@ function renderChangelogView() {
 
   dom.main.innerHTML = `
     <div class="page-container">
+      ${pendingUpdateCardHtml}
       <div class="version-tabs" role="tablist" aria-label="メジャーバージョン切替">
         ${tabsHtml}
       </div>
@@ -5234,6 +5557,17 @@ function renderChangelogView() {
       </p>
     </div>
   `;
+
+  const applyUpdateBtn = document.getElementById('changelog-apply-update-btn');
+  if (applyUpdateBtn) {
+    applyUpdateBtn.addEventListener('click', () => {
+      applyUpdateBtn.disabled = true;
+      applyUpdateBtn.textContent = '更新中...';
+      if (!applyWaitingAppUpdate()) {
+        handleManualAppRefresh(applyUpdateBtn);
+      }
+    });
+  }
 
   dom.main.querySelectorAll('[data-changelog-major]').forEach((btn) => {
     btn.addEventListener('click', () => {

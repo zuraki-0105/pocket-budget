@@ -505,9 +505,22 @@ body.is-swipe-view .app-header {
 }
 
 .bottom-nav__icon {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.bottom-nav__dot {
+  position: absolute;
+  top: -2px;
+  right: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #EF4444;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.96);
+  pointer-events: none;
 }
 
 .bottom-nav__svg {
@@ -1990,6 +2003,7 @@ body.is-swipe-view .app-header {
 }
 
 .settings-row__icon {
+  position: relative;
   width: 40px;
   height: 40px;
   border-radius: 11px;
@@ -1997,6 +2011,18 @@ body.is-swipe-view .app-header {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.settings-row__dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #EF4444;
+  box-shadow: 0 0 0 2px var(--bg-card);
+  pointer-events: none;
 }
 
 .settings-row__icon--blue {
@@ -2383,6 +2409,45 @@ body.is-swipe-view .app-header {
 
 .ios-switch__input:focus-visible + .ios-switch__track {
   box-shadow: 0 0 0 3px rgba(0, 102, 204, 0.25);
+}
+
+.github-remote-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: rgba(217, 119, 6, 0.09);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+}
+
+.github-remote-banner__body {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.github-remote-banner__title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #92400E;
+}
+
+.github-remote-banner__sub {
+  font-size: 0.75rem;
+  color: #B45309;
+  line-height: 1.4;
+}
+
+.github-remote-banner__btn {
+  min-height: 38px;
+  padding: 0 13px;
+  font-size: 0.82rem;
+  flex-shrink: 0;
 }
 
 .github-error-box {
@@ -2912,6 +2977,35 @@ body.is-swipe-view .app-header {
 .info-list strong {
   color: var(--text-primary);
   font-weight: 700;
+}
+
+.changelog-update-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: linear-gradient(180deg, rgba(0, 102, 204, 0.06) 0%, var(--bg-card) 100%);
+  border: 1px solid rgba(0, 102, 204, 0.22);
+}
+
+.changelog-update-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.changelog-update-card__title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.changelog-update-card__desc {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .changelog-card {

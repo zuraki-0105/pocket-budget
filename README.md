@@ -1,4 +1,4 @@
-# 家計簿アプリ（Pocket Budget）
+ # 家計簿アプリ（Pocket Budget）
 
 起動・入力が高速な個人用オフライン家計簿 PWA アプリです。  
 ビルドツールや外部ライブラリを使わず、HTML / CSS / Vanilla JavaScript（ES Modules）のみで構成されており、データは端末内の IndexedDB に保存されます。

@@ -70,22 +70,23 @@ export function clearGithubSyncConfig() {
 }
 
 /**
- * 同期状態（最終同期日時・未同期フラグ・最終エラー）を取得
+ * 同期状態（最終同期日時・最終同期SHA・未同期フラグ・最終エラー）を取得
  */
 export function getGithubSyncState() {
   try {
     const raw = localStorage.getItem(GITHUB_STATE_STORAGE_KEY);
     if (!raw) {
-      return { lastSyncedAt: null, dirty: false, lastError: '' };
+      return { lastSyncedAt: null, lastSyncedSha: null, dirty: false, lastError: '' };
     }
     const parsed = JSON.parse(raw);
     return {
       lastSyncedAt: typeof parsed?.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null,
+      lastSyncedSha: typeof parsed?.lastSyncedSha === 'string' ? parsed.lastSyncedSha : null,
       dirty: Boolean(parsed?.dirty),
       lastError: typeof parsed?.lastError === 'string' ? parsed.lastError : '',
     };
   } catch {
-    return { lastSyncedAt: null, dirty: false, lastError: '' };
+    return { lastSyncedAt: null, lastSyncedSha: null, dirty: false, lastError: '' };
   }
 }
 
@@ -321,7 +322,91 @@ export async function testGithubConnection(config) {
     defaultBranch: repoInfo.default_branch || DEFAULT_BRANCH,
     branch: resolvedBranch,
     fileExists: fileMeta.exists,
+    fileSha: fileMeta.sha || null,
     fileSize: fileMeta.size,
+  };
+}
+
+/**
+ * 対象ファイルの最新コミット日時（ISO文字列）を取得する（補助情報のため失敗時は null）
+ */
+async function fetchLatestCommitDate(config) {
+  try {
+    const url =
+      `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/commits` +
+      `?path=${encodeURIComponent(config.path)}&sha=${encodeURIComponent(config.branch)}&per_page=1`;
+    const res = await githubFetch(url, {
+      method: 'GET',
+      headers: buildHeaders(config.token),
+    });
+    if (!res.ok) return null;
+    const commits = await res.json();
+    if (!Array.isArray(commits) || !commits.length) return null;
+    const iso =
+      commits[0]?.commit?.committer?.date ||
+      commits[0]?.commit?.author?.date ||
+      null;
+    return typeof iso === 'string' ? iso : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * GitHub 上にこの端末でまだ取り込んでいない新しいバックアップがあるか確認する
+ * - まず Contents API でファイル SHA を比較（一致すれば 1 リクエストのみで完了）
+ * - SHA が未記録または異なる場合のみ最新コミット日時も取得して判定する
+ */
+export async function checkRemoteGithubBackup(config, { knownSha = null, lastSyncedAt = null } = {}) {
+  const meta = await fetchRemoteFileMeta(config);
+  if (!meta.exists || !meta.sha) {
+    return {
+      exists: false,
+      sha: null,
+      size: 0,
+      hasUpdate: false,
+      updatedAt: null,
+      shouldAdoptSha: false,
+    };
+  }
+
+  if (knownSha && meta.sha === knownSha) {
+    return {
+      exists: true,
+      sha: meta.sha,
+      size: meta.size,
+      hasUpdate: false,
+      updatedAt: null,
+      shouldAdoptSha: false,
+    };
+  }
+
+  const updatedAt = await fetchLatestCommitDate(config);
+
+  // 旧バージョンからの移行直後（SHA 未保存だが最終同期日時あり）の誤通知防止：
+  // リモートの最終コミット日時がローカル最終同期日時以前（±15秒許容）なら同期済みとみなす
+  if (!knownSha && lastSyncedAt && updatedAt) {
+    const remoteMs = Date.parse(updatedAt);
+    const localMs = Date.parse(lastSyncedAt);
+    if (Number.isFinite(remoteMs) && Number.isFinite(localMs) && remoteMs <= localMs + 15000) {
+      return {
+        exists: true,
+        sha: meta.sha,
+        size: meta.size,
+        hasUpdate: false,
+        updatedAt,
+        shouldAdoptSha: true,
+      };
+    }
+  }
+
+  return {
+    exists: true,
+    sha: meta.sha,
+    size: meta.size,
+    hasUpdate: true,
+    updatedAt,
+    shouldAdoptSha: false,
   };
 }
 
