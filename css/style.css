@@ -1974,7 +1974,8 @@ body.is-swipe-view .app-header {
   transition: background-color 110ms ease;
 }
 
-.settings-row + .settings-row::before {
+.settings-row + .settings-row::before,
+.settings-row + .settings-url-item::before {
   content: "";
   position: absolute;
   top: 0;
@@ -2026,6 +2027,73 @@ body.is-swipe-view .app-header {
 .settings-row__icon--rose {
   background: rgba(220, 38, 38, 0.11);
   color: #DC2626;
+}
+
+.settings-row__icon--sky {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0284C7;
+}
+
+.settings-url-item {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.settings-url-item > .settings-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-row__sub--url {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.35;
+}
+
+.settings-url-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.settings-url-pill.is-copied {
+  background: var(--income-soft);
+  color: var(--income-text);
+}
+
+.settings-url-pill__svg {
+  width: 14px;
+  height: 14px;
+}
+
+.settings-url-share-btn {
+  width: 48px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  border-left: 1px solid var(--border-subtle);
+  transition: background-color 120ms ease;
+}
+
+.settings-url-share-btn:active {
+  background: var(--bg-pressed);
+}
+
+.settings-url-share-btn__svg {
+  width: 19px;
+  height: 19px;
 }
 
 .settings-row__svg {

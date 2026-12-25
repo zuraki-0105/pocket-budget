@@ -683,6 +683,8 @@ export const UI_ICONS = {
   calculator: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7"/><circle cx="9" cy="11.5" r="0.8" fill="currentColor"/><circle cx="12" cy="11.5" r="0.8" fill="currentColor"/><circle cx="15" cy="11.5" r="0.8" fill="currentColor"/><circle cx="9" cy="15.5" r="0.8" fill="currentColor"/><circle cx="12" cy="15.5" r="0.8" fill="currentColor"/><path d="M15 14v3"/>',
   repeat: '<path d="M17 3.5l3 3-3 3"/><path d="M4 11V9a2.5 2.5 0 0 1 2.5-2.5H20"/><path d="M7 20.5l-3-3 3-3"/><path d="M20 13v2a2.5 2.5 0 0 1-2.5 2.5H4"/>',
   backspace: '<path d="M20 6H9.5L4 12l5.5 6H20a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 20 6Z"/><path d="M12.5 9.5l5 5"/><path d="M17.5 9.5l-5 5"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  share: '<path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
 };
 
 export const ICON_MAP = new Map(CATEGORY_ICONS.map((item) => [item.id, item]));

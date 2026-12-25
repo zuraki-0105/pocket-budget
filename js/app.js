@@ -3668,6 +3668,19 @@ function renderAnnualView(fiscalYear) {
  * 4. 設定画面（iOS設定風メニューハブ）＆サブ画面（バックアップ / 使い方 / バージョン履歴）
  * ========================================================================== */
 
+function getAppShareUrl() {
+  try {
+    const { origin, pathname, href } = window.location;
+    if (origin && origin !== 'null') {
+      const cleanPath = (pathname || '/').replace(/\/index\.html$/i, '/');
+      return `${origin}${cleanPath}`;
+    }
+    return href.split('#')[0].split('?')[0];
+  } catch {
+    return '';
+  }
+}
+
 function renderSettingsView() {
   dom.header.innerHTML = `
     <div class="header-bar header-bar--sub">
@@ -3737,6 +3750,8 @@ function renderSettingsView() {
     trashedTotal > 0
       ? `明細 ${trashedTxCount}件・カテゴリ ${trashedCatCount}件・定型 ${trashedTplCount}件`
       : 'ゴミ箱は空です';
+  const appUrl = getAppShareUrl();
+  const canWebShare = typeof navigator.share === 'function' && Boolean(appUrl);
 
   dom.main.innerHTML = `
     <div class="page-container">
@@ -3839,6 +3854,35 @@ function renderSettingsView() {
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>
+
+          ${
+            appUrl
+              ? `
+                <div class="settings-url-item">
+                  <button type="button" class="settings-row" id="copy-app-url-btn" aria-label="アプリのURLをコピー">
+                    <span class="settings-row__icon settings-row__icon--sky">${renderUiIcon('link', 'settings-row__svg')}</span>
+                    <span class="settings-row__body">
+                      <span class="settings-row__label">アプリのURL</span>
+                      <span class="settings-row__sub settings-row__sub--url">${escapeHtml(appUrl)}</span>
+                    </span>
+                    <span class="settings-url-pill" id="copy-app-url-pill">
+                      ${renderUiIcon('copy', 'settings-url-pill__svg')}
+                      <span id="copy-app-url-label">コピー</span>
+                    </span>
+                  </button>
+                  ${
+                    canWebShare
+                      ? `
+                        <button type="button" class="settings-url-share-btn" id="share-app-url-btn" aria-label="アプリのURLを共有">
+                          ${renderUiIcon('share', 'settings-url-share-btn__svg')}
+                        </button>
+                      `
+                      : ''
+                  }
+                </div>
+              `
+              : ''
+          }
         </div>
       </section>
 
@@ -3901,6 +3945,47 @@ function renderSettingsView() {
   document.getElementById('open-changelog-btn').addEventListener('click', () => {
     navigateTo('#/settings/changelog');
   });
+
+  const copyUrlBtn = document.getElementById('copy-app-url-btn');
+  if (copyUrlBtn && appUrl) {
+    let urlCopyTimer = null;
+    copyUrlBtn.addEventListener('click', async () => {
+      const ok = await copyTextToClipboard(appUrl);
+      const pill = document.getElementById('copy-app-url-pill');
+      const label = document.getElementById('copy-app-url-label');
+      if (ok) {
+        if (pill && label) {
+          pill.classList.add('is-copied');
+          pill.innerHTML = `${renderUiIcon('check', 'settings-url-pill__svg')}<span id="copy-app-url-label">コピー済</span>`;
+          if (urlCopyTimer) clearTimeout(urlCopyTimer);
+          urlCopyTimer = window.setTimeout(() => {
+            const p = document.getElementById('copy-app-url-pill');
+            if (p) {
+              p.classList.remove('is-copied');
+              p.innerHTML = `${renderUiIcon('copy', 'settings-url-pill__svg')}<span id="copy-app-url-label">コピー</span>`;
+            }
+          }, 2000);
+        }
+        showToast('アプリのURLをコピーしました', 'success', 2000);
+      } else {
+        showToast('URLのコピーに失敗しました', 'error');
+      }
+    });
+  }
+
+  const shareUrlBtn = document.getElementById('share-app-url-btn');
+  if (shareUrlBtn && appUrl && canWebShare) {
+    shareUrlBtn.addEventListener('click', async () => {
+      try {
+        await navigator.share({ title: '家計簿', url: appUrl });
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        const ok = await copyTextToClipboard(appUrl);
+        if (ok) showToast('アプリのURLをコピーしました', 'success', 2000);
+      }
+    });
+  }
+
   document.getElementById('open-reset-btn').addEventListener('click', () => {
     openResetFlowDialog();
   });
