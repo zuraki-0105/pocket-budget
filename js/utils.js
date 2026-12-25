@@ -156,6 +156,31 @@ export function getFiscalMonths(fiscalYear) {
 }
 
 /**
+ * 指定年月の日数（28〜31）を返す
+ */
+export function getDaysInMonth(year, month) {
+  return new Date(year, month, 0).getDate();
+}
+
+/**
+ * 固定費の計上日ラベル（31日は「毎月末日」、それ以外は「毎月○日」）
+ */
+export function formatRecurringDayLabel(dayOfMonth) {
+  const d = Number(dayOfMonth);
+  if (d >= 31) return '毎月末日';
+  return `毎月${d}日`;
+}
+
+/**
+ * 指定年月にクランプした固定費の計上日 (YYYY-MM-DD) を返す
+ */
+export function resolveRecurringDateInMonth(year, month, dayOfMonth) {
+  const maxDay = getDaysInMonth(year, month);
+  const actualDay = Math.max(1, Math.min(Number(dayOfMonth) || 1, maxDay));
+  return formatDateString(year, month, actualDay);
+}
+
+/**
  * 明細見出し用の日付ラベル（例: 12月21日 (月)）
  */
 export function formatMonthDateLabel(dateStr) {
@@ -267,25 +292,152 @@ export function normalizeAmountInput(raw) {
 }
 
 /**
- * 金額文字列を検証する（1〜999,999,999の整数）
+ * 金額の簡易電卓入力を正規化する（数字・四則演算子 + - × ÷・小数点のみ許可）
+ */
+export function normalizeAmountExpression(raw) {
+  if (typeof raw !== 'string') return '';
+  const converted = raw
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/[＋]/g, '+')
+    .replace(/[－−ー―]/g, '-')
+    .replace(/[＊*×xX]/g, '×')
+    .replace(/[／/÷]/g, '÷')
+    .replace(/[．。]/g, '.')
+    .replace(/\s+/g, '');
+  return converted.replace(/[^0-9+\-×÷.]/g, '');
+}
+
+/**
+ * 計算式に四則演算子が含まれているか判定
+ */
+export function hasAmountOperator(raw) {
+  return /[+\-×÷]/.test(String(raw ?? ''));
+}
+
+/**
+ * 金額の簡易電卓式を安全に評価する（eval不使用・乗除優先・小数点は四捨五入で整数円）
+ * @param {string} raw
+ * @returns {{ ok: true, value: number, isExpression: boolean } | { ok: false, error: string, isExpression: boolean }}
+ */
+export function evaluateAmountExpression(raw) {
+  const expr = normalizeAmountExpression(String(raw ?? ''));
+  const isExpression = hasAmountOperator(expr);
+  if (!expr) {
+    return { ok: false, error: '金額を入力してください', isExpression };
+  }
+
+  // トークン化（数値と演算子）
+  const tokens = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if ((ch >= '0' && ch <= '9') || ch === '.') {
+      let numStr = '';
+      let dotCount = 0;
+      while (i < expr.length && ((expr[i] >= '0' && expr[i] <= '9') || expr[i] === '.')) {
+        if (expr[i] === '.') dotCount += 1;
+        numStr += expr[i];
+        i += 1;
+      }
+      if (dotCount > 1 || numStr === '.') {
+        return { ok: false, error: '数値の形式が正しくありません', isExpression };
+      }
+      const num = Number(numStr);
+      if (!Number.isFinite(num)) {
+        return { ok: false, error: '数値が大きすぎます', isExpression };
+      }
+      tokens.push({ type: 'num', value: num });
+    } else if (ch === '+' || ch === '-' || ch === '×' || ch === '÷') {
+      tokens.push({ type: 'op', value: ch });
+      i += 1;
+    } else {
+      return { ok: false, error: '計算式が正しくありません', isExpression };
+    }
+  }
+
+  if (tokens.length === 0) {
+    return { ok: false, error: '金額を入力してください', isExpression };
+  }
+  if (tokens[0].type !== 'num' || tokens[tokens.length - 1].type !== 'num') {
+    return { ok: false, error: '計算式を最後まで入力してください', isExpression };
+  }
+  for (let k = 1; k < tokens.length; k += 1) {
+    if (tokens[k].type === tokens[k - 1].type) {
+      return { ok: false, error: '演算子が連続しています', isExpression };
+    }
+  }
+
+  // 乗算・除算を先に評価
+  const collapsed = [tokens[0]];
+  for (let k = 1; k < tokens.length; k += 2) {
+    const op = tokens[k].value;
+    const rhs = tokens[k + 1].value;
+    if (op === '×' || op === '÷') {
+      const lhs = collapsed[collapsed.length - 1].value;
+      if (op === '÷') {
+        if (rhs === 0) {
+          return { ok: false, error: '0で割ることはできません', isExpression };
+        }
+        collapsed[collapsed.length - 1] = { type: 'num', value: lhs / rhs };
+      } else {
+        collapsed[collapsed.length - 1] = { type: 'num', value: lhs * rhs };
+      }
+    } else {
+      collapsed.push({ type: 'op', value: op }, { type: 'num', value: rhs });
+    }
+  }
+
+  // 加算・減算を左から評価
+  let total = collapsed[0].value;
+  for (let k = 1; k < collapsed.length; k += 2) {
+    const op = collapsed[k].value;
+    const rhs = collapsed[k + 1].value;
+    total = op === '+' ? total + rhs : total - rhs;
+  }
+
+  if (!Number.isFinite(total)) {
+    return { ok: false, error: '計算結果が範囲外です', isExpression };
+  }
+
+  const rounded = Math.round(total);
+  return { ok: true, value: rounded, isExpression };
+}
+
+/**
+ * 金額文字列（または簡易電卓の計算式）を検証する（結果が 1〜999,999,999 の整数）
  */
 export function validateAmount(raw) {
-  const digits = normalizeAmountInput(String(raw ?? ''));
-  if (!digits) {
-    return { valid: false, value: 0, error: '金額を入力してください' };
+  const expr = normalizeAmountExpression(String(raw ?? ''));
+  if (!expr) {
+    return { valid: false, value: 0, error: '金額を入力してください', isExpression: false };
   }
-  const num = Number(digits);
+  const evaluated = evaluateAmountExpression(expr);
+  if (!evaluated.ok) {
+    return {
+      valid: false,
+      value: 0,
+      error: evaluated.error,
+      isExpression: evaluated.isExpression,
+    };
+  }
+  const num = evaluated.value;
   if (!Number.isSafeInteger(num) || num < MIN_AMOUNT) {
-    return { valid: false, value: 0, error: '1円以上の金額を入力してください' };
+    return {
+      valid: false,
+      value: 0,
+      error: '1円以上の金額を入力してください',
+      isExpression: evaluated.isExpression,
+    };
   }
   if (num > MAX_AMOUNT) {
     return {
       valid: false,
       value: num,
       error: '999,999,999円以下で入力してください',
+      isExpression: evaluated.isExpression,
     };
   }
-  return { valid: true, value: num, error: '' };
+  return { valid: true, value: num, error: '', isExpression: evaluated.isExpression };
 }
 
 /**

@@ -15,10 +15,11 @@ import {
   getTodayString,
   isValidHexColor,
   parseDateString,
+  parseYearMonth,
 } from './utils.js';
 
-export const BACKUP_SCHEMA_VERSION = 2;
-export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2]);
+export const BACKUP_SCHEMA_VERSION = 3;
+export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3]);
 export const LAST_BACKUP_STORAGE_KEY = 'kakeibo_last_backup_at';
 
 /**
@@ -57,13 +58,19 @@ export function clearLastBackupAt() {
 /**
  * バックアップJSON文字列を生成
  */
-export function buildBackupJson(categories, transactions, templates = []) {
+export function buildBackupJson(
+  categories,
+  transactions,
+  templates = [],
+  recurring = []
+) {
   const payload = {
     schemaVersion: BACKUP_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     categories,
     transactions,
     templates,
+    recurring,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -71,8 +78,13 @@ export function buildBackupJson(categories, transactions, templates = []) {
 /**
  * JSONバックアップファイルをダウンロードし、最終バックアップ日時を更新する
  */
-export function downloadBackupJson(categories, transactions, templates = []) {
-  const json = buildBackupJson(categories, transactions, templates);
+export function downloadBackupJson(
+  categories,
+  transactions,
+  templates = [],
+  recurring = []
+) {
+  const json = buildBackupJson(categories, transactions, templates, recurring);
   const filename = `kakeibo_backup_${getTodayString()}.json`;
   triggerBlobDownload(
     new Blob([json], { type: 'application/json;charset=utf-8' }),
@@ -349,6 +361,18 @@ export function validateBackupJson(jsonText) {
     ) {
       return { ok: false, error: `${label}のpreviousCategoryIdが不正です。` };
     }
+    if (
+      t.recurringId !== undefined &&
+      typeof t.recurringId !== 'string'
+    ) {
+      return { ok: false, error: `${label}のrecurringIdが不正です。` };
+    }
+    if (
+      t.recurringYearMonth !== undefined &&
+      !parseYearMonth(t.recurringYearMonth)
+    ) {
+      return { ok: false, error: `${label}のrecurringYearMonthが不正です。` };
+    }
 
     txIdSet.add(t.id);
     const cleanTx = {
@@ -375,6 +399,12 @@ export function validateBackupJson(jsonText) {
     }
     if (t.previousCategoryId !== undefined) {
       cleanTx.previousCategoryId = t.previousCategoryId;
+    }
+    if (t.recurringId !== undefined) {
+      cleanTx.recurringId = t.recurringId;
+    }
+    if (t.recurringYearMonth !== undefined) {
+      cleanTx.recurringYearMonth = t.recurringYearMonth;
     }
     normalizedTransactions.push(cleanTx);
   }
@@ -496,11 +526,143 @@ export function validateBackupJson(jsonText) {
     }
   }
 
+  // 固定費・定期収支ルール検証（v1/v2バックアップでは未定義のため空配列扱い）
+  const normalizedRecurring = [];
+  if (data.recurring !== undefined) {
+    if (!Array.isArray(data.recurring)) {
+      return { ok: false, error: '固定費データ（recurring）が配列ではありません。' };
+    }
+    const recIdSet = new Set();
+    for (let i = 0; i < data.recurring.length; i += 1) {
+      const r = data.recurring[i];
+      const label = `固定費[${i + 1}]`;
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        return { ok: false, error: `${label}の形式が不正です。` };
+      }
+      if (typeof r.id !== 'string' || !r.id.trim()) {
+        return { ok: false, error: `${label}のidが不正です。` };
+      }
+      if (recIdSet.has(r.id)) {
+        return { ok: false, error: `固定費ID「${r.id}」が重複しています。` };
+      }
+      if (r.type !== 'expense' && r.type !== 'income') {
+        return { ok: false, error: `${label}の種別（type）が不正です。` };
+      }
+      if (
+        typeof r.amount !== 'number' ||
+        !Number.isInteger(r.amount) ||
+        r.amount < MIN_AMOUNT ||
+        r.amount > MAX_AMOUNT
+      ) {
+        return {
+          ok: false,
+          error: `${label}の金額（${String(r.amount)}）は1〜999,999,999の整数である必要があります。`,
+        };
+      }
+      if (typeof r.categoryId !== 'string' || !categoryMap.has(r.categoryId)) {
+        return {
+          ok: false,
+          error: `${label}が参照するカテゴリID（${String(r.categoryId)}）が存在しません。`,
+        };
+      }
+      const refCat = categoryMap.get(r.categoryId);
+      if (refCat.type !== r.type) {
+        return {
+          ok: false,
+          error: `${label}の種別と参照先カテゴリの種別が一致しません。`,
+        };
+      }
+      if (r.name !== undefined && typeof r.name !== 'string') {
+        return { ok: false, error: `${label}の名前が文字列ではありません。` };
+      }
+      const recName = (r.name ?? '').trim();
+      if (recName.length > MAX_TRANSACTION_NAME_LENGTH) {
+        return {
+          ok: false,
+          error: `${label}の名前が${MAX_TRANSACTION_NAME_LENGTH}文字を超えています。`,
+        };
+      }
+      if (r.memo !== undefined && typeof r.memo !== 'string') {
+        return { ok: false, error: `${label}のメモが文字列ではありません。` };
+      }
+      const recMemo = (r.memo ?? '').trim();
+      if (recMemo.length > MAX_MEMO_LENGTH) {
+        return {
+          ok: false,
+          error: `${label}のメモが${MAX_MEMO_LENGTH}文字を超えています。`,
+        };
+      }
+      if (
+        typeof r.dayOfMonth !== 'number' ||
+        !Number.isInteger(r.dayOfMonth) ||
+        r.dayOfMonth < 1 ||
+        r.dayOfMonth > 31
+      ) {
+        return { ok: false, error: `${label}の計上日（dayOfMonth）は1〜31の整数である必要があります。` };
+      }
+      if (typeof r.enabled !== 'boolean') {
+        return { ok: false, error: `${label}のenabledフラグが真偽値ではありません。` };
+      }
+      if (typeof r.startYearMonth !== 'string' || !parseYearMonth(r.startYearMonth)) {
+        return { ok: false, error: `${label}の開始月（startYearMonth）が不正です。` };
+      }
+      if (
+        r.lastGeneratedYearMonth !== undefined &&
+        r.lastGeneratedYearMonth !== null &&
+        (typeof r.lastGeneratedYearMonth !== 'string' ||
+          !parseYearMonth(r.lastGeneratedYearMonth))
+      ) {
+        return { ok: false, error: `${label}の最終登録月（lastGeneratedYearMonth）が不正です。` };
+      }
+      if (
+        typeof r.createdAt !== 'number' ||
+        !Number.isFinite(r.createdAt) ||
+        r.createdAt < 0
+      ) {
+        return { ok: false, error: `${label}のcreatedAtが不正です。` };
+      }
+      if (
+        typeof r.updatedAt !== 'number' ||
+        !Number.isFinite(r.updatedAt) ||
+        r.updatedAt < 0
+      ) {
+        return { ok: false, error: `${label}のupdatedAtが不正です。` };
+      }
+      if (
+        r.previousCategoryId !== undefined &&
+        typeof r.previousCategoryId !== 'string'
+      ) {
+        return { ok: false, error: `${label}のpreviousCategoryIdが不正です。` };
+      }
+
+      recIdSet.add(r.id);
+      const cleanRec = {
+        id: r.id,
+        type: r.type,
+        amount: r.amount,
+        categoryId: r.categoryId,
+        name: recName,
+        memo: recMemo,
+        dayOfMonth: r.dayOfMonth,
+        enabled: r.enabled,
+        startYearMonth: r.startYearMonth,
+        lastGeneratedYearMonth: r.lastGeneratedYearMonth ?? null,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      };
+      if (r.previousCategoryId !== undefined) {
+        cleanRec.previousCategoryId = r.previousCategoryId;
+      }
+      normalizedRecurring.push(cleanRec);
+    }
+  }
+
   return {
     ok: true,
     categories: normalizedCategories,
     transactions: normalizedTransactions,
     templates: normalizedTemplates,
+    recurring: normalizedRecurring,
   };
 }
 

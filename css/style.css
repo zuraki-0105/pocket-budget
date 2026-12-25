@@ -2003,6 +2003,11 @@ body.is-swipe-view .app-header {
   color: var(--accent);
 }
 
+.settings-row__icon--teal {
+  background: rgba(13, 148, 136, 0.12);
+  color: #0F766E;
+}
+
 .settings-row__icon--green {
   background: var(--income-soft);
   color: var(--income-text);
@@ -3378,6 +3383,13 @@ body.is-cat-reordering {
   gap: 8px;
 }
 
+.sheet-tab-toolbar__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .sheet-tab-toolbar__title {
   font-size: 0.82rem;
   font-weight: 700;
@@ -3656,12 +3668,18 @@ body.is-cat-reordering {
   color: #FFFFFF;
 }
 
-/* 金額入力ボックス */
+/* 金額入力ボックス＆簡易電卓 */
+.amount-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .amount-box {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 14px;
+  padding: 10px 10px 10px 14px;
   border-radius: 16px;
   background: var(--bg-subtle);
   border: 2px solid transparent;
@@ -3677,6 +3695,7 @@ body.is-cat-reordering {
   font-size: 1.5rem;
   font-weight: 800;
   color: var(--text-secondary);
+  flex-shrink: 0;
 }
 
 .amount-box.is-expense .amount-box__input,
@@ -3690,10 +3709,12 @@ body.is-cat-reordering {
 }
 
 .amount-box__input {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
   border: none;
   background: transparent;
-  font-size: 2rem;
+  font-size: 1.9rem;
   font-weight: 800;
   letter-spacing: -0.02em;
   outline: none;
@@ -3703,11 +3724,246 @@ body.is-cat-reordering {
   color: #C7C7CC;
 }
 
-/* カテゴリ選択グリッド（収支入力用） */
+.amount-calc-toggle {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  background: rgba(60, 60, 67, 0.07);
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms var(--ease-ios);
+}
+
+.amount-calc-toggle:active {
+  transform: scale(0.93);
+}
+
+.amount-calc-toggle.is-active {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+.amount-calc-toggle__svg {
+  width: 20px;
+  height: 20px;
+}
+
+.amount-calc-preview {
+  padding: 0 6px;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--accent);
+  text-align: right;
+}
+
+.amount-calc-bar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  padding: 6px;
+  border-radius: 13px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.amount-calc-bar[hidden] {
+  display: none;
+}
+
+.calc-key {
+  min-height: 38px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  font-weight: 800;
+  transition: background-color 100ms ease, transform 90ms var(--ease-ios);
+}
+
+.calc-key:active {
+  transform: scale(0.93);
+}
+
+.calc-key--op {
+  background: #FFFFFF;
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.calc-key--eq {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+.calc-key--util {
+  background: rgba(60, 60, 67, 0.09);
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+}
+
+.calc-key__svg {
+  width: 17px;
+  height: 17px;
+}
+
+.amount-field-error {
+  margin-top: -2px;
+}
+
+/* カテゴリ選択グリッド（収支入力用＋お気に入り優先／絞り込みチップ） */
 .sheet-section {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.cat-picker-head {
+  gap: 8px;
+}
+
+.cat-fav-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cat-fav-chip {
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease, transform 100ms var(--ease-ios);
+}
+
+.cat-fav-chip:active {
+  transform: scale(0.94);
+}
+
+.cat-fav-chip__svg {
+  width: 12px;
+  height: 12px;
+  color: #F59E0B;
+}
+
+.cat-fav-chip.is-active {
+  background: #FEF3C7;
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #92400E;
+}
+
+/* 固定費・定期収支リスト */
+.rec-apply-btn {
+  margin-bottom: 2px;
+}
+
+.rec-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  min-height: 66px;
+  background: var(--bg-card);
+  transition: opacity 150ms ease;
+}
+
+.rec-row.is-disabled {
+  opacity: 0.58;
+}
+
+.rec-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  border-radius: 10px;
+  padding: 2px 4px 2px 0;
+}
+
+.rec-row__main:active {
+  background: var(--bg-pressed);
+}
+
+.rec-row__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rec-row__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rec-row__title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rec-row__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rec-day-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.rec-status-text {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.rec-status-text.is-done {
+  color: var(--income-text);
+}
+
+.rec-row__memo {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rec-row__amount {
+  font-size: 0.96rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.rec-row__switch {
+  flex-shrink: 0;
 }
 
 .cat-grid {

@@ -10,8 +10,10 @@ import { renderAnnualBarChart, renderDonutChart } from './charts.js';
 import {
   DbUnavailableError,
   SYSTEM_CATEGORY_IDS,
+  applyRecurringTransactionsBatch,
   emptyTrashAll,
   getAllCategories,
+  getAllRecurringRules,
   getAllTemplates,
   getAllTransactions,
   initDatabase,
@@ -23,8 +25,10 @@ import {
   permanentlyDeleteCategory,
   putCategoriesBatch,
   putCategory,
+  putRecurringRule,
   putTemplate,
   putTransaction,
+  removeRecurringRule,
   removeTemplate,
   removeTransaction,
   resetAllData,
@@ -71,11 +75,13 @@ import {
   MAX_TRANSACTION_NAME_LENGTH,
   daysSinceIso,
   escapeHtml,
+  evaluateAmountExpression,
   formatCurrency,
   formatDateString,
   formatDateTimeLabel,
   formatMonthDateLabel,
   formatPercent,
+  formatRecurringDayLabel,
   formatTransactionDisplayTitle,
   generateId,
   getAnnualAverageMeta,
@@ -86,12 +92,15 @@ import {
   getPrevYearMonth,
   getTodayParts,
   getTodayString,
+  hasAmountOperator,
   hexToRgba,
   isValidHexColor,
+  normalizeAmountExpression,
   normalizeAmountInput,
   normalizeHexColor,
   parseDateString,
   parseYearMonth,
+  resolveRecurringDateInMonth,
   validateAmount,
   validateCategoryName,
   validateMemo,
@@ -101,13 +110,24 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.4.0';
 
 const CHANGELOG_ENTRIES = [
   {
+    version: '2.4.0',
+    date: '2026-12-25',
+    tag: '最新',
+    title: '固定費の毎月自動登録・金額の簡易電卓・お気に入りカテゴリ活用を追加',
+    items: [
+      '固定費・定期収支ルール（毎月1日〜30日・末日）を新設し、計上日を迎えた起動時に自動で明細を登録（一時停止・今月分まとめて反映・左スワイプ削除＋5秒元に戻す・JSON/GitHubバックアップ対応）',
+      'すべての金額入力欄に簡易電卓（＋・−・×・÷・＝・クリア）を追加し、レシート合算や割り勘をその場で計算してそのまま保存できるよう対応',
+      'お気に入り登録したカテゴリを収支入力時に「★優先（先頭表示）」「★のみ（絞り込み）」で素早く選択できるよう改修し、月別フィルターにも★表示を追加',
+    ],
+  },
+  {
     version: '2.3.1',
     date: '2026-12-24',
-    tag: '最新',
+    tag: '',
     title: '明細入力・履歴参照時にそのまま定型へ追加できる機能を追加',
     items: [
       '収支の「入力」タブおよび「履歴」タブから参照して入力する際、「今回の入力を定型にも追加」を ON にして保存と同時に定型登録できるよう対応',
@@ -281,6 +301,26 @@ const COLOR_PALETTE_ROWS = [
 ];
 
 const CUSTOM_FOLDER_YEARS_KEY = 'kakeibo_custom_folder_years';
+const CAT_FAV_PIN_TOP_KEY = 'kakeibo_cat_fav_pin_top';
+const CAT_FAV_ONLY_KEY = 'kakeibo_cat_fav_only';
+
+function loadBoolPref(key, defaultValue) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return defaultValue;
+    return raw === '1';
+  } catch {
+    return defaultValue;
+  }
+}
+
+function saveBoolPref(key, value) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // ストレージ制限時は無音スキップ
+  }
+}
 
 function loadCustomFolderYears() {
   try {
@@ -313,9 +353,11 @@ const state = {
   allCategories: [],
   allTransactions: [],
   allTemplates: [],
+  allRecurringRules: [],
   categories: [],
   transactions: [],
   templates: [],
+  recurringRules: [],
   trashedCategories: [],
   trashedTransactions: [],
   trashedTemplates: [],
@@ -333,6 +375,8 @@ const state = {
   annualChartType: 'expense',
   annualSelectedCategoryId: null,
   categoryManageType: 'expense',
+  favCatPinTop: loadBoolPref(CAT_FAV_PIN_TOP_KEY, true),
+  favCatOnly: loadBoolPref(CAT_FAV_ONLY_KEY, false),
   trashTab: 'transactions',
   extraFolderYears: loadCustomFolderYears(),
   lastViewedAnnualFY: getTodayParts().fiscalYear,
@@ -408,6 +452,16 @@ async function bootstrap() {
     return;
   }
 
+  // 固定費・定期収支の未登録分を自動反映
+  await processDueRecurringRules({ showNotification: true });
+
+  // フォアグラウンド復帰時にも日付またぎの固定費自動登録を確認
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      processDueRecurringRules({ showNotification: true });
+    }
+  });
+
   // 未送信の GitHub 自動バックアップがあればオンライン時に自動同期
   flushPendingGithubBackupIfNeeded();
 
@@ -425,14 +479,16 @@ async function bootstrap() {
 }
 
 async function reloadMemoryState() {
-  const [categories, transactions, templates] = await Promise.all([
+  const [categories, transactions, templates, recurringRules] = await Promise.all([
     getAllCategories(),
     getAllTransactions(),
     getAllTemplates(),
+    getAllRecurringRules(),
   ]);
   state.allCategories = sortCategories(categories);
   state.allTransactions = transactions;
   state.allTemplates = templates;
+  state.allRecurringRules = recurringRules;
   syncDerivedLists();
 }
 
@@ -455,6 +511,13 @@ function syncDerivedLists() {
   state.trashedTemplates = state.allTemplates
     .filter((t) => Boolean(t.deletedAt))
     .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+
+  state.recurringRules = [...state.allRecurringRules].sort((a, b) => {
+    if (Boolean(a.enabled) !== Boolean(b.enabled)) return a.enabled ? -1 : 1;
+    if (a.dayOfMonth !== b.dayOfMonth) return a.dayOfMonth - b.dayOfMonth;
+    if (a.type !== b.type) return a.type === 'expense' ? -1 : 1;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
 }
 
 function sortCategories(categories) {
@@ -694,6 +757,10 @@ function parseHashRoute(hashStr) {
     return { view: 'categories' };
   }
 
+  if (clean === '/settings/recurring' || clean === '/settings/recurring/') {
+    return { view: 'recurring' };
+  }
+
   if (clean === '/settings/backup' || clean === '/settings/backup/') {
     return { view: 'backup' };
   }
@@ -738,6 +805,7 @@ function getTransitionKind(prev, next) {
   if (prev.view === 'folderYear' && next.view === 'month') return 'slide-forward';
   const settingsSubViews = new Set([
     'categories',
+    'recurring',
     'backup',
     'trash',
     'guide',
@@ -838,6 +906,9 @@ function renderRouteContent(route) {
     case 'categories':
       renderCategoriesView();
       break;
+    case 'recurring':
+      renderRecurringView();
+      break;
     case 'backup':
       renderBackupView();
       break;
@@ -909,6 +980,7 @@ function renderBottomNav() {
       active:
         activeView === 'settings' ||
         activeView === 'categories' ||
+        activeView === 'recurring' ||
         activeView === 'backup' ||
         activeView === 'trash' ||
         activeView === 'guide' ||
@@ -1099,13 +1171,17 @@ function renderMonthView(route) {
     state.monthFilterFlag !== 'all' ||
     state.monthFilterCategoryId !== 'all';
 
-  // カテゴリフィルター選択肢（種別フィルターに応じて絞り込み）
+  // カテゴリフィルター選択肢（種別フィルターに応じて絞り込み・お気に入りを★付き優先表示）
   const filterCatOptionsHtml = (() => {
     const opts = ['<option value="all">全カテゴリ</option>'];
-    const expCats = getCategoriesByType('expense');
-    const incCats = getCategoriesByType('income');
+    const orderFilterCats = (cats) =>
+      state.favCatPinTop
+        ? [...cats.filter((c) => c.favorite), ...cats.filter((c) => !c.favorite)]
+        : cats;
+    const expCats = orderFilterCats(getCategoriesByType('expense'));
+    const incCats = orderFilterCats(getCategoriesByType('income'));
     const renderOpt = (c) =>
-      `<option value="${escapeHtml(c.id)}" ${state.monthFilterCategoryId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`;
+      `<option value="${escapeHtml(c.id)}" ${state.monthFilterCategoryId === c.id ? 'selected' : ''}>${c.favorite ? '★ ' : ''}${escapeHtml(c.name)}</option>`;
     if (state.monthFilterType === 'expense') {
       opts.push(...expCats.map(renderOpt));
     } else if (state.monthFilterType === 'income') {
@@ -1964,6 +2040,16 @@ async function handleSwipeRowAction(scope, id, action) {
       await handleToggleCategoryFavorite(id);
     } else if (action === 'primary') {
       await handleSwipeDeleteCategory(id);
+    }
+    return;
+  }
+
+  if (scope === 'recurring') {
+    if (action === 'secondary') {
+      const rule = state.recurringRules.find((r) => r.id === id);
+      if (rule) openRecurringSheet(rule);
+    } else if (action === 'primary') {
+      await handleSwipeDeleteRecurringRule(id);
     }
   }
 }
@@ -3430,6 +3516,12 @@ function renderSettingsView() {
     }
   }
 
+  const enabledRecurringCount = state.recurringRules.filter((r) => r.enabled).length;
+  const recurringSubText =
+    state.recurringRules.length > 0
+      ? `有効 ${enabledRecurringCount}件 / 全${state.recurringRules.length}件・毎月自動登録`
+      : '家賃やサブスク・給与を毎月自動で登録';
+
   const trashedTxCount = state.trashedTransactions.length;
   const trashedCatCount = state.trashedCategories.length;
   const trashedTplCount = state.trashedTemplates.length;
@@ -3470,6 +3562,18 @@ function renderSettingsView() {
             <span class="settings-row__body">
               <span class="settings-row__label">カテゴリ管理</span>
               <span class="settings-row__sub">追加・編集・アイコン・カラー・並び替え（全${state.categories.length}件）</span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+
+          <button type="button" class="settings-row" id="open-recurring-btn">
+            <span class="settings-row__icon settings-row__icon--teal">${renderUiIcon('repeat', 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label-row">
+                <span class="settings-row__label">固定費・定期収支</span>
+                ${enabledRecurringCount > 0 ? `<span class="badge-pill badge-pill--muted tabular-nums">${enabledRecurringCount}件</span>` : ''}
+              </span>
+              <span class="settings-row__sub tabular-nums">${escapeHtml(recurringSubText)}</span>
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>
@@ -3570,6 +3674,9 @@ function renderSettingsView() {
   }
   document.getElementById('open-categories-btn').addEventListener('click', () => {
     navigateTo('#/settings/categories');
+  });
+  document.getElementById('open-recurring-btn').addEventListener('click', () => {
+    navigateTo('#/settings/recurring');
   });
   document.getElementById('open-backup-btn').addEventListener('click', () => {
     navigateTo('#/settings/backup');
@@ -3808,12 +3915,13 @@ async function runGithubBackup({ manual = false, forceEmpty = false } = {}) {
   refreshGithubUiIfVisible();
 
   try {
-    const [categories, transactions, templates] = await Promise.all([
+    const [categories, transactions, templates, recurring] = await Promise.all([
       getAllCategories(),
       getAllTransactions(),
       getAllTemplates(),
+      getAllRecurringRules(),
     ]);
-    const jsonText = buildBackupJson(categories, transactions, templates);
+    const jsonText = buildBackupJson(categories, transactions, templates, recurring);
     const res = await uploadBackupToGithub(config, jsonText);
 
     setLastBackupAt(res.syncedAt);
@@ -3898,7 +4006,14 @@ async function handleGithubRestore() {
   }
 
   const tplCount = result.templates ? result.templates.length : 0;
-  const tplMsg = tplCount > 0 ? `、定型 ${tplCount} 件` : '';
+  const recCount = result.recurring ? result.recurring.length : 0;
+  const extraMsg = [
+    tplCount > 0 ? `定型 ${tplCount} 件` : '',
+    recCount > 0 ? `固定費 ${recCount} 件` : '',
+  ]
+    .filter(Boolean)
+    .join('、');
+  const tplMsg = extraMsg ? `、${extraMsg}` : '';
   const confirmed = await showConfirmDialog({
     title: 'GitHub から復元',
     message: `GitHub（${config.owner}/${config.repo}）のバックアップで現在のデータをすべて上書きします（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）。実行しますか？`,
@@ -3912,7 +4027,8 @@ async function handleGithubRestore() {
     await restoreAllData(
       result.categories,
       result.transactions,
-      result.templates || []
+      result.templates || [],
+      result.recurring || []
     );
     await reloadMemoryState();
     const nowIso = new Date().toISOString();
@@ -4265,6 +4381,10 @@ function renderBackupView() {
             <span class="settings-meta-row__val tabular-nums">${state.templates.length}件</span>
           </div>
           <div class="settings-meta-row">
+            <span class="settings-meta-row__label">固定費ルール数</span>
+            <span class="settings-meta-row__val tabular-nums">${state.recurringRules.length}件</span>
+          </div>
+          <div class="settings-meta-row">
             <span class="settings-meta-row__label">カテゴリ数</span>
             <span class="settings-meta-row__val tabular-nums">${state.categories.length}件</span>
           </div>
@@ -4442,7 +4562,8 @@ function renderBackupView() {
       const { filename } = downloadBackupJson(
         state.allCategories,
         state.allTransactions,
-        state.allTemplates
+        state.allTemplates,
+        state.allRecurringRules
       );
       showToast(`${filename} を保存しました`, 'success');
       renderBackupView();
@@ -5278,7 +5399,14 @@ async function handleJsonImportFile(file) {
   }
 
   const tplCount = result.templates ? result.templates.length : 0;
-  const tplMsg = tplCount > 0 ? `、定型 ${tplCount} 件` : '';
+  const recCount = result.recurring ? result.recurring.length : 0;
+  const extraMsg = [
+    tplCount > 0 ? `定型 ${tplCount} 件` : '',
+    recCount > 0 ? `固定費 ${recCount} 件` : '',
+  ]
+    .filter(Boolean)
+    .join('、');
+  const tplMsg = extraMsg ? `、${extraMsg}` : '';
   const confirmed = await showConfirmDialog({
     title: 'バックアップから復元',
     message: `現在のデータはすべて上書きされます（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}を復元）。実行しますか？`,
@@ -5292,7 +5420,8 @@ async function handleJsonImportFile(file) {
     await restoreAllData(
       result.categories,
       result.transactions,
-      result.templates || []
+      result.templates || [],
+      result.recurring || []
     );
     await reloadMemoryState();
     scheduleGithubAutoBackup();
@@ -5781,7 +5910,7 @@ function renderCategoriesView() {
       </div>
 
       <p class="settings-help settings-help--page">
-        行をタップで編集、右端の三本線を長押しで並び替えできます。左スワイプでお気に入り登録・削除ができます。「未分類」は削除や名称変更ができません（色とアイコンは変更できます）。
+        行をタップで編集、右端の三本線を長押しで並び替えできます。左スワイプでお気に入り登録・削除ができ、お気に入りカテゴリは収支入力時に優先表示・絞り込みできます。「未分類」は削除や名称変更ができません。
       </p>
     </div>
   `;
@@ -5890,6 +6019,7 @@ async function handleSwipeDeleteCategory(categoryId) {
   const prevAllCategories = state.allCategories;
   const prevAllTransactions = state.allTransactions;
   const prevAllTemplates = state.allTemplates;
+  const prevAllRecurring = state.allRecurringRules;
   const scrollY = window.scrollY;
   const fallbackId = SYSTEM_CATEGORY_IDS[target.type];
   const now = Date.now();
@@ -5897,7 +6027,7 @@ async function handleSwipeDeleteCategory(categoryId) {
     (t) => t.categoryId === categoryId
   ).length;
 
-  // 楽観的更新（ゴミ箱へ移動＋紐付き記録・定型を一時的に未分類へ）
+  // 楽観的更新（ゴミ箱へ移動＋紐付き記録・定型・固定費を一時的に未分類へ）
   state.allCategories = state.allCategories.map((c) =>
     c.id === categoryId ? { ...c, deletedAt: now } : c
   );
@@ -5910,6 +6040,11 @@ async function handleSwipeDeleteCategory(categoryId) {
     t.categoryId === categoryId
       ? { ...t, categoryId: fallbackId, previousCategoryId: categoryId, updatedAt: now }
       : t
+  );
+  state.allRecurringRules = state.allRecurringRules.map((r) =>
+    r.categoryId === categoryId
+      ? { ...r, categoryId: fallbackId, previousCategoryId: categoryId, updatedAt: now }
+      : r
   );
   syncDerivedLists();
   renderCurrentRoute('none');
@@ -5931,6 +6066,7 @@ async function handleSwipeDeleteCategory(categoryId) {
     state.allCategories = prevAllCategories;
     state.allTransactions = prevAllTransactions;
     state.allTemplates = prevAllTemplates;
+    state.allRecurringRules = prevAllRecurring;
     syncDerivedLists();
     renderCurrentRoute('none');
     window.scrollTo(0, scrollY);
@@ -5943,6 +6079,7 @@ async function handleUndoTrashCategory(categoryId) {
   const prevAllCategories = state.allCategories;
   const prevAllTransactions = state.allTransactions;
   const prevAllTemplates = state.allTemplates;
+  const prevAllRecurring = state.allRecurringRules;
   const target = state.allCategories.find((c) => c.id === categoryId);
 
   if (target) {
@@ -5980,6 +6117,18 @@ async function handleUndoTrashCategory(categoryId) {
       }
       return t;
     });
+    state.allRecurringRules = state.allRecurringRules.map((r) => {
+      if (
+        r.previousCategoryId === categoryId &&
+        r.categoryId === fallbackId &&
+        r.type === target.type
+      ) {
+        const next = { ...r, categoryId, updatedAt: now };
+        delete next.previousCategoryId;
+        return next;
+      }
+      return r;
+    });
     syncDerivedLists();
     renderCurrentRoute('none');
     window.scrollTo(0, scrollY);
@@ -5997,10 +6146,827 @@ async function handleUndoTrashCategory(categoryId) {
     state.allCategories = prevAllCategories;
     state.allTransactions = prevAllTransactions;
     state.allTemplates = prevAllTemplates;
+    state.allRecurringRules = prevAllRecurring;
     syncDerivedLists();
     renderCurrentRoute('none');
     window.scrollTo(0, scrollY);
     showToast('元に戻せませんでした。', 'error');
+  }
+}
+
+/* ============================================================================
+ * 5.5 固定費・定期収支（毎月自動登録エンジン・管理画面・追加/編集シート）
+ * ========================================================================== */
+
+let recurringProcessing = false;
+
+function hasRecurringTransactionForMonth(ruleId, yearMonth) {
+  return state.allTransactions.some(
+    (t) => t.recurringId === ruleId && t.recurringYearMonth === yearMonth
+  );
+}
+
+/**
+ * 適用開始月〜今月までの未登録な固定費ルールを自動登録する
+ * - 重複防止：lastGeneratedYearMonth と既存明細の recurringId+recurringYearMonth の二重チェック
+ * - forceMonth 指定時は、今月の指定日前でも指定月の未反映分を一括登録する
+ */
+async function processDueRecurringRules({ showNotification = false, forceMonth = null } = {}) {
+  if (recurringProcessing) return 0;
+  recurringProcessing = true;
+
+  try {
+    const today = getTodayParts();
+    const activeRules = state.recurringRules.filter((r) => r.enabled);
+    if (!activeRules.length) return 0;
+
+    const newTxs = [];
+    const updatedRules = [];
+    const now = Date.now();
+
+    for (const rule of activeRules) {
+      const targetMonths = [];
+
+      if (forceMonth) {
+        if (!hasRecurringTransactionForMonth(rule.id, forceMonth)) {
+          if (!rule.lastGeneratedYearMonth || rule.lastGeneratedYearMonth < forceMonth) {
+            targetMonths.push(forceMonth);
+          }
+        }
+      } else {
+        let cursorYM;
+        if (rule.lastGeneratedYearMonth) {
+          const parsedLast = parseYearMonth(rule.lastGeneratedYearMonth);
+          if (!parsedLast) continue;
+          cursorYM = getNextYearMonth(parsedLast.year, parsedLast.month).yearMonth;
+        } else {
+          cursorYM = rule.startYearMonth || today.yearMonth;
+        }
+
+        // 安全ガード：最大12ヶ月分まで
+        let guard = 0;
+        while (cursorYM <= today.yearMonth && guard < 12) {
+          const parsed = parseYearMonth(cursorYM);
+          if (!parsed) break;
+          const dateStr = resolveRecurringDateInMonth(
+            parsed.year,
+            parsed.month,
+            rule.dayOfMonth
+          );
+          const actualDay = Number(dateStr.slice(8, 10));
+          const isDue =
+            cursorYM < today.yearMonth ||
+            (cursorYM === today.yearMonth && today.day >= actualDay);
+          if (isDue) {
+            targetMonths.push(cursorYM);
+          }
+          cursorYM = getNextYearMonth(parsed.year, parsed.month).yearMonth;
+          guard += 1;
+        }
+      }
+
+      if (!targetMonths.length) continue;
+
+      const validCat = state.categories.find(
+        (c) => c.id === rule.categoryId && c.type === rule.type
+      );
+      const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[rule.type];
+      let latestYm = rule.lastGeneratedYearMonth || null;
+
+      for (const ym of targetMonths) {
+        if (hasRecurringTransactionForMonth(rule.id, ym)) {
+          if (!latestYm || ym > latestYm) latestYm = ym;
+          continue;
+        }
+        const parsed = parseYearMonth(ym);
+        if (!parsed) continue;
+        const dateStr = resolveRecurringDateInMonth(
+          parsed.year,
+          parsed.month,
+          rule.dayOfMonth
+        );
+        const txNow = now + newTxs.length;
+        newTxs.push({
+          id: generateId('tx'),
+          type: rule.type,
+          amount: rule.amount,
+          categoryId,
+          date: dateStr,
+          yearMonth: ym,
+          fiscalYear: getFiscalYear(parsed.year, parsed.month),
+          name: (rule.name || '').trim(),
+          memo: (rule.memo || '').trim(),
+          recurringId: rule.id,
+          recurringYearMonth: ym,
+          createdAt: txNow,
+          updatedAt: txNow,
+        });
+        if (!latestYm || ym > latestYm) latestYm = ym;
+      }
+
+      if (latestYm !== rule.lastGeneratedYearMonth) {
+        updatedRules.push({
+          ...rule,
+          lastGeneratedYearMonth: latestYm,
+          updatedAt: now,
+        });
+      }
+    }
+
+    if (!newTxs.length && !updatedRules.length) return 0;
+
+    await applyRecurringTransactionsBatch(newTxs, updatedRules);
+    await reloadMemoryState();
+
+    if (state.route) {
+      renderCurrentRoute('none');
+    }
+    if (showNotification && newTxs.length > 0) {
+      showToast(`固定費 ${newTxs.length}件を自動登録しました`, 'success', 3200);
+    }
+    return newTxs.length;
+  } catch (err) {
+    console.error('[RecurringAutoApply]', err);
+    return 0;
+  } finally {
+    recurringProcessing = false;
+  }
+}
+
+function getPendingCurrentMonthRecurringCount() {
+  const today = getTodayParts();
+  return state.recurringRules.filter((r) => {
+    if (!r.enabled) return false;
+    if (r.lastGeneratedYearMonth && r.lastGeneratedYearMonth >= today.yearMonth) {
+      return false;
+    }
+    return !hasRecurringTransactionForMonth(r.id, today.yearMonth);
+  }).length;
+}
+
+function renderRecurringView() {
+  dom.header.innerHTML = `
+    <div class="header-bar header-bar--sub">
+      <button type="button" class="back-btn" id="rec-back-btn">
+        ${renderUiIcon('chevronLeft', 'back-btn__svg')}
+        <span>設定</span>
+      </button>
+      <h1 class="header-title">固定費・定期収支</h1>
+      <button type="button" class="header-text-btn" id="rec-add-btn">＋ 追加</button>
+    </div>
+  `;
+
+  document.getElementById('rec-back-btn').addEventListener('click', () => {
+    navigateTo('#/settings');
+  });
+  document.getElementById('rec-add-btn').addEventListener('click', () => {
+    openRecurringSheet(null);
+  });
+
+  const today = getTodayParts();
+  const catMap = getCategoryMap();
+  const enabledRules = state.recurringRules.filter((r) => r.enabled);
+  const monthlyExpense = enabledRules
+    .filter((r) => r.type === 'expense')
+    .reduce((sum, r) => sum + r.amount, 0);
+  const monthlyIncome = enabledRules
+    .filter((r) => r.type === 'income')
+    .reduce((sum, r) => sum + r.amount, 0);
+  const monthlyBalance = monthlyIncome - monthlyExpense;
+  const pendingCount = getPendingCurrentMonthRecurringCount();
+
+  const listHtml = state.recurringRules.length
+    ? `
+      <div class="card card--list">
+        ${state.recurringRules
+          .map((rule) => {
+            const cat =
+              catMap.get(rule.categoryId) ||
+              catMap.get(SYSTEM_CATEGORY_IDS[rule.type]);
+            const color = cat ? cat.color : '#64748B';
+            const iconId = cat ? cat.iconId : 'tag';
+            const catName = cat ? cat.name : '未分類';
+            const displayTitle = formatTransactionDisplayTitle(catName, rule.name);
+            const amountClass = rule.type === 'income' ? 'is-income' : 'is-expense';
+            const amountPrefix = rule.type === 'income' ? '+' : '-';
+            const dayLabel = formatRecurringDayLabel(rule.dayOfMonth);
+            const isRegisteredThisMonth =
+              (rule.lastGeneratedYearMonth &&
+                rule.lastGeneratedYearMonth >= today.yearMonth) ||
+              hasRecurringTransactionForMonth(rule.id, today.yearMonth);
+            const statusText = !rule.enabled
+              ? '一時停止中'
+              : isRegisteredThisMonth
+                ? `${today.month}月反映済`
+                : `${today.month}月未反映`;
+
+            return `
+              <div
+                class="swipe-row swipe-row--recurring"
+                data-swipe-scope="recurring"
+                data-swipe-id="${escapeHtml(rule.id)}"
+              >
+                <div class="swipe-row__actions" aria-hidden="true">
+                  <button
+                    type="button"
+                    class="swipe-row__btn swipe-row__btn--template"
+                    data-swipe-action="secondary"
+                    aria-label="固定費を編集"
+                  >
+                    ${renderUiIcon('edit', 'swipe-row__icon')}
+                    <span class="swipe-row__label">編集</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="swipe-row__btn swipe-row__btn--trash"
+                    data-swipe-action="primary"
+                    aria-label="固定費を削除"
+                  >
+                    ${renderUiIcon('trash', 'swipe-row__icon')}
+                    <span class="swipe-row__label">削除</span>
+                  </button>
+                </div>
+                <div class="swipe-row__content">
+                  <div class="rec-row ${rule.enabled ? '' : 'is-disabled'}">
+                    <button
+                      type="button"
+                      class="rec-row__main"
+                      data-rec-edit="${escapeHtml(rule.id)}"
+                      aria-label="${escapeHtml(displayTitle)}を編集"
+                    >
+                      <span
+                        class="cat-badge"
+                        style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
+                      >
+                        ${renderCategoryIcon(iconId, 'cat-badge__svg')}
+                      </span>
+                      <span class="rec-row__body">
+                        <span class="rec-row__title-row">
+                          <span class="rec-row__title">${escapeHtml(displayTitle)}</span>
+                        </span>
+                        <span class="rec-row__meta">
+                          <span class="rec-day-pill">${escapeHtml(dayLabel)}</span>
+                          <span class="rec-status-text ${isRegisteredThisMonth && rule.enabled ? 'is-done' : ''}">${escapeHtml(statusText)}</span>
+                        </span>
+                        ${
+                          rule.memo
+                            ? `<span class="rec-row__memo">${escapeHtml(rule.memo)}</span>`
+                            : ''
+                        }
+                      </span>
+                      <span class="rec-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(rule.amount)}</span>
+                    </button>
+                    <label class="ios-switch rec-row__switch" aria-label="${escapeHtml(displayTitle)}の自動登録を切り替え">
+                      <input
+                        type="checkbox"
+                        class="ios-switch__input"
+                        data-rec-toggle="${escapeHtml(rule.id)}"
+                        ${rule.enabled ? 'checked' : ''}
+                      >
+                      <span class="ios-switch__track" aria-hidden="true"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `
+    : `
+      <div class="card empty-state-card">
+        <p class="empty-state-card__text">
+          家賃・サブスク・通信費・給与などの毎月の固定収支を登録しておくと、指定日を迎えた際に自動で明細へ登録されます。
+        </p>
+        <button type="button" class="btn btn--primary empty-state-card__btn" id="empty-add-rec-btn">
+          ＋ 固定費を追加する
+        </button>
+      </div>
+    `;
+
+  dom.main.innerHTML = `
+    <div class="page-container">
+      <section class="card summary-card" aria-label="毎月の固定収支サマリー">
+        <div class="summary-card__balance-row">
+          <span class="summary-card__label">毎月の固定収支差（有効 ${enabledRules.length}件）</span>
+          <span class="summary-card__balance ${monthlyBalance < 0 ? 'is-negative' : ''} tabular-nums">
+            ${formatCurrency(monthlyBalance)}
+          </span>
+        </div>
+        <div class="summary-card__split">
+          <div class="summary-card__col">
+            <span class="summary-card__sublabel">毎月の固定収入</span>
+            <span class="summary-card__val is-income tabular-nums">${formatCurrency(monthlyIncome)}</span>
+          </div>
+          <div class="summary-card__divider" aria-hidden="true"></div>
+          <div class="summary-card__col">
+            <span class="summary-card__sublabel">毎月の固定支出</span>
+            <span class="summary-card__val is-expense tabular-nums">${formatCurrency(monthlyExpense)}</span>
+          </div>
+        </div>
+      </section>
+
+      ${
+        pendingCount > 0
+          ? `
+            <button type="button" class="btn btn--secondary btn--full rec-apply-btn" id="rec-apply-month-btn">
+              ${renderUiIcon('repeat', 'btn__svg')}
+              <span>${today.month}月分の未反映（${pendingCount}件）を今すぐまとめて登録</span>
+            </button>
+          `
+          : ''
+      }
+
+      ${listHtml}
+
+      <p class="settings-help settings-help--page">
+        指定日を迎えた起動時に自動で1回だけ明細へ登録されます（「毎月末日」指定時は28〜31日へ自動調整）。行の左スワイプで編集・削除ができ、右のスイッチで一時停止できます。
+      </p>
+    </div>
+  `;
+
+  const emptyAddBtn = document.getElementById('empty-add-rec-btn');
+  if (emptyAddBtn) {
+    emptyAddBtn.addEventListener('click', () => openRecurringSheet(null));
+  }
+
+  const applyMonthBtn = document.getElementById('rec-apply-month-btn');
+  if (applyMonthBtn) {
+    applyMonthBtn.addEventListener('click', async () => {
+      const confirmed = await showConfirmDialog({
+        title: `${today.month}月分を一括登録`,
+        message: `${today.year}年${today.month}月分の未反映の固定費（${pendingCount}件）を、指定日を待たずに今すぐ明細へ登録しますか？`,
+        confirmLabel: '登録する',
+      });
+      if (!confirmed) return;
+      const count = await processDueRecurringRules({
+        showNotification: false,
+        forceMonth: today.yearMonth,
+      });
+      if (count > 0) {
+        showToast(`${today.month}月分の固定費 ${count}件を登録しました`, 'success');
+      } else {
+        showToast('未反映の固定費はありませんでした', 'info');
+      }
+      renderRecurringView();
+    });
+  }
+
+  dom.main.querySelectorAll('[data-rec-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rule = state.recurringRules.find(
+        (r) => r.id === btn.getAttribute('data-rec-edit')
+      );
+      if (rule) openRecurringSheet(rule);
+    });
+  });
+
+  dom.main.querySelectorAll('[data-rec-toggle]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const id = input.getAttribute('data-rec-toggle');
+      handleToggleRecurringEnabled(id, input.checked);
+    });
+  });
+}
+
+async function handleToggleRecurringEnabled(ruleId, enabled) {
+  const target = state.allRecurringRules.find((r) => r.id === ruleId);
+  if (!target) return;
+
+  const snapshot = state.allRecurringRules;
+  const scrollY = window.scrollY;
+  const updated = { ...target, enabled: Boolean(enabled), updatedAt: Date.now() };
+  state.allRecurringRules = state.allRecurringRules.map((r) =>
+    r.id === ruleId ? updated : r
+  );
+  syncDerivedLists();
+  renderRecurringView();
+  window.scrollTo(0, scrollY);
+  showToast(
+    enabled ? '固定費の自動登録を有効にしました' : '固定費の自動登録を一時停止しました',
+    'info',
+    1800
+  );
+
+  try {
+    await putRecurringRule(updated);
+    if (enabled) {
+      await processDueRecurringRules({ showNotification: true });
+    }
+  } catch (err) {
+    console.error(err);
+    state.allRecurringRules = snapshot;
+    syncDerivedLists();
+    renderRecurringView();
+    window.scrollTo(0, scrollY);
+    showToast('設定の更新に失敗しました。', 'error');
+  }
+}
+
+async function handleSwipeDeleteRecurringRule(ruleId) {
+  const target = state.allRecurringRules.find((r) => r.id === ruleId);
+  if (!target) return;
+
+  const snapshot = state.allRecurringRules;
+  const scrollY = window.scrollY;
+  state.allRecurringRules = state.allRecurringRules.filter((r) => r.id !== ruleId);
+  syncDerivedLists();
+  renderCurrentRoute('none');
+  window.scrollTo(0, scrollY);
+
+  showToast('固定費ルールを削除しました', 'info', 5000, {
+    label: '元に戻す',
+    onClick: () => handleUndoDeleteRecurringRule(target),
+  });
+
+  try {
+    await removeRecurringRule(ruleId);
+  } catch (err) {
+    console.error(err);
+    state.allRecurringRules = snapshot;
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+    showToast('固定費の削除に失敗しました。', 'error');
+  }
+}
+
+async function handleUndoDeleteRecurringRule(ruleRecord) {
+  const scrollY = window.scrollY;
+  const snapshot = state.allRecurringRules;
+  if (!state.allRecurringRules.some((r) => r.id === ruleRecord.id)) {
+    state.allRecurringRules = [ruleRecord, ...state.allRecurringRules];
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+  }
+  showToast('固定費ルールを元に戻しました', 'success', 2000);
+
+  try {
+    await putRecurringRule(ruleRecord);
+  } catch (err) {
+    console.error(err);
+    state.allRecurringRules = snapshot;
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+    showToast('元に戻せませんでした。', 'error');
+  }
+}
+
+function openRecurringSheet(existingRule = null) {
+  closeOpenSwipeRow({ immediate: true });
+  const isEdit = Boolean(existingRule);
+  const type = isEdit ? existingRule.type : 'expense';
+  const defaultCats = getDisplayCategoriesForPicker(type);
+  const validCat =
+    isEdit &&
+    state.categories.some((c) => c.id === existingRule.categoryId && c.type === type)
+      ? existingRule.categoryId
+      : defaultCats[0]?.id || SYSTEM_CATEGORY_IDS[type];
+
+  const today = getTodayParts();
+  const form = {
+    isEdit,
+    id: isEdit ? existingRule.id : null,
+    createdAt: isEdit ? existingRule.createdAt : null,
+    startYearMonth: isEdit ? existingRule.startYearMonth : today.yearMonth,
+    lastGeneratedYearMonth: isEdit ? existingRule.lastGeneratedYearMonth ?? null : null,
+    type,
+    amountRaw: isEdit ? String(existingRule.amount) : '',
+    calcOpen: false,
+    categoryId: validCat,
+    name: isEdit ? existingRule.name || '' : '',
+    memo: isEdit ? existingRule.memo || '' : '',
+    dayOfMonth: isEdit ? existingRule.dayOfMonth : Math.min(today.day, 28),
+    enabled: isEdit ? Boolean(existingRule.enabled) : true,
+  };
+
+  state.sheet = { mode: 'recurring', form };
+  renderRecurringSheetContent();
+  openBottomSheet();
+
+  if (!isEdit) {
+    requestAnimationFrame(() => {
+      const amountEl = document.getElementById('tx-amount-input-recurring');
+      if (amountEl) amountEl.focus();
+    });
+  }
+}
+
+function renderRecurringSheetContent() {
+  if (!state.sheet || state.sheet.mode !== 'recurring') return;
+  const { form } = state.sheet;
+  const av = validateAmount(form.amountRaw);
+  const nv = validateTransactionName(form.name);
+  const mv = validateMemo(form.memo);
+  const canSave = av.valid && nv.valid && mv.valid;
+
+  const dayOptionsHtml = [];
+  for (let d = 1; d <= 30; d += 1) {
+    dayOptionsHtml.push(
+      `<option value="${d}" ${form.dayOfMonth === d ? 'selected' : ''}>毎月 ${d}日</option>`
+    );
+  }
+  dayOptionsHtml.push(
+    `<option value="31" ${form.dayOfMonth === 31 ? 'selected' : ''}>毎月末日（28〜31日に自動調整）</option>`
+  );
+
+  dom.sheetContent.innerHTML = `
+    <div class="sheet-header">
+      <h2 id="sheet-title" class="sheet-title">${form.isEdit ? '固定費を編集' : '固定費を追加'}</h2>
+      <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="閉じる">
+        ${renderUiIcon('close', 'sheet-close-btn__svg')}
+      </button>
+    </div>
+
+    <form id="rec-form" class="sheet-form" novalidate>
+      <div class="segmented segmented--full" role="tablist" aria-label="固定費の収支種別">
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${form.type === 'expense'}"
+          class="segmented__btn segmented__btn--expense ${form.type === 'expense' ? 'is-active' : ''}"
+          data-rec-type="expense"
+        >支出</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${form.type === 'income'}"
+          class="segmented__btn segmented__btn--income ${form.type === 'income' ? 'is-active' : ''}"
+          data-rec-type="income"
+        >収入</button>
+      </div>
+
+      ${renderAmountFieldWithCalcHtml({
+        key: 'recurring',
+        type: form.type,
+        amountRaw: form.amountRaw,
+        calcOpen: Boolean(form.calcOpen),
+        showInitialError: Boolean(form.amountRaw),
+      })}
+
+      ${renderCategoryPickerSectionHtml({
+        key: 'recurring',
+        type: form.type,
+        selectedCategoryId: form.categoryId,
+        attrName: 'data-rec-cat',
+        preserveSelected: form.isEdit,
+      })}
+
+      <div class="sheet-row-fields">
+        <div class="field-group">
+          <label class="field-label" for="rec-day-select">毎月の計上日</label>
+          <select id="rec-day-select" class="select-input">
+            ${dayOptionsHtml.join('')}
+          </select>
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label class="field-label" for="rec-name-input">名前（任意）</label>
+            <span id="rec-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
+          </div>
+          <input
+            type="text"
+            id="rec-name-input"
+            class="text-input"
+            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+            placeholder="例：家賃、Netflix、定期代、給与"
+            value="${escapeHtml(form.name)}"
+          >
+          <p id="rec-name-error" class="field-error">${escapeHtml(nv.error)}</p>
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label class="field-label" for="rec-memo-input">メモ（任意）</label>
+            <span id="rec-memo-count" class="char-count tabular-nums">${form.memo.length}/${MAX_MEMO_LENGTH}</span>
+          </div>
+          <input
+            type="text"
+            id="rec-memo-input"
+            class="text-input"
+            maxlength="${MAX_MEMO_LENGTH}"
+            placeholder="例：自動引き落としなど"
+            value="${escapeHtml(form.memo)}"
+          >
+          <p id="rec-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
+        </div>
+      </div>
+
+      <label class="toggle-row" for="rec-enabled-checkbox">
+        <span class="toggle-row__text">
+          <span class="toggle-row__label">毎月の自動登録を有効にする</span>
+          <span class="toggle-row__sub">OFFにするとルールを残したまま一時停止できます</span>
+        </span>
+        <span class="ios-switch">
+          <input
+            type="checkbox"
+            id="rec-enabled-checkbox"
+            class="ios-switch__input"
+            ${form.enabled ? 'checked' : ''}
+          >
+          <span class="ios-switch__track" aria-hidden="true"></span>
+        </span>
+      </label>
+
+      <div class="sheet-footer">
+        ${
+          form.isEdit
+            ? '<button type="button" class="btn btn--danger-outline" id="rec-delete-btn">削除</button>'
+            : ''
+        }
+        <button type="submit" class="btn btn--primary btn--grow" id="rec-save-btn" ${canSave ? '' : 'disabled'}>
+          ${form.isEdit ? '更新する' : '固定費を登録'}
+        </button>
+      </div>
+    </form>
+  `;
+
+  document.getElementById('sheet-close-btn').addEventListener('click', () => {
+    closeBottomSheet();
+  });
+
+  const saveBtn = document.getElementById('rec-save-btn');
+  const syncRecValidation = () => {
+    const curAv = validateAmount(form.amountRaw);
+    const curNv = validateTransactionName(form.name);
+    const curMv = validateMemo(form.memo);
+    const nameErrEl = document.getElementById('rec-name-error');
+    if (nameErrEl) nameErrEl.textContent = curNv.error;
+    const memoErrEl = document.getElementById('rec-memo-error');
+    if (memoErrEl) memoErrEl.textContent = curMv.error;
+    saveBtn.disabled = !(curAv.valid && curNv.valid && curMv.valid);
+  };
+
+  dom.sheetContent.querySelectorAll('[data-rec-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextType = btn.getAttribute('data-rec-type');
+      if (nextType === form.type) return;
+      form.type = nextType;
+      const nextCats = getDisplayCategoriesForPicker(nextType);
+      form.categoryId = nextCats[0]?.id || SYSTEM_CATEGORY_IDS[nextType];
+      renderRecurringSheetContent();
+    });
+  });
+
+  bindAmountFieldWithCalc(dom.sheetContent, {
+    key: 'recurring',
+    getValue: () => form.amountRaw,
+    setValue: (val) => {
+      form.amountRaw = val;
+    },
+    getCalcOpen: () => Boolean(form.calcOpen),
+    setCalcOpen: (open) => {
+      form.calcOpen = open;
+    },
+    onChange: syncRecValidation,
+  });
+
+  bindCategoryPickerSection(dom.sheetContent, {
+    key: 'recurring',
+    type: form.type,
+    attrName: 'data-rec-cat',
+    preserveSelected: form.isEdit,
+    getSelectedId: () => form.categoryId,
+    onSelectId: (nextCatId) => {
+      form.categoryId = nextCatId;
+    },
+    onRerender: () => renderRecurringSheetContent(),
+  });
+
+  document.getElementById('rec-day-select').addEventListener('change', (e) => {
+    form.dayOfMonth = Number(e.target.value) || 1;
+  });
+
+  const nameInput = document.getElementById('rec-name-input');
+  const nameCount = document.getElementById('rec-name-count');
+  nameInput.addEventListener('input', () => {
+    form.name = nameInput.value;
+    nameCount.textContent = `${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}`;
+    syncRecValidation();
+  });
+
+  const memoInput = document.getElementById('rec-memo-input');
+  const memoCount = document.getElementById('rec-memo-count');
+  memoInput.addEventListener('input', () => {
+    form.memo = memoInput.value;
+    memoCount.textContent = `${form.memo.length}/${MAX_MEMO_LENGTH}`;
+    syncRecValidation();
+  });
+
+  document.getElementById('rec-enabled-checkbox').addEventListener('change', (e) => {
+    form.enabled = e.target.checked;
+  });
+
+  const deleteBtn = document.getElementById('rec-delete-btn');
+  if (deleteBtn) {
+    deleteBtn.addEventListener('click', async () => {
+      const confirmed = await showConfirmDialog({
+        title: '固定費を削除',
+        message: 'この固定費ルールを削除しますか？\n※これまでに登録済みの明細自体は削除されません。',
+        confirmLabel: '削除する',
+        destructive: true,
+      });
+      if (!confirmed) return;
+      closeBottomSheet();
+      await handleSwipeDeleteRecurringRule(form.id);
+    });
+  }
+
+  document.getElementById('rec-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleSaveRecurringRule(form);
+  });
+}
+
+async function handleSaveRecurringRule(form) {
+  const av = validateAmount(form.amountRaw);
+  const nv = validateTransactionName(form.name);
+  const mv = validateMemo(form.memo);
+  if (!av.valid || !nv.valid || !mv.valid) return;
+
+  const today = getTodayParts();
+  const now = Date.now();
+  const validCat = state.categories.find(
+    (c) => c.id === form.categoryId && c.type === form.type
+  );
+  const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[form.type];
+  const dayOfMonth = Math.max(1, Math.min(31, Number(form.dayOfMonth) || 1));
+
+  let lastGeneratedYearMonth = form.isEdit ? form.lastGeneratedYearMonth : null;
+  let shouldGenerateCurrentMonthNow = false;
+
+  if (!form.isEdit && form.enabled) {
+    const thisMonthDateStr = resolveRecurringDateInMonth(
+      today.year,
+      today.month,
+      dayOfMonth
+    );
+    const actualDay = Number(thisMonthDateStr.slice(8, 10));
+    if (today.day >= actualDay) {
+      const registerNow = await showConfirmDialog({
+        title: `${today.month}月分の登録`,
+        message: `今月の計上日（${today.month}月${actualDay}日）はすでに到来しています。\n今月分も今すぐ明細に登録しますか？\n（「来月から」を選ぶと翌月から自動登録されます）`,
+        confirmLabel: '今月分も登録',
+        cancelLabel: '来月から',
+      });
+      if (registerNow) {
+        shouldGenerateCurrentMonthNow = true;
+      } else {
+        lastGeneratedYearMonth = today.yearMonth;
+      }
+    }
+  }
+
+  const record = {
+    id: form.isEdit ? form.id : generateId('rec'),
+    type: form.type,
+    amount: av.value,
+    categoryId,
+    name: nv.value,
+    memo: mv.value,
+    dayOfMonth,
+    enabled: Boolean(form.enabled),
+    startYearMonth: form.isEdit ? form.startYearMonth : today.yearMonth,
+    lastGeneratedYearMonth,
+    createdAt: form.isEdit && form.createdAt ? form.createdAt : now,
+    updatedAt: now,
+  };
+
+  const snapshot = state.allRecurringRules;
+  if (form.isEdit) {
+    state.allRecurringRules = state.allRecurringRules.map((r) =>
+      r.id === record.id ? record : r
+    );
+  } else {
+    state.allRecurringRules = [record, ...state.allRecurringRules];
+  }
+  syncDerivedLists();
+
+  closeBottomSheet();
+  renderCurrentRoute('none');
+  showToast(
+    form.isEdit ? '固定費を更新しました' : '固定費を登録しました',
+    'success'
+  );
+
+  try {
+    await putRecurringRule(record);
+    if (shouldGenerateCurrentMonthNow) {
+      await processDueRecurringRules({ showNotification: true });
+    }
+  } catch (err) {
+    console.error(err);
+    state.allRecurringRules = snapshot;
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    if (isQuotaExceededError(err)) {
+      showQuotaErrorToast();
+    } else {
+      showToast('固定費の保存に失敗しました。', 'error');
+    }
   }
 }
 
@@ -6026,11 +6992,332 @@ function getOffsetLocalDateString(daysOffset) {
   return formatDateString(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
+/**
+ * 収支入力・編集のカテゴリ選択向けに表示リストを生成（お気に入り優先／絞り込み対応）
+ */
+function getDisplayCategoriesForPicker(type, selectedCategoryId = null, { preserveSelected = false } = {}) {
+  const all = getCategoriesByType(type);
+  const favs = all.filter((c) => c.favorite);
+  if (favs.length === 0) return all;
+
+  if (state.favCatOnly) {
+    if (
+      preserveSelected &&
+      selectedCategoryId &&
+      !favs.some((c) => c.id === selectedCategoryId)
+    ) {
+      const selCat = all.find((c) => c.id === selectedCategoryId);
+      return selCat ? [selCat, ...favs] : favs;
+    }
+    return favs;
+  }
+
+  if (state.favCatPinTop) {
+    const others = all.filter((c) => !c.favorite);
+    return [...favs, ...others];
+  }
+
+  return all;
+}
+
+function renderCategoryPickerSectionHtml({
+  key,
+  type,
+  selectedCategoryId,
+  attrName,
+  preserveSelected = false,
+}) {
+  const all = getCategoriesByType(type);
+  const favCount = all.filter((c) => c.favorite).length;
+  const visibleCats = getDisplayCategoriesForPicker(type, selectedCategoryId, {
+    preserveSelected,
+  });
+
+  const favControlsHtml =
+    favCount > 0
+      ? `
+        <div class="cat-fav-controls" role="group" aria-label="お気に入りカテゴリ表示切替">
+          <button
+            type="button"
+            class="cat-fav-chip ${state.favCatPinTop && !state.favCatOnly ? 'is-active' : ''}"
+            data-cat-fav-pin="${escapeHtml(key)}"
+            aria-pressed="${state.favCatPinTop && !state.favCatOnly}"
+          >${renderUiIcon('starFilled', 'cat-fav-chip__svg')}<span>先頭</span></button>
+          <button
+            type="button"
+            class="cat-fav-chip ${state.favCatOnly ? 'is-active' : ''}"
+            data-cat-fav-only="${escapeHtml(key)}"
+            aria-pressed="${state.favCatOnly}"
+          >${renderUiIcon('starFilled', 'cat-fav-chip__svg')}<span>のみ (${favCount})</span></button>
+        </div>
+      `
+      : '';
+
+  return `
+    <div class="sheet-section" data-cat-picker-section="${escapeHtml(key)}">
+      <div class="field-label-row cat-picker-head">
+        <span class="field-label">カテゴリ</span>
+        ${favControlsHtml}
+      </div>
+      <div class="cat-grid" role="radiogroup" aria-label="カテゴリ選択">
+        ${renderCategoryGridButtons(visibleCats, selectedCategoryId, attrName)}
+      </div>
+    </div>
+  `;
+}
+
+function bindCategoryPickerSection(
+  scopeEl,
+  { key, type, attrName, preserveSelected = false, getSelectedId, onSelectId, onRerender }
+) {
+  const sectionEl =
+    scopeEl.querySelector(`[data-cat-picker-section="${key}"]`) || scopeEl;
+
+  bindCategoryGridSelection(sectionEl, attrName, onSelectId);
+
+  const pinBtn = sectionEl.querySelector(`[data-cat-fav-pin="${key}"]`);
+  if (pinBtn) {
+    pinBtn.addEventListener('click', () => {
+      if (state.favCatOnly) {
+        state.favCatOnly = false;
+        state.favCatPinTop = true;
+      } else {
+        state.favCatPinTop = !state.favCatPinTop;
+      }
+      saveBoolPref(CAT_FAV_PIN_TOP_KEY, state.favCatPinTop);
+      saveBoolPref(CAT_FAV_ONLY_KEY, state.favCatOnly);
+      onRerender();
+    });
+  }
+
+  const onlyBtn = sectionEl.querySelector(`[data-cat-fav-only="${key}"]`);
+  if (onlyBtn) {
+    onlyBtn.addEventListener('click', () => {
+      state.favCatOnly = !state.favCatOnly;
+      saveBoolPref(CAT_FAV_ONLY_KEY, state.favCatOnly);
+      if (state.favCatOnly && !preserveSelected) {
+        const visible = getDisplayCategoriesForPicker(type, getSelectedId(), {
+          preserveSelected: false,
+        });
+        if (visible.length > 0 && !visible.some((c) => c.id === getSelectedId())) {
+          onSelectId(visible[0].id);
+        }
+      }
+      onRerender();
+    });
+  }
+}
+
+/**
+ * 簡易電卓付き金額入力フィールド（全フォーム共通コンポーネント）
+ */
+function renderAmountFieldWithCalcHtml({
+  key,
+  type,
+  amountRaw,
+  calcOpen = false,
+  showInitialError = false,
+}) {
+  const av = validateAmount(amountRaw);
+  const showPreview = av.isExpression && av.valid;
+  const inputId = `tx-amount-input-${key}`;
+  const errorId = `tx-amount-error-${key}`;
+  const previewId = `tx-amount-preview-${key}`;
+
+  return `
+    <div class="amount-field-wrap" data-amount-wrap="${escapeHtml(key)}">
+      <div class="amount-box ${type === 'income' ? 'is-income' : 'is-expense'}">
+        <label class="sr-only" for="${inputId}">金額（円）</label>
+        <span class="amount-box__yen" aria-hidden="true">¥</span>
+        <input
+          type="text"
+          id="${inputId}"
+          class="amount-box__input tabular-nums"
+          inputmode="${calcOpen ? 'decimal' : 'numeric'}"
+          autocomplete="off"
+          placeholder="0"
+          value="${escapeHtml(amountRaw)}"
+          aria-invalid="${!av.valid}"
+          aria-describedby="${errorId}"
+        >
+        <button
+          type="button"
+          class="amount-calc-toggle ${calcOpen ? 'is-active' : ''}"
+          data-calc-toggle="${escapeHtml(key)}"
+          aria-expanded="${calcOpen}"
+          aria-label="${calcOpen ? '簡易電卓を閉じる' : '簡易電卓を開く'}"
+          title="簡易電卓（足し算・引き算・割り勘）"
+        >
+          ${renderUiIcon('calculator', 'amount-calc-toggle__svg')}
+        </button>
+      </div>
+      <div class="amount-calc-preview tabular-nums" id="${previewId}" ${showPreview ? '' : 'hidden'}>
+        ${showPreview ? `= ${formatCurrency(av.value)}` : ''}
+      </div>
+      <div class="amount-calc-bar" data-calc-bar="${escapeHtml(key)}" ${calcOpen ? '' : 'hidden'}>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="+" aria-label="足す">＋</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="-" aria-label="引く">−</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="×" aria-label="掛ける">×</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="÷" aria-label="割る">÷</button>
+        <button type="button" class="calc-key calc-key--eq" data-calc-key="=" aria-label="計算を確定">＝</button>
+        <button type="button" class="calc-key calc-key--util" data-calc-key="back" aria-label="1文字消す">${renderUiIcon('backspace', 'calc-key__svg')}</button>
+        <button type="button" class="calc-key calc-key--util" data-calc-key="clear" aria-label="クリア">C</button>
+      </div>
+      <p id="${errorId}" class="field-error amount-field-error" role="alert">${escapeHtml(showInitialError ? av.error : '')}</p>
+    </div>
+  `;
+}
+
+function bindAmountFieldWithCalc(
+  scopeEl,
+  { key, getValue, setValue, getCalcOpen, setCalcOpen, onChange }
+) {
+  const wrapEl = scopeEl.querySelector(`[data-amount-wrap="${key}"]`);
+  if (!wrapEl) return;
+
+  const inputEl = document.getElementById(`tx-amount-input-${key}`);
+  const errorEl = document.getElementById(`tx-amount-error-${key}`);
+  const previewEl = document.getElementById(`tx-amount-preview-${key}`);
+  const toggleBtn = wrapEl.querySelector(`[data-calc-toggle="${key}"]`);
+  const barEl = wrapEl.querySelector(`[data-calc-bar="${key}"]`);
+
+  const syncVisual = (showErrorWhenEmpty = false) => {
+    const raw = getValue();
+    const av = validateAmount(raw);
+    if (previewEl) {
+      if (av.isExpression && av.valid) {
+        previewEl.textContent = `= ${formatCurrency(av.value)}`;
+        previewEl.hidden = false;
+      } else {
+        previewEl.textContent = '';
+        previewEl.hidden = true;
+      }
+    }
+    if (errorEl) {
+      errorEl.textContent = raw || showErrorWhenEmpty ? av.error : '';
+    }
+    if (inputEl) {
+      inputEl.setAttribute('aria-invalid', String(!av.valid));
+    }
+    if (onChange) onChange();
+  };
+
+  if (inputEl) {
+    inputEl.addEventListener('input', () => {
+      const cleaned = normalizeAmountExpression(inputEl.value);
+      if (inputEl.value !== cleaned) inputEl.value = cleaned;
+      setValue(cleaned);
+      syncVisual(false);
+    });
+
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && hasAmountOperator(getValue())) {
+        e.preventDefault();
+        const res = evaluateAmountExpression(getValue());
+        if (res.ok && res.value > 0) {
+          const next = String(res.value);
+          setValue(next);
+          inputEl.value = next;
+        }
+        syncVisual(true);
+      }
+    });
+  }
+
+  if (toggleBtn && barEl) {
+    toggleBtn.addEventListener('click', () => {
+      const nextOpen = !getCalcOpen();
+      setCalcOpen(nextOpen);
+      barEl.hidden = !nextOpen;
+      toggleBtn.classList.toggle('is-active', nextOpen);
+      toggleBtn.setAttribute('aria-expanded', String(nextOpen));
+      toggleBtn.setAttribute(
+        'aria-label',
+        nextOpen ? '簡易電卓を閉じる' : '簡易電卓を開く'
+      );
+      if (inputEl) {
+        inputEl.setAttribute('inputmode', nextOpen ? 'decimal' : 'numeric');
+        inputEl.focus();
+      }
+    });
+  }
+
+  if (barEl) {
+    barEl.querySelectorAll('[data-calc-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.getAttribute('data-calc-key');
+        let cur = normalizeAmountExpression(getValue());
+
+        if (k === 'clear') {
+          cur = '';
+          setValue(cur);
+          if (inputEl) inputEl.value = cur;
+          syncVisual(false);
+          if (inputEl) inputEl.focus();
+          return;
+        }
+
+        if (k === 'back') {
+          cur = cur.slice(0, -1);
+          setValue(cur);
+          if (inputEl) inputEl.value = cur;
+          syncVisual(false);
+          if (inputEl) inputEl.focus();
+          return;
+        }
+
+        if (k === '=') {
+          if (!cur) return;
+          const res = evaluateAmountExpression(cur);
+          if (res.ok) {
+            if (res.value < 1) {
+              if (errorEl) errorEl.textContent = '1円以上の金額になるように計算してください';
+            } else {
+              cur = String(res.value);
+              setValue(cur);
+              if (inputEl) inputEl.value = cur;
+              syncVisual(true);
+            }
+          } else {
+            syncVisual(true);
+          }
+          if (inputEl) inputEl.focus();
+          return;
+        }
+
+        // 演算子（+ - × ÷）
+        if (!cur) {
+          if (inputEl) inputEl.focus();
+          return;
+        }
+        if (/[+\-×÷.]$/.test(cur)) {
+          cur = cur.slice(0, -1) + k;
+        } else {
+          cur += k;
+        }
+        setValue(cur);
+        if (inputEl) {
+          inputEl.value = cur;
+          inputEl.focus();
+          const len = inputEl.value.length;
+          try {
+            inputEl.setSelectionRange(len, len);
+          } catch {
+            // 非対応環境は無視
+          }
+        }
+        syncVisual(false);
+      });
+    });
+  }
+}
+
 function createEmptyAddDraft(type = 'expense') {
-  const cats = getCategoriesByType(type);
+  const cats = getDisplayCategoriesForPicker(type);
   return {
     type,
     amountRaw: '',
+    calcOpen: false,
     categoryId: cats[0]?.id || SYSTEM_CATEGORY_IDS[type],
     name: '',
     memo: '',
@@ -6069,8 +7356,11 @@ function openTransactionSheet(existingTx) {
       id: existingTx.id,
       createdAt: existingTx.createdAt,
       historyDeletedAt: existingTx.historyDeletedAt,
+      recurringId: existingTx.recurringId,
+      recurringYearMonth: existingTx.recurringYearMonth,
       type: initialType,
       amountRaw: String(existingTx.amount),
+      calcOpen: false,
       categoryId: existingTx.categoryId,
       date: defaultDate,
       name: existingTx.name || '',
@@ -6114,9 +7404,9 @@ function openTemplateFormInSheet(existingTemplate = null) {
   closeOpenSwipeRow({ immediate: true });
   const isEdit = Boolean(existingTemplate);
   const type = isEdit ? existingTemplate.type : 'expense';
-  const cats = getCategoriesByType(type);
+  const cats = getDisplayCategoriesForPicker(type);
   const validCat =
-    isEdit && cats.some((c) => c.id === existingTemplate.categoryId)
+    isEdit && state.categories.some((c) => c.id === existingTemplate.categoryId && c.type === type)
       ? existingTemplate.categoryId
       : cats[0]?.id || SYSTEM_CATEGORY_IDS[type];
 
@@ -6128,6 +7418,7 @@ function openTemplateFormInSheet(existingTemplate = null) {
     createdAt: isEdit ? existingTemplate.createdAt : null,
     type,
     amountRaw: isEdit ? String(existingTemplate.amount) : '',
+    calcOpen: false,
     categoryId: validCat,
     name: isEdit ? existingTemplate.name || '' : '',
     memo: isEdit ? existingTemplate.memo || '' : '',
@@ -6136,7 +7427,7 @@ function openTemplateFormInSheet(existingTemplate = null) {
   setAddSheetTab('templates', { animate: true });
   renderAddSheetPane('templates', { resetScroll: true });
   requestAnimationFrame(() => {
-    const amountEl = document.getElementById('tpl-amount-input');
+    const amountEl = document.getElementById('tx-amount-input-tplform');
     if (amountEl) amountEl.focus();
   });
 }
@@ -6349,8 +7640,6 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
 
 /* --- 共通：金額・種別・カテゴリ・名前・メモの編集フォーム（入力／定型選択後／履歴選択後で共用） --- */
 function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
-  const cats = getCategoriesByType(draft.type);
-  const amountValidation = validateAmount(draft.amountRaw);
   const nameValidation = validateTransactionName(draft.name);
   const memoValidation = validateMemo(draft.memo);
 
@@ -6374,29 +7663,21 @@ function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
         >収入</button>
       </div>
 
-      <div class="amount-box ${draft.type === 'income' ? 'is-income' : 'is-expense'}">
-        <label class="sr-only" for="tx-amount-input-${key}">金額（円）</label>
-        <span class="amount-box__yen" aria-hidden="true">¥</span>
-        <input
-          type="text"
-          id="tx-amount-input-${key}"
-          class="amount-box__input tabular-nums"
-          inputmode="numeric"
-          autocomplete="off"
-          placeholder="0"
-          value="${escapeHtml(draft.amountRaw)}"
-          aria-invalid="${!amountValidation.valid}"
-          aria-describedby="tx-amount-error-${key}"
-        >
-      </div>
-      <p id="tx-amount-error-${key}" class="field-error" role="alert">${escapeHtml(draft.amountRaw ? amountValidation.error : '')}</p>
+      ${renderAmountFieldWithCalcHtml({
+        key,
+        type: draft.type,
+        amountRaw: draft.amountRaw,
+        calcOpen: Boolean(draft.calcOpen),
+        showInitialError: Boolean(draft.amountRaw),
+      })}
 
-      <div class="sheet-section">
-        <span class="field-label">カテゴリ</span>
-        <div class="cat-grid" role="radiogroup" aria-label="カテゴリ選択">
-          ${renderCategoryGridButtons(cats, draft.categoryId, `data-editor-cat-${key}`)}
-        </div>
-      </div>
+      ${renderCategoryPickerSectionHtml({
+        key,
+        type: draft.type,
+        selectedCategoryId: draft.categoryId,
+        attrName: `data-editor-cat-${key}`,
+        preserveSelected: key !== 'manual',
+      })}
 
       <div class="field-group">
         <div class="field-label-row">
@@ -6457,14 +7738,38 @@ function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
       const nextType = btn.getAttribute('data-editor-type').split(':')[1];
       if (nextType === draft.type) return;
       draft.type = nextType;
-      const nextCats = getCategoriesByType(nextType);
+      const nextCats = getDisplayCategoriesForPicker(nextType);
       draft.categoryId = nextCats[0]?.id || SYSTEM_CATEGORY_IDS[nextType];
       onTypeChange();
     });
   });
 
-  const amountInput = document.getElementById(`tx-amount-input-${key}`);
-  const amountErrorEl = document.getElementById(`tx-amount-error-${key}`);
+  bindAmountFieldWithCalc(paneEl, {
+    key,
+    getValue: () => draft.amountRaw,
+    setValue: (val) => {
+      draft.amountRaw = val;
+    },
+    getCalcOpen: () => Boolean(draft.calcOpen),
+    setCalcOpen: (open) => {
+      draft.calcOpen = open;
+    },
+    onChange: () => syncAddSheetSaveButtonState(),
+  });
+
+  bindCategoryPickerSection(paneEl, {
+    key,
+    type: draft.type,
+    attrName: `data-editor-cat-${key}`,
+    preserveSelected: key !== 'manual',
+    getSelectedId: () => draft.categoryId,
+    onSelectId: (nextCatId) => {
+      draft.categoryId = nextCatId;
+      syncAddSheetSaveButtonState();
+    },
+    onRerender: () => onTypeChange(),
+  });
+
   const nameInput = document.getElementById(`tx-name-input-${key}`);
   const nameCount = document.getElementById(`tx-name-count-${key}`);
   const nameErrEl = document.getElementById(`tx-name-error-${key}`);
@@ -6472,23 +7777,6 @@ function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
   const memoCount = document.getElementById(`tx-memo-count-${key}`);
   const memoErrEl = document.getElementById(`tx-memo-error-${key}`);
   const saveTplBtn = document.getElementById(`tx-save-tpl-btn-${key}`);
-
-  if (amountInput) {
-    amountInput.addEventListener('input', () => {
-      const cleaned = normalizeAmountInput(amountInput.value);
-      if (amountInput.value !== cleaned) amountInput.value = cleaned;
-      draft.amountRaw = cleaned;
-      const av = validateAmount(draft.amountRaw);
-      amountErrorEl.textContent = av.error;
-      amountInput.setAttribute('aria-invalid', String(!av.valid));
-      syncAddSheetSaveButtonState();
-    });
-  }
-
-  bindCategoryGridSelection(paneEl, `data-editor-cat-${key}`, (nextCatId) => {
-    draft.categoryId = nextCatId;
-    syncAddSheetSaveButtonState();
-  });
 
   if (nameInput) {
     nameInput.addEventListener('input', () => {
@@ -6541,8 +7829,6 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
   } else if (tabKey === 'templates') {
     if (sheet.templateMode === 'create' || sheet.templateMode === 'edit') {
       const tf = sheet.templateForm;
-      const cats = getCategoriesByType(tf.type);
-      const av = validateAmount(tf.amountRaw);
       const nv = validateTransactionName(tf.name);
       const mv = validateMemo(tf.memo);
 
@@ -6573,29 +7859,21 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
             >収入</button>
           </div>
 
-          <div class="amount-box ${tf.type === 'income' ? 'is-income' : 'is-expense'}">
-            <label class="sr-only" for="tpl-amount-input">金額（円）</label>
-            <span class="amount-box__yen" aria-hidden="true">¥</span>
-            <input
-              type="text"
-              id="tpl-amount-input"
-              class="amount-box__input tabular-nums"
-              inputmode="numeric"
-              autocomplete="off"
-              placeholder="0"
-              value="${escapeHtml(tf.amountRaw)}"
-              aria-invalid="${!av.valid}"
-              aria-describedby="tpl-amount-error"
-            >
-          </div>
-          <p id="tpl-amount-error" class="field-error" role="alert">${escapeHtml(tf.amountRaw ? av.error : '')}</p>
+          ${renderAmountFieldWithCalcHtml({
+            key: 'tplform',
+            type: tf.type,
+            amountRaw: tf.amountRaw,
+            calcOpen: Boolean(tf.calcOpen),
+            showInitialError: Boolean(tf.amountRaw),
+          })}
 
-          <div class="sheet-section">
-            <span class="field-label">カテゴリ</span>
-            <div class="cat-grid" role="radiogroup" aria-label="カテゴリ選択">
-              ${renderCategoryGridButtons(cats, tf.categoryId, 'data-tpl-cat')}
-            </div>
-          </div>
+          ${renderCategoryPickerSectionHtml({
+            key: 'tplform',
+            type: tf.type,
+            selectedCategoryId: tf.categoryId,
+            attrName: 'data-tpl-cat',
+            preserveSelected: tf.isEdit,
+          })}
 
           <div class="field-group">
             <div class="field-label-row">
@@ -6643,36 +7921,48 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
           const nextType = btn.getAttribute('data-tpl-type');
           if (nextType === tf.type) return;
           tf.type = nextType;
-          const nextCats = getCategoriesByType(nextType);
+          const nextCats = getDisplayCategoriesForPicker(nextType);
           tf.categoryId = nextCats[0]?.id || SYSTEM_CATEGORY_IDS[nextType];
           renderAddSheetPane('templates', { preserveScroll: true });
           syncAddSheetFooter();
         });
       });
 
-      const amountInput = document.getElementById('tpl-amount-input');
-      const amountErrEl = document.getElementById('tpl-amount-error');
+      bindAmountFieldWithCalc(paneEl, {
+        key: 'tplform',
+        getValue: () => tf.amountRaw,
+        setValue: (val) => {
+          tf.amountRaw = val;
+        },
+        getCalcOpen: () => Boolean(tf.calcOpen),
+        setCalcOpen: (open) => {
+          tf.calcOpen = open;
+        },
+        onChange: () => syncAddSheetSaveButtonState(),
+      });
+
+      bindCategoryPickerSection(paneEl, {
+        key: 'tplform',
+        type: tf.type,
+        attrName: 'data-tpl-cat',
+        preserveSelected: tf.isEdit,
+        getSelectedId: () => tf.categoryId,
+        onSelectId: (nextCatId) => {
+          tf.categoryId = nextCatId;
+          syncAddSheetSaveButtonState();
+        },
+        onRerender: () => {
+          renderAddSheetPane('templates', { preserveScroll: true });
+          syncAddSheetFooter();
+        },
+      });
+
       const nameInput = document.getElementById('tpl-name-input');
       const nameCount = document.getElementById('tpl-name-count');
       const nameErrEl = document.getElementById('tpl-name-error');
       const memoInput = document.getElementById('tpl-memo-input');
       const memoCount = document.getElementById('tpl-memo-count');
       const memoErrEl = document.getElementById('tpl-memo-error');
-
-      amountInput.addEventListener('input', () => {
-        const cleaned = normalizeAmountInput(amountInput.value);
-        if (amountInput.value !== cleaned) amountInput.value = cleaned;
-        tf.amountRaw = cleaned;
-        const v = validateAmount(tf.amountRaw);
-        amountErrEl.textContent = v.error;
-        amountInput.setAttribute('aria-invalid', String(!v.valid));
-        syncAddSheetSaveButtonState();
-      });
-
-      bindCategoryGridSelection(paneEl, 'data-tpl-cat', (nextCatId) => {
-        tf.categoryId = nextCatId;
-        syncAddSheetSaveButtonState();
-      });
 
       nameInput.addEventListener('input', () => {
         tf.name = nameInput.value;
@@ -6796,15 +8086,28 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
         <div class="sheet-tab-panel">
           <div class="sheet-tab-toolbar">
             <span class="sheet-tab-toolbar__title">登録済みの定型（${state.templates.length}件）</span>
-            <button type="button" class="sheet-mini-btn sheet-mini-btn--primary" id="open-template-create-btn">
-              ${renderUiIcon('plus', 'sheet-mini-btn__svg')}
-              <span>新規登録</span>
-            </button>
+            <div class="sheet-tab-toolbar__btns">
+              <button type="button" class="sheet-mini-btn" id="open-recurring-from-sheet-btn">
+                ${renderUiIcon('repeat', 'sheet-mini-btn__svg')}
+                <span>固定費</span>
+              </button>
+              <button type="button" class="sheet-mini-btn sheet-mini-btn--primary" id="open-template-create-btn">
+                ${renderUiIcon('plus', 'sheet-mini-btn__svg')}
+                <span>新規登録</span>
+              </button>
+            </div>
           </div>
           ${listHtml}
         </div>
       `;
 
+      const openRecBtn = paneEl.querySelector('#open-recurring-from-sheet-btn');
+      if (openRecBtn) {
+        openRecBtn.addEventListener('click', () => {
+          closeBottomSheet({ immediate: true });
+          navigateTo('#/settings/recurring');
+        });
+      }
       const createBtn = paneEl.querySelector('#open-template-create-btn');
       if (createBtn) createBtn.addEventListener('click', () => openTemplateFormInSheet(null));
       const emptyCreateBtn = paneEl.querySelector('#empty-create-tpl-btn');
@@ -6824,6 +8127,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
             sourceId: tpl.id,
             type: tpl.type,
             amountRaw: String(tpl.amount),
+            calcOpen: false,
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tpl.type],
             name: tpl.name || '',
             memo: tpl.memo || '',
@@ -6991,6 +8295,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
             displayDate: tx.date.replace(/-/g, '/'),
             type: tx.type,
             amountRaw: String(tx.amount),
+            calcOpen: false,
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tx.type],
             name: tx.name || '',
             memo: tx.memo || '',
@@ -7436,7 +8741,6 @@ async function handleSaveTemplate(tf) {
 /* --- 4. 既存明細の編集シート --- */
 function renderEditTransactionSheet(sheet) {
   const { form } = sheet;
-  const cats = getCategoriesByType(form.type);
   const amountValidation = validateAmount(form.amountRaw);
   const nameValidation = validateTransactionName(form.name);
   const memoValidation = validateMemo(form.memo);
@@ -7482,31 +8786,23 @@ function renderEditTransactionSheet(sheet) {
         >収入</button>
       </div>
 
-      <!-- 金額入力 -->
-      <div class="amount-box ${form.type === 'income' ? 'is-income' : 'is-expense'}">
-        <label class="sr-only" for="tx-amount-input">金額（円）</label>
-        <span class="amount-box__yen" aria-hidden="true">¥</span>
-        <input
-          type="text"
-          id="tx-amount-input"
-          class="amount-box__input tabular-nums"
-          inputmode="numeric"
-          autocomplete="off"
-          placeholder="0"
-          value="${escapeHtml(form.amountRaw)}"
-          aria-invalid="${!amountValidation.valid}"
-          aria-describedby="tx-amount-error"
-        >
-      </div>
-      <p id="tx-amount-error" class="field-error" role="alert">${escapeHtml(amountValidation.error)}</p>
+      <!-- 金額入力（簡易電卓付き） -->
+      ${renderAmountFieldWithCalcHtml({
+        key: 'edit',
+        type: form.type,
+        amountRaw: form.amountRaw,
+        calcOpen: Boolean(form.calcOpen),
+        showInitialError: Boolean(form.amountRaw),
+      })}
 
-      <!-- カテゴリグリッド -->
-      <div class="sheet-section">
-        <span class="field-label">カテゴリ</span>
-        <div class="cat-grid" id="tx-cat-grid" role="radiogroup" aria-label="カテゴリ選択">
-          ${renderCategoryGridButtons(cats, form.categoryId, 'data-tx-cat')}
-        </div>
-      </div>
+      <!-- カテゴリグリッド（お気に入り優先／絞り込み付き） -->
+      ${renderCategoryPickerSectionHtml({
+        key: 'edit',
+        type: form.type,
+        selectedCategoryId: form.categoryId,
+        attrName: 'data-tx-cat',
+        preserveSelected: true,
+      })}
 
       <!-- 名前 & 日付 & メモ -->
       <div class="sheet-row-fields">
@@ -7600,14 +8896,12 @@ function renderEditTransactionSheet(sheet) {
       const nextType = btn.getAttribute('data-tx-type');
       if (nextType === form.type) return;
       form.type = nextType;
-      const nextCats = getCategoriesByType(nextType);
+      const nextCats = getDisplayCategoriesForPicker(nextType);
       form.categoryId = nextCats[0]?.id || SYSTEM_CATEGORY_IDS[nextType];
       renderTransactionSheetContent();
     });
   });
 
-  const amountInput = document.getElementById('tx-amount-input');
-  const amountErrorEl = document.getElementById('tx-amount-error');
   const saveBtn = document.getElementById('tx-save-btn');
 
   const syncValidationState = () => {
@@ -7615,8 +8909,6 @@ function renderEditTransactionSheet(sheet) {
     const nv = validateTransactionName(form.name);
     const mv = validateMemo(form.memo);
     const dp = parseDateString(form.date);
-    amountErrorEl.textContent = av.error;
-    amountInput.setAttribute('aria-invalid', String(!av.valid));
     const nameErrEl = document.getElementById('tx-name-error');
     if (nameErrEl) nameErrEl.textContent = nv.error;
     const memoErrEl = document.getElementById('tx-memo-error');
@@ -7624,17 +8916,29 @@ function renderEditTransactionSheet(sheet) {
     saveBtn.disabled = !(av.valid && nv.valid && mv.valid && Boolean(dp));
   };
 
-  amountInput.addEventListener('input', () => {
-    const cleaned = normalizeAmountInput(amountInput.value);
-    if (amountInput.value !== cleaned) {
-      amountInput.value = cleaned;
-    }
-    form.amountRaw = cleaned;
-    syncValidationState();
+  bindAmountFieldWithCalc(dom.sheetContent, {
+    key: 'edit',
+    getValue: () => form.amountRaw,
+    setValue: (val) => {
+      form.amountRaw = val;
+    },
+    getCalcOpen: () => Boolean(form.calcOpen),
+    setCalcOpen: (open) => {
+      form.calcOpen = open;
+    },
+    onChange: syncValidationState,
   });
 
-  bindCategoryGridSelection(dom.sheetContent, 'data-tx-cat', (nextCatId) => {
-    form.categoryId = nextCatId;
+  bindCategoryPickerSection(dom.sheetContent, {
+    key: 'edit',
+    type: form.type,
+    attrName: 'data-tx-cat',
+    preserveSelected: true,
+    getSelectedId: () => form.categoryId,
+    onSelectId: (nextCatId) => {
+      form.categoryId = nextCatId;
+    },
+    onRerender: () => renderTransactionSheetContent(),
   });
 
   const nameInput = document.getElementById('tx-name-input');
@@ -7722,6 +9026,12 @@ async function handleSaveTransaction(form) {
   }
   if (form.isEdit && form.historyDeletedAt !== undefined) {
     record.historyDeletedAt = form.historyDeletedAt;
+  }
+  if (form.isEdit && form.recurringId !== undefined) {
+    record.recurringId = form.recurringId;
+  }
+  if (form.isEdit && form.recurringYearMonth !== undefined) {
+    record.recurringYearMonth = form.recurringYearMonth;
   }
 
   const shouldAddTemplate = Boolean(form.saveAsTemplate);

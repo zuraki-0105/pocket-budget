@@ -156,7 +156,7 @@
 
 ## 6. データ設計（IndexedDB）
 
-* **DB名:** `PersonalKakeiboDB`（`version: 2`）
+* **DB名:** `PersonalKakeiboDB`（`version: 3`）
 * **ID採番方針:** `crypto.randomUUID()` を優先使用し、非対応環境では `tx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` 形式で一意IDを生成する。
 * **マイグレーション方針:** 将来バージョンを上げる場合は `onupgradeneeded` 内で既存レコードを削除せず、新しいインデックスやデフォルト値を安全に追加する。
 
@@ -204,6 +204,8 @@
 | `memo` | string | 任意 | 最大100文字（未入力時は `""`） |
 | `flagged` | boolean | 任意 | フラグ付き明細の場合 `true` |
 | `historyDeletedAt` | number | 任意 | 履歴タブから非表示にしたUnixタイムスタンプ（月別集計には影響しない） |
+| `recurringId` | string | 任意 | 固定費ルールから自動生成された場合のルールID |
+| `recurringYearMonth` | string | 任意 | 固定費ルールから自動生成された対象年月（`YYYY-MM`） |
 | `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
 | `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
 
@@ -237,6 +239,25 @@
 | `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
 | `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
 | `deletedAt` | number | 任意 | ゴミ箱へ移動したUnixタイムスタンプ |
+
+### 6.4 `recurring` ストア（v3追加・固定費・定期収支ルール）
+* `keyPath: "id"` / インデックス: `type`, `categoryId`, `dayOfMonth`
+* 毎月指定日（1〜30日、または 31＝末日自動調整）を迎えた起動時・復帰時に自動で1回だけ明細を生成する。
+
+| フィールド | 型 | 必須 | 制約・説明 |
+| :--- | :--- | :--- | :--- |
+| `id` | string | 必須 | 一意ID |
+| `type` | string | 必須 | `"expense"` または `"income"` |
+| `amount` | number | 必須 | 正の整数（`1`〜`999999999`） |
+| `categoryId` | string | 必須 | `categories.id` への参照 |
+| `name` | string | 任意 | 任意名（最大40文字、未入力時は `""`） |
+| `memo` | string | 任意 | 最大100文字（未入力時は `""`） |
+| `dayOfMonth` | number | 必須 | 毎月の計上日（`1`〜`31`、`31`は毎月末日へ自動調整） |
+| `enabled` | boolean | 必須 | 自動登録の有効／一時停止 |
+| `startYearMonth` | string | 必須 | 適用開始年月（`YYYY-MM`） |
+| `lastGeneratedYearMonth` | string \| null | 任意 | 最終自動登録年月（`YYYY-MM`、重複生成防止） |
+| `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
+| `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
 
 ## 7. 推奨ディレクトリ構成
 
