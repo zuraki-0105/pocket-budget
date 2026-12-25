@@ -112,13 +112,24 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '2.4.1',
+    version: '2.4.2',
     date: '2026-12-26',
     tag: '最新',
+    title: '旧世代 iPhone（iPhone XR 等）での保存ボタン反応性・タップ安定性を改善',
+    items: [
+      '入力シートの保存バーを DOM 差分更新へ改め、日付変更やフラグ切替の直後に「保存する」をタップしても反応を取りこぼさないよう改善',
+      'キーボード表示中に保存ボタンを押した際の 1 回目タップ空振りを防ぐタップ処理と、展開完了後の transform 解除・svh/vh 高さ安定化を導入（見た目は変更なし）',
+      '編集・定型・固定費・カテゴリ各シートの下部保存バーが下スワイプ閉じと競合しないよう調整',
+    ],
+  },
+  {
+    version: '2.4.1',
+    date: '2026-12-26',
+    tag: '',
     title: 'GitHub 未取得データの起動時ダウンロード通知とバージョン更新通知マークを追加',
     items: [
       'GitHub 連携時にアプリを開いた際、他端末などから更新されて未ダウンロードのデータがあれば確認ダイアログで通知し、その場でダウンロード・反映できるよう対応',
@@ -458,6 +469,7 @@ const state = {
   storagePersisted: null,
   sheet: null,
   sheetCloseTimer: null,
+  sheetSettleTimer: null,
   dialogResolve: null,
   dialogCloseTimer: null,
   toastTimer: null,
@@ -496,6 +508,7 @@ async function bootstrap() {
   setupGlobalErrorBoundary();
   setupStaticInteractions();
   setupBottomSheetGestures();
+  setupReliableSheetSaveTap();
   setupSwipeRowGestures();
   setupCategoryDragReorder();
   setupSheetPagerGestures();
@@ -9574,7 +9587,7 @@ function syncAddSheetFooter() {
   const dock = document.getElementById('sheet-dock');
   if (!dock) return;
 
-  // 定型の新規登録／編集中は日付欄を出さず定型保存バーを表示
+  // 定型の新規登録／編集中は日付欄を出さず定型保存バーを表示（DOMはモード切替時のみ構築）
   if (
     sheet.tab === 'templates' &&
     (sheet.templateMode === 'create' || sheet.templateMode === 'edit') &&
@@ -9585,23 +9598,36 @@ function syncAddSheetFooter() {
       validateAmount(tf.amountRaw).valid &&
       validateTransactionName(tf.name).valid &&
       validateMemo(tf.memo).valid;
-    dock.innerHTML = `
-      <div class="sheet-dock__tpl-actions">
-        <button type="button" class="btn btn--secondary" id="tpl-cancel-btn">キャンセル</button>
-        <button type="button" class="btn btn--primary btn--grow" id="tpl-save-btn" ${canSaveTpl ? '' : 'disabled'}>
-          ${tf.isEdit ? '定型を更新' : '定型を登録'}
-        </button>
-      </div>
-    `;
-    document.getElementById('tpl-cancel-btn').addEventListener('click', () => {
-      sheet.templateMode = 'list';
-      sheet.templateForm = null;
-      renderAddSheetPane('templates', { resetScroll: true });
-      syncAddSheetFooter();
-    });
-    document.getElementById('tpl-save-btn').addEventListener('click', () => {
-      handleSaveTemplate(sheet.templateForm);
-    });
+    const tplSaveLabel = tf.isEdit ? '定型を更新' : '定型を登録';
+
+    if (dock.getAttribute('data-dock-mode') !== 'tpl') {
+      dock.setAttribute('data-dock-mode', 'tpl');
+      dock.innerHTML = `
+        <div class="sheet-dock__tpl-actions">
+          <button type="button" class="btn btn--secondary" id="tpl-cancel-btn">キャンセル</button>
+          <button type="button" class="btn btn--primary btn--grow" id="tpl-save-btn"></button>
+        </div>
+      `;
+      document.getElementById('tpl-cancel-btn').addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+        cur.templateMode = 'list';
+        cur.templateForm = null;
+        renderAddSheetPane('templates', { resetScroll: true });
+        syncAddSheetFooter();
+      });
+      document.getElementById('tpl-save-btn').addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || cur.isEdit || !cur.templateForm) return;
+        handleSaveTemplate(cur.templateForm);
+      });
+    }
+
+    const tplSaveBtn = document.getElementById('tpl-save-btn');
+    if (tplSaveBtn) {
+      tplSaveBtn.textContent = tplSaveLabel;
+      tplSaveBtn.disabled = !canSaveTpl;
+    }
     return;
   }
 
@@ -9610,11 +9636,15 @@ function syncAddSheetFooter() {
   const todayStr = getTodayString();
   const yesterdayStr = getOffsetLocalDateString(-1);
 
-  let differentMonthHint = '';
-  if (dateParsed && state.route?.view === 'month') {
+  let hintText = '';
+  let hintIsError = false;
+  if (!dateParsed) {
+    hintText = '有効な日付を選択してください';
+    hintIsError = true;
+  } else if (state.route?.view === 'month') {
     const targetYM = sheet.date.slice(0, 7);
     if (targetYM !== state.route.yearMonth) {
-      differentMonthHint = `<p class="field-hint sheet-dock__hint">${dateParsed.year}年${dateParsed.month}月として保存されます</p>`;
+      hintText = `${dateParsed.year}年${dateParsed.month}月として保存されます`;
     }
   }
 
@@ -9633,82 +9663,143 @@ function syncAddSheetFooter() {
       ? '定型を選択してください'
       : '履歴を選択してください';
 
-  dock.innerHTML = `
-    <div class="sheet-dock__date-row">
-      <div class="sheet-dock__date-wrap">
-        <label class="sheet-dock__date-label" for="tx-date-input">日付</label>
-        <input
-          type="date"
-          id="tx-date-input"
-          class="text-input sheet-dock__date-input tabular-nums"
-          value="${escapeHtml(sheet.date)}"
-          required
-        >
-      </div>
-      <div class="sheet-dock__quick">
+  // 初回のみ DOM を構築し、以降は既存ボタン要素を破棄せず差分更新（タップ空振り防止）
+  if (dock.getAttribute('data-dock-mode') !== 'tx') {
+    dock.setAttribute('data-dock-mode', 'tx');
+    dock.innerHTML = `
+      <div class="sheet-dock__date-row">
+        <div class="sheet-dock__date-wrap">
+          <label class="sheet-dock__date-label" for="tx-date-input">日付</label>
+          <input
+            type="date"
+            id="tx-date-input"
+            class="text-input sheet-dock__date-input tabular-nums"
+            required
+          >
+        </div>
+        <div class="sheet-dock__quick">
+          <button
+            type="button"
+            class="dock-chip"
+            id="dock-date-today-btn"
+            data-dock-date="${escapeHtml(todayStr)}"
+          >今日</button>
+          <button
+            type="button"
+            class="dock-chip"
+            id="dock-date-yesterday-btn"
+            data-dock-date="${escapeHtml(yesterdayStr)}"
+          >昨日</button>
+        </div>
         <button
           type="button"
-          class="dock-chip ${sheet.date === todayStr ? 'is-active' : ''}"
-          data-dock-date="${escapeHtml(todayStr)}"
-        >今日</button>
-        <button
-          type="button"
-          class="dock-chip ${sheet.date === yesterdayStr ? 'is-active' : ''}"
-          data-dock-date="${escapeHtml(yesterdayStr)}"
-        >昨日</button>
+          class="dock-flag-btn"
+          id="tx-flag-toggle-btn"
+          aria-pressed="false"
+          aria-label="フラグを切り替え"
+          title="フラグ"
+        ></button>
       </div>
+      <p id="tx-dock-hint" class="field-hint sheet-dock__hint" hidden></p>
       <button
         type="button"
-        class="dock-flag-btn ${sheet.flagged ? 'is-active' : ''}"
-        id="tx-flag-toggle-btn"
-        aria-pressed="${sheet.flagged}"
-        aria-label="フラグを切り替え"
-        title="フラグ"
-      >
-        ${renderUiIcon(sheet.flagged ? 'flagFilled' : 'flag', 'dock-flag-btn__svg')}
-      </button>
-    </div>
-    ${!dateParsed ? '<p class="field-error sheet-dock__hint">有効な日付を選択してください</p>' : differentMonthHint}
-    <button
-      type="button"
-      class="btn btn--primary btn--full"
-      id="tx-save-btn"
-      ${canSave ? '' : 'disabled'}
-    >${escapeHtml(saveLabel)}</button>
-  `;
+        class="btn btn--primary btn--full"
+        id="tx-save-btn"
+      ></button>
+    `;
 
-  document.getElementById('tx-date-input').addEventListener('change', (e) => {
-    sheet.date = e.target.value;
-    syncAddSheetFooter();
-  });
+    const handleDateUpdate = (e) => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+      cur.date = e.target.value;
+      syncAddSheetFooter();
+    };
+    const dateEl = document.getElementById('tx-date-input');
+    dateEl.addEventListener('change', handleDateUpdate);
+    dateEl.addEventListener('input', handleDateUpdate);
 
-  dock.querySelectorAll('[data-dock-date]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      sheet.date = btn.getAttribute('data-dock-date');
+    dock.querySelectorAll('[data-dock-date]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+        cur.date = btn.getAttribute('data-dock-date');
+        syncAddSheetFooter();
+      });
+    });
+
+    document.getElementById('tx-flag-toggle-btn').addEventListener('click', () => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+      cur.flagged = !cur.flagged;
       syncAddSheetFooter();
     });
-  });
 
-  document.getElementById('tx-flag-toggle-btn').addEventListener('click', () => {
-    sheet.flagged = !sheet.flagged;
-    syncAddSheetFooter();
-  });
-
-  document.getElementById('tx-save-btn').addEventListener('click', () => {
-    const activeDraft = getActiveAddDraft(sheet);
-    if (!activeDraft) return;
-    handleSaveTransaction({
-      isEdit: false,
-      type: activeDraft.type,
-      amountRaw: activeDraft.amountRaw,
-      categoryId: activeDraft.categoryId,
-      name: activeDraft.name,
-      memo: activeDraft.memo,
-      date: sheet.date,
-      flagged: sheet.flagged,
-      saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
+    document.getElementById('tx-save-btn').addEventListener('click', () => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+      const activeDraft = getActiveAddDraft(cur);
+      if (!activeDraft) return;
+      handleSaveTransaction({
+        isEdit: false,
+        type: activeDraft.type,
+        amountRaw: activeDraft.amountRaw,
+        categoryId: activeDraft.categoryId,
+        name: activeDraft.name,
+        memo: activeDraft.memo,
+        date: cur.date,
+        flagged: cur.flagged,
+        saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
+      });
     });
-  });
+  }
+
+  const dateInput = document.getElementById('tx-date-input');
+  if (dateInput && dateInput.value !== sheet.date) {
+    dateInput.value = sheet.date;
+  }
+
+  const todayBtn = document.getElementById('dock-date-today-btn');
+  if (todayBtn) {
+    todayBtn.setAttribute('data-dock-date', todayStr);
+    todayBtn.classList.toggle('is-active', sheet.date === todayStr);
+  }
+  const yesterdayBtn = document.getElementById('dock-date-yesterday-btn');
+  if (yesterdayBtn) {
+    yesterdayBtn.setAttribute('data-dock-date', yesterdayStr);
+    yesterdayBtn.classList.toggle('is-active', sheet.date === yesterdayStr);
+  }
+
+  const flagBtn = document.getElementById('tx-flag-toggle-btn');
+  if (flagBtn) {
+    const flagStr = String(Boolean(sheet.flagged));
+    flagBtn.classList.toggle('is-active', Boolean(sheet.flagged));
+    flagBtn.setAttribute('aria-pressed', flagStr);
+    if (flagBtn.getAttribute('data-flag-rendered') !== flagStr) {
+      flagBtn.setAttribute('data-flag-rendered', flagStr);
+      flagBtn.innerHTML = renderUiIcon(
+        sheet.flagged ? 'flagFilled' : 'flag',
+        'dock-flag-btn__svg'
+      );
+    }
+  }
+
+  const hintEl = document.getElementById('tx-dock-hint');
+  if (hintEl) {
+    if (hintText) {
+      hintEl.hidden = false;
+      hintEl.className = `${hintIsError ? 'field-error' : 'field-hint'} sheet-dock__hint`;
+      hintEl.textContent = hintText;
+    } else {
+      hintEl.hidden = true;
+      hintEl.textContent = '';
+    }
+  }
+
+  const saveBtn = document.getElementById('tx-save-btn');
+  if (saveBtn) {
+    saveBtn.textContent = saveLabel;
+    saveBtn.disabled = !canSave;
+  }
 }
 
 /* --- 新規追加シート：入力 / 定型 / 履歴 タブ間の左右スワイプページャー --- */
@@ -10782,21 +10873,50 @@ async function handleSaveCategory(form) {
  * ボトムシート開閉 & 下スワイプ閉じジェスチャー
  * ========================================================================== */
 
+function scheduleSheetSettle() {
+  if (state.sheetSettleTimer) {
+    clearTimeout(state.sheetSettleTimer);
+    state.sheetSettleTimer = null;
+  }
+  const settle = () => {
+    state.sheetSettleTimer = null;
+    if (
+      dom.sheetOverlay.classList.contains('is-open') &&
+      !dom.sheetPanel.classList.contains('is-dragging')
+    ) {
+      dom.sheetPanel.classList.remove('is-animating');
+      dom.sheetPanel.classList.add('is-settled');
+    }
+  };
+  if (prefersReducedMotion()) {
+    settle();
+    return;
+  }
+  state.sheetSettleTimer = window.setTimeout(settle, 300);
+}
+
 function openBottomSheet() {
   if (state.sheetCloseTimer) {
     clearTimeout(state.sheetCloseTimer);
     state.sheetCloseTimer = null;
   }
+  if (state.sheetSettleTimer) {
+    clearTimeout(state.sheetSettleTimer);
+    state.sheetSettleTimer = null;
+  }
   dom.sheetPanel.classList.toggle(
     'sheet-panel--add',
     Boolean(state.sheet?.mode === 'transaction' && !state.sheet.isEdit)
   );
+  dom.sheetPanel.classList.remove('is-settled', 'is-dragging');
+  dom.sheetPanel.classList.add('is-animating');
   dom.sheetPanel.style.transform = '';
   dom.sheetPanel.style.transition = '';
   dom.sheetOverlay.hidden = false;
   document.body.classList.add('is-modal-open');
   requestAnimationFrame(() => {
     dom.sheetOverlay.classList.add('is-open');
+    scheduleSheetSettle();
   });
 }
 
@@ -10808,7 +10928,31 @@ function closeBottomSheet({ immediate = false } = {}) {
     clearTimeout(state.sheetCloseTimer);
     state.sheetCloseTimer = null;
   }
+  if (state.sheetSettleTimer) {
+    clearTimeout(state.sheetSettleTimer);
+    state.sheetSettleTimer = null;
+  }
+  // シート内の入力欄にフォーカスが残っている場合は閉じてキーボード残像を防止
+  if (
+    document.activeElement &&
+    dom.sheetPanel.contains(document.activeElement) &&
+    typeof document.activeElement.blur === 'function'
+  ) {
+    document.activeElement.blur();
+  }
   state.sheet = null;
+  if (!immediate && dom.sheetPanel.classList.contains('is-settled')) {
+    dom.sheetPanel.classList.remove('is-settled');
+    void dom.sheetPanel.offsetWidth;
+  } else {
+    dom.sheetPanel.classList.remove('is-settled');
+  }
+  dom.sheetPanel.classList.remove('is-dragging');
+  if (!immediate) {
+    dom.sheetPanel.classList.add('is-animating');
+  } else {
+    dom.sheetPanel.classList.remove('is-animating');
+  }
   dom.sheetOverlay.classList.remove('is-open');
   document.body.classList.remove('is-modal-open');
   dom.sheetPanel.style.transform = '';
@@ -10824,11 +10968,112 @@ function closeBottomSheet({ immediate = false } = {}) {
   state.sheetCloseTimer = window.setTimeout(() => {
     state.sheetCloseTimer = null;
     if (!dom.sheetOverlay.classList.contains('is-open') && !state.sheet) {
-      dom.sheetPanel.classList.remove('sheet-panel--add');
+      dom.sheetPanel.classList.remove('sheet-panel--add', 'is-animating', 'is-settled');
       dom.sheetOverlay.hidden = true;
       dom.sheetContent.innerHTML = '';
     }
   }, 260);
+}
+
+/* --- 旧世代 iOS でのキーボード表示中・保存ボタン 1 回目タップ空振り防止 --- */
+function setupReliableSheetSaveTap() {
+  const SAVE_BTN_SELECTOR =
+    '#tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn';
+  const MAX_TAP_MOVE_PX = 16;
+
+  let activeTap = null;
+  let dispatching = false;
+  let lastHandledBtn = null;
+  let lastHandledUntil = 0;
+
+  dom.sheetContent.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) {
+        activeTap = null;
+        return;
+      }
+      const btn = e.target.closest(SAVE_BTN_SELECTOR);
+      if (!btn || btn.disabled) {
+        activeTap = null;
+        return;
+      }
+      const t = e.touches[0];
+      activeTap = {
+        btn,
+        startX: t.clientX,
+        startY: t.clientY,
+      };
+    },
+    { passive: true }
+  );
+
+  dom.sheetContent.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!activeTap) return;
+      if (e.touches.length !== 1) {
+        activeTap = null;
+        return;
+      }
+      const t = e.touches[0];
+      if (Math.hypot(t.clientX - activeTap.startX, t.clientY - activeTap.startY) > MAX_TAP_MOVE_PX) {
+        activeTap = null;
+      }
+    },
+    { passive: true }
+  );
+
+  dom.sheetContent.addEventListener(
+    'touchcancel',
+    () => {
+      activeTap = null;
+    },
+    { passive: true }
+  );
+
+  dom.sheetContent.addEventListener(
+    'touchend',
+    (e) => {
+      const tap = activeTap;
+      activeTap = null;
+      if (!tap || e.touches.length > 0 || !e.changedTouches.length) return;
+      const { btn, startX, startY } = tap;
+      if (!btn.isConnected || btn.disabled) return;
+      const t = e.changedTouches[0];
+      if (Math.hypot(t.clientX - startX, t.clientY - startY) > MAX_TAP_MOVE_PX) return;
+
+      // iOS でキーボード収納によるレイアウト移動に click が吸われるのを防ぎ、確実に 1 回だけ発火
+      if (e.cancelable) e.preventDefault();
+      dispatching = true;
+      lastHandledBtn = btn;
+      lastHandledUntil = performance.now() + 450;
+      try {
+        btn.click();
+      } finally {
+        dispatching = false;
+      }
+    },
+    { passive: false }
+  );
+
+  // touchend で即時発火した直後にブラウザ由来の重複 click が届いた場合は抑止
+  dom.sheetContent.addEventListener(
+    'click',
+    (e) => {
+      if (dispatching) return;
+      const btn = e.target.closest(SAVE_BTN_SELECTOR);
+      if (
+        btn &&
+        btn === lastHandledBtn &&
+        performance.now() < lastHandledUntil
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
 }
 
 function setupBottomSheetGestures() {
@@ -10859,11 +11104,11 @@ function setupBottomSheetGestures() {
       if (categoryReorderState.dragging) return;
       if (e.touches.length !== 1) return;
       const fromHandle = Boolean(e.target.closest('#sheet-handle-area'));
-      // テキスト入力・カラーピッカー・スワイプ行アクション・並び替えハンドル・下部日付バー操作中の誤爆を防止
+      // テキスト入力・カラーピッカー・スワイプ行アクション・並び替えハンドル・下部保存バー操作中の誤爆を防止
       if (
         !fromHandle &&
         e.target.closest(
-          'input, textarea, select, .swipe-row__actions, [data-drag-handle], .sheet-dock'
+          'input, textarea, select, .swipe-row__actions, [data-drag-handle], .sheet-dock, .sheet-footer'
         )
       ) {
         return;
@@ -10883,6 +11128,7 @@ function setupBottomSheetGestures() {
         sheetPagerState.active?.mode === 'dragging'
       ) {
         dragging = false;
+        dom.sheetPanel.classList.remove('is-dragging');
         dom.sheetPanel.style.transform = '';
         dom.sheetPanel.style.transition = '';
         return;
@@ -10900,12 +11146,20 @@ function setupBottomSheetGestures() {
         }
         cancelCategoryReorderPending();
         lockedAxis = 'y';
+        if (state.sheetSettleTimer) {
+          clearTimeout(state.sheetSettleTimer);
+          state.sheetSettleTimer = null;
+        }
+        dom.sheetPanel.classList.remove('is-settled');
+        dom.sheetPanel.classList.add('is-dragging');
         dom.sheetPanel.style.transition = 'none';
       }
       if (dy < 0) {
         dragging = false;
+        dom.sheetPanel.classList.remove('is-dragging');
         dom.sheetPanel.style.transform = '';
         dom.sheetPanel.style.transition = '';
+        scheduleSheetSettle();
         return;
       }
       if (dy > 6) {
@@ -10927,11 +11181,14 @@ function setupBottomSheetGestures() {
     const elapsed = Math.max(1, Date.now() - startTime);
     const velocity = dy / elapsed;
 
+    dom.sheetPanel.classList.remove('is-dragging');
     dom.sheetPanel.style.transition = '';
     if (dy > 95 || (dy > 40 && velocity > 0.5)) {
       closeBottomSheet();
     } else {
+      dom.sheetPanel.classList.add('is-animating');
       dom.sheetPanel.style.transform = '';
+      scheduleSheetSettle();
     }
   };
 

@@ -3410,7 +3410,8 @@ body.is-cat-reordering {
 .sheet-panel {
   width: 100%;
   max-width: var(--max-width);
-  max-height: 92dvh;
+  max-height: 92vh;
+  max-height: 92svh;
   background: #FFFFFF;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   box-shadow: var(--shadow-sheet);
@@ -3418,12 +3419,17 @@ body.is-cat-reordering {
   flex-direction: column;
   transform: translateY(100%);
   transition: transform 270ms var(--ease-ios);
+}
+
+.sheet-panel.is-animating,
+.sheet-panel.is-dragging {
   will-change: transform;
 }
 
-/* 新規追加シート：全タブで統一された固定高さ */
+/* 新規追加シート：全タブで統一された固定高さ（svhでキーボード開閉時の高さブレを防止） */
 .sheet-panel--add {
-  height: min(88dvh, 720px);
+  height: min(88vh, 720px);
+  height: min(88svh, 720px);
 }
 
 .sheet-panel--add .sheet-content {
@@ -3436,6 +3442,11 @@ body.is-cat-reordering {
 
 .sheet-overlay.is-open .sheet-panel {
   transform: translateY(0);
+}
+
+/* 展開完了後はtransformを解除し、旧iOS WebKitのsticky/fixed当たり判定ズレを防止 */
+.sheet-overlay.is-open .sheet-panel.is-settled {
+  transform: none;
 }
 
 .sheet-handle-area {
@@ -3674,6 +3685,7 @@ body.is-cat-reordering {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  touch-action: manipulation;
 }
 
 .sheet-dock__date-row {
@@ -4273,6 +4285,7 @@ body.is-cat-reordering {
   padding: 12px 0 calc(18px + env(safe-area-inset-bottom));
   margin-top: 4px;
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0) 0%, #FFFFFF 22%, #FFFFFF 100%);
+  touch-action: manipulation;
 }
 
 #tx-amount-error {
