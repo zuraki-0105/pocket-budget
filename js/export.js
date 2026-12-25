@@ -504,6 +504,12 @@ export function validateBackupJson(jsonText) {
       ) {
         return { ok: false, error: `${label}のpreviousCategoryIdが不正です。` };
       }
+      if (
+        tpl.order !== undefined &&
+        (typeof tpl.order !== 'number' || !Number.isFinite(tpl.order))
+      ) {
+        return { ok: false, error: `${label}の表示順（order）が数値ではありません。` };
+      }
 
       tplIdSet.add(tpl.id);
       const cleanTpl = {
@@ -516,6 +522,9 @@ export function validateBackupJson(jsonText) {
         createdAt: tpl.createdAt,
         updatedAt: tpl.updatedAt,
       };
+      if (tpl.order !== undefined) {
+        cleanTpl.order = tpl.order;
+      }
       if (tpl.deletedAt !== undefined) {
         cleanTpl.deletedAt = tpl.deletedAt;
       }

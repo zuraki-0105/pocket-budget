@@ -336,6 +336,20 @@ export async function putTemplate(template) {
 }
 
 /**
+ * 複数定型明細の順序等を単一トランザクションで一括更新
+ */
+export async function putTemplatesBatch(templates) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TEMPLATES, 'readwrite');
+  const store = tx.objectStore(STORE_TEMPLATES);
+  for (const tpl of templates) {
+    store.put(tpl);
+  }
+  await transactionToPromise(tx);
+  notifyDataMutated();
+}
+
+/**
  * 定型明細を完全削除
  */
 export async function removeTemplate(id) {

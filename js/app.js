@@ -27,6 +27,7 @@ import {
   putCategory,
   putRecurringRule,
   putTemplate,
+  putTemplatesBatch,
   putTransaction,
   removeRecurringRule,
   removeTemplate,
@@ -117,11 +118,12 @@ const CHANGELOG_ENTRIES = [
     version: '2.4.0',
     date: '2026-12-25',
     tag: '最新',
-    title: '固定費の毎月自動登録・金額の簡易電卓・お気に入りカテゴリ活用を追加',
+    title: '固定費・定型統合管理、金額電卓、お気に入り活用、タブ内右スワイプ戻りを追加',
     items: [
-      '固定費・定期収支ルール（毎月1日〜30日・末日）を新設し、計上日を迎えた起動時に自動で明細を登録（一時停止・今月分まとめて反映・左スワイプ削除＋5秒元に戻す・JSON/GitHubバックアップ対応）',
+      'フォルダ子画面・設定サブ画面（カテゴリ管理・固定費/定型・バックアップ・ゴミ箱・ガイド・履歴）で、戻るボタン以外に画面の右スライドで前の画面へ戻れるよう対応',
+      '設定の「固定費・定型管理」に固定費（毎月自動登録）と定型明細を統合し、定型の三本線長押しドラッグ並び替え・並び替え基準（手動／登録／金額）と昇順降順トグルを実装',
       'すべての金額入力欄に簡易電卓（＋・−・×・÷・＝・クリア）を追加し、レシート合算や割り勘をその場で計算してそのまま保存できるよう対応',
-      'お気に入り登録したカテゴリを収支入力時に「★優先（先頭表示）」「★のみ（絞り込み）」で素早く選択できるよう改修し、月別フィルターにも★表示を追加',
+      'お気に入り登録したカテゴリを収支入力時に「★先頭」「★のみ」で素早く選択できるよう改修し、月別フィルターにも★表示を追加',
     ],
   },
   {
@@ -303,6 +305,25 @@ const COLOR_PALETTE_ROWS = [
 const CUSTOM_FOLDER_YEARS_KEY = 'kakeibo_custom_folder_years';
 const CAT_FAV_PIN_TOP_KEY = 'kakeibo_cat_fav_pin_top';
 const CAT_FAV_ONLY_KEY = 'kakeibo_cat_fav_only';
+const TEMPLATE_SORT_BY_KEY = 'kakeibo_template_sort_by';
+const TEMPLATE_SORT_DIR_KEY = 'kakeibo_template_sort_dir';
+
+function loadStringPref(key, allowed, defaultValue) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw && allowed.includes(raw) ? raw : defaultValue;
+  } catch {
+    return defaultValue;
+  }
+}
+
+function saveStringPref(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    // ストレージ制限時は無音スキップ
+  }
+}
 
 function loadBoolPref(key, defaultValue) {
   try {
@@ -375,6 +396,9 @@ const state = {
   annualChartType: 'expense',
   annualSelectedCategoryId: null,
   categoryManageType: 'expense',
+  recurringManageTab: 'recurring',
+  templateSortBy: loadStringPref(TEMPLATE_SORT_BY_KEY, ['custom', 'date', 'amount'], 'custom'),
+  templateSortDir: loadStringPref(TEMPLATE_SORT_DIR_KEY, ['asc', 'desc'], 'asc'),
   favCatPinTop: loadBoolPref(CAT_FAV_PIN_TOP_KEY, true),
   favCatOnly: loadBoolPref(CAT_FAV_ONLY_KEY, false),
   trashTab: 'transactions',
@@ -505,9 +529,9 @@ function syncDerivedLists() {
     .filter((t) => Boolean(t.deletedAt))
     .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
 
-  state.templates = state.allTemplates
-    .filter((t) => !t.deletedAt)
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  state.templates = sortTemplatesBase(
+    state.allTemplates.filter((t) => !t.deletedAt)
+  );
   state.trashedTemplates = state.allTemplates
     .filter((t) => Boolean(t.deletedAt))
     .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
@@ -517,6 +541,56 @@ function syncDerivedLists() {
     if (a.dayOfMonth !== b.dayOfMonth) return a.dayOfMonth - b.dayOfMonth;
     if (a.type !== b.type) return a.type === 'expense' ? -1 : 1;
     return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+}
+
+function sortTemplatesBase(list) {
+  return [...list].sort((a, b) => {
+    const aHas = typeof a.order === 'number' && Number.isFinite(a.order);
+    const bHas = typeof b.order === 'number' && Number.isFinite(b.order);
+    if (aHas && bHas && a.order !== b.order) return a.order - b.order;
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+}
+
+function getNextTemplateTopOrder() {
+  const ordered = state.templates.filter(
+    (t) => typeof t.order === 'number' && Number.isFinite(t.order)
+  );
+  if (!ordered.length) return 1;
+  return Math.min(...ordered.map((t) => t.order)) - 1;
+}
+
+/**
+ * 現在のソート基準（手動／登録／金額）と昇順・降順に従って定型明細一覧を返す
+ */
+function getSortedTemplates() {
+  const base = state.templates;
+  const sortBy = state.templateSortBy;
+  const sortDir = state.templateSortDir;
+
+  if (sortBy === 'custom') {
+    return sortDir === 'desc' ? [...base].reverse() : [...base];
+  }
+
+  const baseIdx = new Map(base.map((t, i) => [t.id, i]));
+  return [...base].sort((a, b) => {
+    if (sortBy === 'amount') {
+      // 明細一覧と同一ルール（降順＝支出大→支出小→収入小→収入大）
+      const aVal = a.type === 'expense' ? a.amount : -a.amount;
+      const bVal = b.type === 'expense' ? b.amount : -b.amount;
+      const diff = sortDir === 'desc' ? bVal - aVal : aVal - bVal;
+      if (diff !== 0) return diff;
+      return (baseIdx.get(a.id) ?? 0) - (baseIdx.get(b.id) ?? 0);
+    }
+    // 登録順（date）
+    const cmp =
+      sortDir === 'desc'
+        ? (b.createdAt || 0) - (a.createdAt || 0)
+        : (a.createdAt || 0) - (b.createdAt || 0);
+    if (cmp !== 0) return cmp;
+    return (baseIdx.get(a.id) ?? 0) - (baseIdx.get(b.id) ?? 0);
   });
 }
 
@@ -1640,7 +1714,7 @@ function getSwipeRowParts(row) {
     actions: row.querySelector('.swipe-row__actions'),
     secondaryBtn: row.querySelector('[data-swipe-action="secondary"]'),
     primaryBtn: row.querySelector('[data-swipe-action="primary"]'),
-    dragHandle: row.querySelector('.cat-drag-handle'),
+    dragHandle: row.querySelector('.cat-drag-handle, .drag-handle'),
   };
 }
 
@@ -1879,7 +1953,8 @@ function setupSwipeRowGestures() {
         if (e.target.closest('.swipe-row__actions')) return;
         const t = e.touches[0];
         const scope = row.getAttribute('data-swipe-scope');
-        const rightEdgeGuard = scope === 'category' ? 4 : SWIPE_EDGE_GUARD_PX;
+        const rightEdgeGuard =
+          scope === 'category' || scope === 'template' ? 4 : SWIPE_EDGE_GUARD_PX;
         if (
           container === dom.main &&
           (t.clientX <= SWIPE_EDGE_GUARD_PX ||
@@ -2026,8 +2101,12 @@ async function handleSwipeRowAction(scope, id, action) {
   if (scope === 'template') {
     if (action === 'secondary') {
       const tpl = state.templates.find((t) => t.id === id);
-      if (tpl && state.sheet?.mode === 'transaction') {
-        openTemplateFormInSheet(tpl);
+      if (tpl) {
+        if (state.sheet?.mode === 'transaction') {
+          openTemplateFormInSheet(tpl);
+        } else {
+          openTemplateSheet(tpl);
+        }
       }
     } else if (action === 'primary') {
       await handleSwipeDeleteTemplate(id);
@@ -2172,6 +2251,7 @@ async function handleRegisterTemplateFromHistory(txId) {
     categoryId,
     name: (tx.name || '').trim(),
     memo: (tx.memo || '').trim(),
+    order: getNextTemplateTopOrder(),
     createdAt: now,
     updatedAt: now,
   };
@@ -2282,6 +2362,7 @@ async function handleSwipeDeleteTemplate(tplId) {
   const snapshot = state.allTemplates;
   const now = Date.now();
   const sheetScrollTop = dom.sheetContent.scrollTop;
+  const pageScrollY = window.scrollY;
 
   state.allTemplates = state.allTemplates.map((t) =>
     t.id === tplId ? { ...t, deletedAt: now, updatedAt: now } : t
@@ -2290,6 +2371,9 @@ async function handleSwipeDeleteTemplate(tplId) {
   if (state.sheet?.mode === 'transaction') {
     renderTransactionSheetContent();
     dom.sheetContent.scrollTop = sheetScrollTop;
+  } else if (state.route?.view === 'recurring') {
+    renderRecurringView();
+    window.scrollTo(0, pageScrollY);
   }
 
   showToast('定型をゴミ箱へ移動しました', 'info', 5000, {
@@ -2306,6 +2390,9 @@ async function handleSwipeDeleteTemplate(tplId) {
     if (state.sheet?.mode === 'transaction') {
       renderTransactionSheetContent();
       dom.sheetContent.scrollTop = sheetScrollTop;
+    } else if (state.route?.view === 'recurring') {
+      renderRecurringView();
+      window.scrollTo(0, pageScrollY);
     }
     showToast('ゴミ箱への移動に失敗しました。', 'error');
   }
@@ -2313,8 +2400,20 @@ async function handleSwipeDeleteTemplate(tplId) {
 
 async function handleUndoTrashTemplate(tplId) {
   const sheetScrollTop = dom.sheetContent.scrollTop;
+  const pageScrollY = window.scrollY;
   const snapshot = state.allTemplates;
   const target = state.allTemplates.find((t) => t.id === tplId);
+  const rerenderAfterTemplateRestore = () => {
+    if (state.sheet?.mode === 'transaction') {
+      renderTransactionSheetContent();
+      dom.sheetContent.scrollTop = sheetScrollTop;
+    } else if (state.route?.view === 'trash') {
+      renderTrashView();
+    } else if (state.route?.view === 'recurring') {
+      renderRecurringView();
+      window.scrollTo(0, pageScrollY);
+    }
+  };
   if (target) {
     const fallbackId = SYSTEM_CATEGORY_IDS[target.type];
     const validCat = state.categories.find(
@@ -2328,34 +2427,19 @@ async function handleUndoTrashTemplate(tplId) {
       return next;
     });
     syncDerivedLists();
-    if (state.sheet?.mode === 'transaction') {
-      renderTransactionSheetContent();
-      dom.sheetContent.scrollTop = sheetScrollTop;
-    } else if (state.route?.view === 'trash') {
-      renderTrashView();
-    }
+    rerenderAfterTemplateRestore();
   }
   showToast('定型を元に戻しました', 'success', 2000);
 
   try {
     await restoreTemplateFromTrash(tplId);
     await reloadMemoryState();
-    if (state.sheet?.mode === 'transaction') {
-      renderTransactionSheetContent();
-      dom.sheetContent.scrollTop = sheetScrollTop;
-    } else if (state.route?.view === 'trash') {
-      renderTrashView();
-    }
+    rerenderAfterTemplateRestore();
   } catch (err) {
     console.error(err);
     state.allTemplates = snapshot;
     syncDerivedLists();
-    if (state.sheet?.mode === 'transaction') {
-      renderTransactionSheetContent();
-      dom.sheetContent.scrollTop = sheetScrollTop;
-    } else if (state.route?.view === 'trash') {
-      renderTrashView();
-    }
+    rerenderAfterTemplateRestore();
     showToast('元に戻せませんでした。', 'error');
   }
 }
@@ -2386,6 +2470,7 @@ const pageTransition = {
 
 const swipeGesture = {
   mode: 'idle', // idle | pending | dragging | ignored
+  isBackSwipe: false,
   startX: 0,
   startY: 0,
   offset: 0,
@@ -2407,9 +2492,36 @@ function canAnimatePageSlides() {
 function getViewportWidth() {
   return document.documentElement.clientWidth || window.innerWidth;
 }
+function getTabBackHash(route = state.route) {
+  if (!route) return null;
+  if (route.view === 'folderYear') return '#/folders';
+  const settingsSubViews = new Set([
+    'categories',
+    'recurring',
+    'backup',
+    'trash',
+    'guide',
+    'changelog',
+  ]);
+  if (settingsSubViews.has(route.view)) return '#/settings';
+  return null;
+}
+function isBackSwipeableView() {
+  return Boolean(getTabBackHash(state.route));
+}
 function isSwipeableView() {
   const view = state.route?.view;
-  return view === 'month' || view === 'annual';
+  return view === 'month' || view === 'annual' || isBackSwipeableView();
+}
+function hasScrollableHorizontalAncestor(el) {
+  let node = el;
+  while (node && node !== dom.main && node !== document.body) {
+    if (node.scrollWidth > node.clientWidth + 2 && node.scrollLeft > 0) {
+      return true;
+    }
+    node = node.parentElement;
+  }
+  return false;
 }
 
 function ensureTransitionLayer() {
@@ -2605,6 +2717,10 @@ function rubberBand(dx, width) {
 function getSwipeNeighborHash(direction) {
   const route = state.route;
   if (!route) return null;
+  if (direction === 'prev') {
+    const backHash = getTabBackHash(route);
+    if (backHash) return backHash;
+  }
   if (route.view === 'month') {
     const ym = direction === 'prev'
       ? getPrevYearMonth(route.year, route.month)
@@ -2624,19 +2740,29 @@ function ensureSwipeNeighbor(direction) {
   if (route) {
     el = captureRoutePreviewSnapshot(route);
     el.style.visibility = 'hidden';
-    pageTransition.layer.appendChild(el);
+    if (swipeGesture.isBackSwipe && swipeGesture.current) {
+      // 右スライド戻りでは前の画面を背面に配置（iOS ネイティブパララックス）
+      pageTransition.layer.insertBefore(el, swipeGesture.current);
+    } else {
+      pageTransition.layer.appendChild(el);
+    }
   }
   swipeGesture.neighbors[direction] = el;
   swipeGesture.neighborHashes[direction] = route ? hash : null;
   return el;
 }
 
-function beginSwipeDrag() {
+function beginSwipeDrag({ isBackSwipe = false } = {}) {
   closeOpenSwipeRow({ immediate: true });
+  cancelCategoryReorderPending();
   finishActiveTransition();
   const layer = ensureTransitionLayer();
   layer.replaceChildren();
+  swipeGesture.isBackSwipe = isBackSwipe;
   swipeGesture.current = captureCurrentPageSnapshot();
+  if (isBackSwipe) {
+    swipeGesture.current.classList.add('page-snapshot--front');
+  }
   swipeGesture.neighbors = { prev: undefined, next: undefined };
   swipeGesture.neighborHashes = { prev: null, next: null };
   layer.appendChild(swipeGesture.current);
@@ -2645,6 +2771,22 @@ function beginSwipeDrag() {
 }
 function updateSwipeDrag(dx) {
   const W = getViewportWidth();
+  if (swipeGesture.isBackSwipe) {
+    const offset = Math.max(0, Math.min(W, dx));
+    const progress = W > 0 ? offset / W : 0;
+    const neighbor =
+      swipeGesture.neighbors.prev || (offset > 0 ? ensureSwipeNeighbor('prev') : null);
+    swipeGesture.offset = offset;
+    setSnapshotX(swipeGesture.current, offset);
+    if (neighbor) {
+      neighbor.style.visibility = '';
+      setSnapshotX(neighbor, -W * PUSH_PARALLAX_RATIO * (1 - progress));
+      const shade = neighbor.querySelector('.page-snapshot__shade');
+      if (shade) shade.style.opacity = String(Math.max(0, Math.min(1, 1 - progress)));
+    }
+    return;
+  }
+
   const direction = dx < 0 ? 'next' : 'prev';
   const neighbor = dx === 0 ? null : ensureSwipeNeighbor(direction);
   const offset = neighbor ? Math.max(-W, Math.min(W, dx)) : rubberBand(dx, W);
@@ -2689,16 +2831,18 @@ function endSwipeDrag({ cancelled }) {
   const W = getViewportWidth();
   const offset = swipeGesture.offset;
   const velocity = computeSwipeVelocity();
-  const direction = offset < 0 ? 'next' : 'prev';
+  const isBackSwipe = swipeGesture.isBackSwipe;
+  const direction = isBackSwipe ? 'prev' : offset < 0 ? 'next' : 'prev';
   const neighbor = offset !== 0 ? swipeGesture.neighbors[direction] : null;
   const hash = neighbor ? swipeGesture.neighborHashes[direction] : null;
   const fast = Math.abs(velocity) >= SWIPE_FLICK_VELOCITY;
   const sameDirFlick = fast && Math.sign(velocity) === Math.sign(offset);
   const oppositeFlick = fast && Math.sign(velocity) === -Math.sign(offset);
   const commit = !cancelled && !!hash && !oppositeFlick
-    && (Math.abs(offset) >= W * SWIPE_COMMIT_RATIO || sameDirFlick);
+    && (Math.abs(offset) >= W * SWIPE_COMMIT_RATIO || (sameDirFlick && Math.abs(offset) > 20));
 
   swipeGesture.mode = 'idle';
+  swipeGesture.isBackSwipe = false;
   swipeGesture.suppressClickTarget = swipeGesture.target;
   swipeGesture.suppressClickUntil = performance.now() + 500;
   ['prev', 'next'].forEach((dir) => {
@@ -2709,17 +2853,28 @@ function endSwipeDrag({ cancelled }) {
   resetSwipeDragRefs();
 
   if (commit) {
-    setPendingSwipe({ hash, direction, current, neighbor, offset, velocity });
-    navigateTo(hash); // hashchange → handleHashChange → completeSwipeTransition
+    setPendingSwipe({ hash, direction, current, neighbor, offset, velocity, isBackSwipe });
+    navigateTo(hash);
     return;
   }
   const specs = [{ el: current, from: offset, to: 0 }];
   if (neighbor) {
-    specs.push({
-      el: neighbor,
-      from: direction === 'prev' ? offset - W : offset + W,
-      to: direction === 'prev' ? -W : W,
-    });
+    if (isBackSwipe) {
+      const progress = W > 0 ? offset / W : 0;
+      specs.push({
+        el: neighbor,
+        from: -W * PUSH_PARALLAX_RATIO * (1 - progress),
+        to: -W * PUSH_PARALLAX_RATIO,
+        shadeFrom: Math.max(0, Math.min(1, 1 - progress)),
+        shadeTo: 1,
+      });
+    } else {
+      specs.push({
+        el: neighbor,
+        from: direction === 'prev' ? offset - W : offset + W,
+        to: direction === 'prev' ? -W : W,
+      });
+    }
   }
   runSnapshotAnimations(specs, computeSettleDuration(Math.abs(offset), velocity), clearTransitionLayer);
 }
@@ -2746,7 +2901,25 @@ function consumePendingSwipe(hash) {
 }
 function completeSwipeTransition(pending) {
   const W = getViewportWidth();
-  const { current, neighbor, offset, velocity, direction } = pending;
+  const { current, neighbor, offset, velocity, direction, isBackSwipe } = pending;
+  if (isBackSwipe) {
+    const progress = W > 0 ? offset / W : 0;
+    runSnapshotAnimations(
+      [
+        {
+          el: neighbor,
+          from: -W * PUSH_PARALLAX_RATIO * (1 - progress),
+          to: 0,
+          shadeFrom: Math.max(0, Math.min(1, 1 - progress)),
+          shadeTo: 0,
+        },
+        { el: current, from: offset, to: W },
+      ],
+      computeSettleDuration(W - Math.abs(offset), velocity),
+      clearTransitionLayer
+    );
+    return;
+  }
   runSnapshotAnimations(
     [
       { el: current, from: offset, to: direction === 'next' ? -W : W },
@@ -2764,13 +2937,31 @@ function setupPageSwipeGesture() {
       return;
     }
     swipeGesture.mode = 'idle';
+    swipeGesture.isBackSwipe = false;
     if (!isSwipeableView()) return;
+    if (categoryReorderState.dragging) return;
     if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden) return;
     if (e.touches.length !== 1 || pageTransition.pendingSwipe) return;
+
+    const backMode = isBackSwipeableView();
+    if (backMode && e.target.closest('input, textarea, select, .ios-switch')) {
+      return;
+    }
+
     const touch = e.touches[0];
-    if (touch.clientX <= SWIPE_EDGE_GUARD_PX || touch.clientX >= window.innerWidth - SWIPE_EDGE_GUARD_PX) return;
+    if (backMode) {
+      // 同一タブ内の右スライド戻り：左端の極端な縁（8px）のみ避け、画面のどこからでも右スライド可能
+      if (touch.clientX <= 8) return;
+    } else if (
+      touch.clientX <= SWIPE_EDGE_GUARD_PX ||
+      touch.clientX >= window.innerWidth - SWIPE_EDGE_GUARD_PX
+    ) {
+      return;
+    }
+
     finishActiveTransition(); // アニメーション中でも次のスワイプを受け付ける
     swipeGesture.mode = 'pending';
+    swipeGesture.isBackSwipe = backMode;
     swipeGesture.startX = touch.clientX;
     swipeGesture.startY = touch.clientY;
     swipeGesture.offset = 0;
@@ -2780,6 +2971,11 @@ function setupPageSwipeGesture() {
   };
   const onTouchMove = (e) => {
     if (swipeGesture.mode !== 'pending' && swipeGesture.mode !== 'dragging') return;
+    if (categoryReorderState.dragging) {
+      if (swipeGesture.mode === 'dragging') abortSwipeDrag();
+      else swipeGesture.mode = 'ignored';
+      return;
+    }
     if (e.touches.length !== 1) {
       if (swipeGesture.mode === 'dragging') endSwipeDrag({ cancelled: true });
       else swipeGesture.mode = 'ignored';
@@ -2794,7 +2990,17 @@ function setupPageSwipeGesture() {
         swipeGesture.mode = 'ignored'; // 縦スクロールとして扱う
         return;
       }
-      // 明細行上での左スワイプ／開いている行の右スワイプは個別行スワイプを優先
+      // 同一タブ内戻りは右方向のみ許可（左スワイプは個別行スワイプや横スクロールへ譲る）
+      if (swipeGesture.isBackSwipe && dx <= 0) {
+        swipeGesture.mode = 'ignored';
+        return;
+      }
+      // 横スクロール可能な要素（ガイドもくじチップ等）が左へ戻せる状態ならそちらを優先
+      if (swipeGesture.isBackSwipe && hasScrollableHorizontalAncestor(swipeGesture.target)) {
+        swipeGesture.mode = 'ignored';
+        return;
+      }
+      // 個別行上の左スワイプ／開いている行の右スワイプは個別行スワイプを優先
       const rowEl = swipeGesture.target?.closest?.('.swipe-row');
       if (
         swipeRowState.active?.mode === 'dragging' ||
@@ -2803,7 +3009,7 @@ function setupPageSwipeGesture() {
         swipeGesture.mode = 'ignored';
         return;
       }
-      beginSwipeDrag();
+      beginSwipeDrag({ isBackSwipe: swipeGesture.isBackSwipe });
     }
     e.preventDefault();
     recordSwipeSample(touch.clientX);
@@ -3517,10 +3723,11 @@ function renderSettingsView() {
   }
 
   const enabledRecurringCount = state.recurringRules.filter((r) => r.enabled).length;
+  const tplActiveCount = state.templates.length;
   const recurringSubText =
-    state.recurringRules.length > 0
-      ? `有効 ${enabledRecurringCount}件 / 全${state.recurringRules.length}件・毎月自動登録`
-      : '家賃やサブスク・給与を毎月自動で登録';
+    state.recurringRules.length > 0 || tplActiveCount > 0
+      ? `固定費 ${enabledRecurringCount}件・定型 ${tplActiveCount}件`
+      : '固定費の自動登録・定型明細の管理';
 
   const trashedTxCount = state.trashedTransactions.length;
   const trashedCatCount = state.trashedCategories.length;
@@ -3570,8 +3777,12 @@ function renderSettingsView() {
             <span class="settings-row__icon settings-row__icon--teal">${renderUiIcon('repeat', 'settings-row__svg')}</span>
             <span class="settings-row__body">
               <span class="settings-row__label-row">
-                <span class="settings-row__label">固定費・定期収支</span>
-                ${enabledRecurringCount > 0 ? `<span class="badge-pill badge-pill--muted tabular-nums">${enabledRecurringCount}件</span>` : ''}
+                <span class="settings-row__label">固定費・定型管理</span>
+                ${
+                  enabledRecurringCount + tplActiveCount > 0
+                    ? `<span class="badge-pill badge-pill--muted tabular-nums">${enabledRecurringCount + tplActiveCount}件</span>`
+                    : ''
+                }
               </span>
               <span class="settings-row__sub tabular-nums">${escapeHtml(recurringSubText)}</span>
             </span>
@@ -5482,6 +5693,18 @@ function abortCategoryReorder() {
 }
 
 function setupCategoryDragReorder() {
+  const getScrollOffset = (scrollEl) => (scrollEl ? scrollEl.scrollTop : window.scrollY);
+  const scrollByOffset = (scrollEl, delta) => {
+    if (scrollEl) {
+      const before = scrollEl.scrollTop;
+      scrollEl.scrollTop += delta;
+      return scrollEl.scrollTop !== before;
+    }
+    const before = window.scrollY;
+    window.scrollBy(0, delta);
+    return window.scrollY !== before;
+  };
+
   const applyShiftForTarget = (d, nextTargetIdx) => {
     d.targetIdx = nextTargetIdx;
     const shiftPx = d.draggedHeight;
@@ -5501,7 +5724,7 @@ function setupCategoryDragReorder() {
     const d = categoryReorderState.dragging;
     if (!d) return;
     d.currentClientY = clientY;
-    const rawDy = (clientY - d.startY) + (window.scrollY - d.startScrollY);
+    const rawDy = (clientY - d.startY) + (getScrollOffset(d.scrollEl) - d.startScrollY);
     const draggedItem = d.items[d.draggedIdx];
     const firstItem = d.items[0];
     const lastItem = d.items[d.items.length - 1];
@@ -5535,20 +5758,21 @@ function setupCategoryDragReorder() {
   const tickAutoScroll = () => {
     const d = categoryReorderState.dragging;
     if (!d) return;
-    const topZone = 96;
-    const bottomZone = window.innerHeight - 104;
-    let delta = 0;
-    if (d.currentClientY < topZone) {
-      delta = -Math.ceil(((topZone - d.currentClientY) / topZone) * 10);
-    } else if (d.currentClientY > bottomZone) {
-      delta = Math.ceil(((d.currentClientY - bottomZone) / 104) * 10);
+    let topEdge = 96;
+    let bottomEdge = window.innerHeight - 104;
+    if (d.scrollEl) {
+      const sr = d.scrollEl.getBoundingClientRect();
+      topEdge = sr.top + 56;
+      bottomEdge = sr.bottom - 56;
     }
-    if (delta !== 0) {
-      const before = window.scrollY;
-      window.scrollBy(0, delta);
-      if (window.scrollY !== before) {
-        updateDragPosition(d.currentClientY);
-      }
+    let delta = 0;
+    if (d.currentClientY < topEdge) {
+      delta = -Math.ceil(((topEdge - d.currentClientY) / 56) * 10);
+    } else if (d.currentClientY > bottomEdge) {
+      delta = Math.ceil(((d.currentClientY - bottomEdge) / 56) * 10);
+    }
+    if (delta !== 0 && scrollByOffset(d.scrollEl, delta)) {
+      updateDragPosition(d.currentClientY);
     }
     d.autoScrollRaf = requestAnimationFrame(tickAutoScroll);
   };
@@ -5558,17 +5782,20 @@ function setupCategoryDragReorder() {
     if (!pending.row.isConnected || !pending.listEl.isConnected) return;
     if (pending.row.classList.contains('is-open') || pending.row.classList.contains('is-full-swipe')) return;
 
-    // 進行中のスワイプ待機を解除し、ドラッグ並び替えを優先
+    // 進行中のスワイプ・ページャー待機を解除し、ドラッグ並び替えを優先
     swipeRowState.active = null;
+    sheetPagerState.active = null;
     closeOpenSwipeRow({ immediate: true });
 
+    const scope = pending.scope;
     const rowEls = Array.from(
-      pending.listEl.querySelectorAll('.swipe-row[data-swipe-scope="category"]')
+      pending.listEl.querySelectorAll(`.swipe-row[data-swipe-scope="${scope}"]`)
     );
     const draggedIdx = rowEls.indexOf(pending.row);
     if (draggedIdx < 0 || rowEls.length < 2) return;
 
-    const scrollY = window.scrollY;
+    const scrollEl = pending.listEl.closest('.sheet-pager__pane') || null;
+    const scrollY = getScrollOffset(scrollEl);
     const items = rowEls.map((el) => {
       const r = el.getBoundingClientRect();
       return {
@@ -5582,7 +5809,9 @@ function setupCategoryDragReorder() {
     });
 
     const d = {
+      scope,
       listEl: pending.listEl,
+      scrollEl,
       items,
       draggedIdx,
       targetIdx: draggedIdx,
@@ -5645,21 +5874,28 @@ function setupCategoryDragReorder() {
         const orderedIds = d.items.map((it) => it.id);
         const [movedId] = orderedIds.splice(d.draggedIdx, 1);
         orderedIds.splice(d.targetIdx, 0, movedId);
-        handleReorderCategories(orderedIds);
+        if (d.scope === 'category') {
+          handleReorderCategories(orderedIds);
+        } else if (d.scope === 'template') {
+          handleReorderTemplates(orderedIds);
+        }
       }
     }, delay);
   };
 
   const startHold = (target, clientX, clientY, isMouse) => {
-    const handle = target.closest('[data-cat-drag-handle]');
+    const handle = target.closest('[data-cat-drag-handle], [data-drag-handle]');
     if (!handle) return;
-    const row = handle.closest('.swipe-row[data-swipe-scope="category"]');
-    const listEl = row?.closest('#cat-manage-list');
+    const row = handle.closest('.swipe-row');
+    const listEl = row?.closest('.reorderable-list');
     if (!row || !listEl) return;
+    const scope = listEl.getAttribute('data-reorder-scope');
+    if (!scope || row.getAttribute('data-swipe-scope') !== scope) return;
     if (row.classList.contains('is-open') || row.classList.contains('is-full-swipe')) return;
 
     cancelCategoryReorderPending();
     const pending = {
+      scope,
       handle,
       row,
       listEl,
@@ -5701,53 +5937,64 @@ function setupCategoryDragReorder() {
     }
   };
 
-  dom.main.addEventListener(
-    'touchstart',
-    (e) => {
-      categoryReorderState.lastTouchTime = Date.now();
-      if (e.touches.length !== 1) return;
-      const t = e.touches[0];
-      startHold(e.target, t.clientX, t.clientY, false);
-    },
-    { passive: true }
-  );
+  const bindReorderContainer = (container) => {
+    container.addEventListener(
+      'touchstart',
+      (e) => {
+        categoryReorderState.lastTouchTime = Date.now();
+        if (e.touches.length !== 1) return;
+        const t = e.touches[0];
+        startHold(e.target, t.clientX, t.clientY, false);
+      },
+      { passive: true }
+    );
 
-  dom.main.addEventListener(
-    'touchmove',
-    (e) => {
-      if (!categoryReorderState.pending && !categoryReorderState.dragging) return;
-      if (e.touches.length !== 1) {
+    container.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!categoryReorderState.pending && !categoryReorderState.dragging) return;
+        if (e.touches.length !== 1) {
+          handleEnd(false, true);
+          return;
+        }
+        const t = e.touches[0];
+        handleMove(t.clientX, t.clientY, e, false);
+      },
+      { passive: false }
+    );
+
+    container.addEventListener(
+      'touchend',
+      () => {
+        categoryReorderState.lastTouchTime = Date.now();
+        handleEnd(false, false);
+      },
+      { passive: true }
+    );
+
+    container.addEventListener(
+      'touchcancel',
+      () => {
         handleEnd(false, true);
-        return;
+      },
+      { passive: true }
+    );
+
+    container.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (Date.now() - categoryReorderState.lastTouchTime < 600) return;
+      startHold(e.target, e.clientX, e.clientY, true);
+    });
+
+    container.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('[data-cat-drag-handle], [data-drag-handle]')) {
+        e.preventDefault();
       }
-      const t = e.touches[0];
-      handleMove(t.clientX, t.clientY, e, false);
-    },
-    { passive: false }
-  );
+    });
+  };
 
-  dom.main.addEventListener(
-    'touchend',
-    () => {
-      categoryReorderState.lastTouchTime = Date.now();
-      handleEnd(false, false);
-    },
-    { passive: true }
-  );
-
-  dom.main.addEventListener(
-    'touchcancel',
-    () => {
-      handleEnd(false, true);
-    },
-    { passive: true }
-  );
-
-  dom.main.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    if (Date.now() - categoryReorderState.lastTouchTime < 600) return;
-    startHold(e.target, e.clientX, e.clientY, true);
-  });
+  bindReorderContainer(dom.main);
+  bindReorderContainer(dom.sheetContent);
 
   window.addEventListener('mousemove', (e) => {
     if (!categoryReorderState.pending && !categoryReorderState.dragging) return;
@@ -5756,12 +6003,6 @@ function setupCategoryDragReorder() {
 
   window.addEventListener('mouseup', () => {
     handleEnd(true, false);
-  });
-
-  dom.main.addEventListener('contextmenu', (e) => {
-    if (e.target.closest('[data-cat-drag-handle]')) {
-      e.preventDefault();
-    }
   });
 
   document.addEventListener(
@@ -5905,7 +6146,7 @@ function renderCategoriesView() {
         >収入カテゴリ</button>
       </div>
 
-      <div class="card card--list" id="cat-manage-list">
+      <div class="card card--list reorderable-list" id="cat-manage-list" data-reorder-scope="category">
         ${rowsHtml}
       </div>
 
@@ -6304,14 +6545,150 @@ function getPendingCurrentMonthRecurringCount() {
   }).length;
 }
 
+function renderTemplateSortControlsHtml() {
+  const sortBy = state.templateSortBy;
+  const sortDir = state.templateSortDir;
+  const sortDirLabel =
+    sortBy === 'custom'
+      ? sortDir === 'asc'
+        ? '手動順（昇順）'
+        : '手動順（逆順）'
+      : sortBy === 'date'
+        ? sortDir === 'desc'
+          ? '登録日：新しい順（降順）'
+          : '登録日：古い順（昇順）'
+        : sortDir === 'desc'
+          ? '金額：支出から順（降順）'
+          : '金額：収入から順（昇順）';
+
+  return `
+    <div class="tx-sort-controls" aria-label="定型の並び替え">
+      <div class="segmented segmented--xs" role="tablist" aria-label="並び替え基準">
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${sortBy === 'custom'}"
+          class="segmented__btn ${sortBy === 'custom' ? 'is-active' : ''}"
+          data-tpl-sort="custom"
+        >手動</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${sortBy === 'date'}"
+          class="segmented__btn ${sortBy === 'date' ? 'is-active' : ''}"
+          data-tpl-sort="date"
+        >登録</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${sortBy === 'amount'}"
+          class="segmented__btn ${sortBy === 'amount' ? 'is-active' : ''}"
+          data-tpl-sort="amount"
+        >金額</button>
+      </div>
+      <button
+        type="button"
+        class="sort-dir-btn"
+        data-tpl-sort-dir="toggle"
+        aria-label="${escapeHtml(sortDirLabel)}（タップで昇順・降順を切替）"
+        title="${escapeHtml(sortDirLabel)}"
+      >
+        ${renderUiIcon(sortDir === 'desc' ? 'arrowDown' : 'arrowUp', 'sort-dir-btn__svg')}
+      </button>
+    </div>
+  `;
+}
+
+function bindTemplateSortControls(scopeEl, onChange) {
+  scopeEl.querySelectorAll('[data-tpl-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSort = btn.getAttribute('data-tpl-sort');
+      if (nextSort === state.templateSortBy) {
+        state.templateSortDir = state.templateSortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        state.templateSortBy = nextSort;
+        state.templateSortDir = nextSort === 'custom' ? 'asc' : 'desc';
+      }
+      saveStringPref(TEMPLATE_SORT_BY_KEY, state.templateSortBy);
+      saveStringPref(TEMPLATE_SORT_DIR_KEY, state.templateSortDir);
+      onChange();
+    });
+  });
+
+  const dirBtn = scopeEl.querySelector('[data-tpl-sort-dir="toggle"]');
+  if (dirBtn) {
+    dirBtn.addEventListener('click', () => {
+      state.templateSortDir = state.templateSortDir === 'desc' ? 'asc' : 'desc';
+      saveStringPref(TEMPLATE_SORT_DIR_KEY, state.templateSortDir);
+      onChange();
+    });
+  }
+}
+
+async function handleReorderTemplates(orderedIds) {
+  const byId = new Map(state.templates.map((t) => [t.id, t]));
+  const updatedTemplates = [];
+  const now = Date.now();
+
+  for (const id of orderedIds) {
+    const tpl = byId.get(id);
+    if (tpl) {
+      updatedTemplates.push({ ...tpl, order: updatedTemplates.length + 1, updatedAt: now });
+      byId.delete(id);
+    }
+  }
+  for (const rest of byId.values()) {
+    updatedTemplates.push({ ...rest, order: updatedTemplates.length + 1, updatedAt: now });
+  }
+
+  // ドラッグ確定時は手動順（昇順）へ自動切替して見た目の並び順をそのまま保持
+  state.templateSortBy = 'custom';
+  state.templateSortDir = 'asc';
+  saveStringPref(TEMPLATE_SORT_BY_KEY, 'custom');
+  saveStringPref(TEMPLATE_SORT_DIR_KEY, 'asc');
+
+  const snapshot = state.allTemplates;
+  const pageScrollY = window.scrollY;
+  const sheetPane = dom.sheetContent.querySelector('[data-pager-pane="templates"]');
+  const paneScrollTop = sheetPane ? sheetPane.scrollTop : 0;
+
+  const updatedMap = new Map(updatedTemplates.map((t) => [t.id, t]));
+  state.allTemplates = state.allTemplates.map((t) => updatedMap.get(t.id) || t);
+  syncDerivedLists();
+
+  const rerenderTemplateViews = () => {
+    if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
+      renderAddSheetPane('templates', { preserveScroll: true });
+      const p = dom.sheetContent.querySelector('[data-pager-pane="templates"]');
+      if (p) p.scrollTop = paneScrollTop;
+    } else if (state.route?.view === 'recurring') {
+      renderRecurringView();
+      window.scrollTo(0, pageScrollY);
+    }
+  };
+  rerenderTemplateViews();
+
+  try {
+    await putTemplatesBatch(updatedTemplates);
+  } catch (err) {
+    console.error(err);
+    state.allTemplates = snapshot;
+    syncDerivedLists();
+    rerenderTemplateViews();
+    showToast('定型の並び替え保存に失敗しました。', 'error');
+  }
+}
+
 function renderRecurringView() {
+  const activeTab = state.recurringManageTab === 'templates' ? 'templates' : 'recurring';
+
   dom.header.innerHTML = `
     <div class="header-bar header-bar--sub">
       <button type="button" class="back-btn" id="rec-back-btn">
         ${renderUiIcon('chevronLeft', 'back-btn__svg')}
         <span>設定</span>
       </button>
-      <h1 class="header-title">固定費・定期収支</h1>
+      <h1 class="header-title">固定費・定型管理</h1>
       <button type="button" class="header-text-btn" id="rec-add-btn">＋ 追加</button>
     </div>
   `;
@@ -6320,11 +6697,174 @@ function renderRecurringView() {
     navigateTo('#/settings');
   });
   document.getElementById('rec-add-btn').addEventListener('click', () => {
-    openRecurringSheet(null);
+    if (activeTab === 'templates') openTemplateSheet(null);
+    else openRecurringSheet(null);
   });
 
   const today = getTodayParts();
   const catMap = getCategoryMap();
+
+  const tabsHtml = `
+    <div class="segmented segmented--full" role="tablist" aria-label="固定費・定型の切替">
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${activeTab === 'recurring'}"
+        class="segmented__btn ${activeTab === 'recurring' ? 'is-active' : ''}"
+        data-rec-manage-tab="recurring"
+      >固定費 (${state.recurringRules.length})</button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${activeTab === 'templates'}"
+        class="segmented__btn ${activeTab === 'templates' ? 'is-active' : ''}"
+        data-rec-manage-tab="templates"
+      >定型 (${state.templates.length})</button>
+    </div>
+  `;
+
+  if (activeTab === 'templates') {
+    const sortedTpls = getSortedTemplates();
+    const tplListHtml = sortedTpls.length
+      ? `
+        <div class="tpl-sort-row">
+          <span class="tpl-sort-row__count tabular-nums">全 ${sortedTpls.length}件</span>
+          ${renderTemplateSortControlsHtml()}
+        </div>
+        <div
+          class="card card--list reorderable-list"
+          id="tpl-manage-list"
+          data-reorder-scope="template"
+        >
+          ${sortedTpls
+            .map((tpl) => {
+              const cat =
+                catMap.get(tpl.categoryId) ||
+                catMap.get(SYSTEM_CATEGORY_IDS[tpl.type]);
+              const color = cat ? cat.color : '#64748B';
+              const iconId = cat ? cat.iconId : 'tag';
+              const catName = cat ? cat.name : '未分類';
+              const displayTitle = formatTransactionDisplayTitle(catName, tpl.name);
+              const amountClass = tpl.type === 'income' ? 'is-income' : 'is-expense';
+              const amountPrefix = tpl.type === 'income' ? '+' : '-';
+
+              return `
+                <div
+                  class="swipe-row swipe-row--template"
+                  data-swipe-scope="template"
+                  data-swipe-id="${escapeHtml(tpl.id)}"
+                >
+                  <div class="swipe-row__actions" aria-hidden="true">
+                    <button
+                      type="button"
+                      class="swipe-row__btn swipe-row__btn--template"
+                      data-swipe-action="secondary"
+                      aria-label="定型を編集"
+                    >
+                      ${renderUiIcon('edit', 'swipe-row__icon')}
+                      <span class="swipe-row__label">編集</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="swipe-row__btn swipe-row__btn--trash"
+                      data-swipe-action="primary"
+                      aria-label="ゴミ箱へ移動"
+                    >
+                      ${renderUiIcon('trash', 'swipe-row__icon')}
+                      <span class="swipe-row__label">ゴミ箱</span>
+                    </button>
+                  </div>
+                  <div class="swipe-row__content">
+                    <div class="tpl-manage-row">
+                      <button
+                        type="button"
+                        class="tpl-manage-row__main"
+                        data-tpl-manage-edit="${escapeHtml(tpl.id)}"
+                        aria-label="${escapeHtml(displayTitle)}を編集"
+                      >
+                        <span
+                          class="cat-badge"
+                          style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
+                        >
+                          ${renderCategoryIcon(iconId, 'cat-badge__svg')}
+                        </span>
+                        <span class="tx-row__body">
+                          <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                          ${
+                            tpl.memo
+                              ? `<span class="tx-row__memo">${escapeHtml(tpl.memo)}</span>`
+                              : ''
+                          }
+                        </span>
+                        <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="drag-handle"
+                        data-drag-handle="${escapeHtml(tpl.id)}"
+                        aria-label="${escapeHtml(displayTitle)}を長押しして並び替え"
+                      >
+                        ${renderUiIcon('grip', 'drag-handle__svg')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : `
+        <div class="card empty-state-card">
+          <p class="empty-state-card__text">
+            よく使う収支を定型明細として登録しておくと、収支追加の「定型」タブから素早く入力できます。
+          </p>
+          <button type="button" class="btn btn--primary empty-state-card__btn" id="empty-add-tpl-manage-btn">
+            ＋ 定型を追加する
+          </button>
+        </div>
+      `;
+
+    dom.main.innerHTML = `
+      <div class="page-container">
+        ${tabsHtml}
+        ${tplListHtml}
+        <p class="settings-help settings-help--page">
+          行をタップで編集、右端の三本線を長押しで並び替えできます（並び順は収支追加画面の「定型」タブにも反映されます）。左スワイプで編集・ゴミ箱移動ができます。
+        </p>
+      </div>
+    `;
+
+    dom.main.querySelectorAll('[data-rec-manage-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.getAttribute('data-rec-manage-tab');
+        if (next !== state.recurringManageTab) {
+          closeOpenSwipeRow({ immediate: true });
+          abortCategoryReorder();
+          state.recurringManageTab = next;
+          renderRecurringView();
+        }
+      });
+    });
+
+    bindTemplateSortControls(dom.main, () => renderRecurringView());
+
+    const emptyAddTplBtn = document.getElementById('empty-add-tpl-manage-btn');
+    if (emptyAddTplBtn) {
+      emptyAddTplBtn.addEventListener('click', () => openTemplateSheet(null));
+    }
+
+    dom.main.querySelectorAll('[data-tpl-manage-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tpl = state.templates.find(
+          (t) => t.id === btn.getAttribute('data-tpl-manage-edit')
+        );
+        if (tpl) openTemplateSheet(tpl);
+      });
+    });
+    return;
+  }
+
   const enabledRules = state.recurringRules.filter((r) => r.enabled);
   const monthlyExpense = enabledRules
     .filter((r) => r.type === 'expense')
@@ -6446,6 +6986,8 @@ function renderRecurringView() {
 
   dom.main.innerHTML = `
     <div class="page-container">
+      ${tabsHtml}
+
       <section class="card summary-card" aria-label="毎月の固定収支サマリー">
         <div class="summary-card__balance-row">
           <span class="summary-card__label">毎月の固定収支差（有効 ${enabledRules.length}件）</span>
@@ -6484,6 +7026,18 @@ function renderRecurringView() {
       </p>
     </div>
   `;
+
+  dom.main.querySelectorAll('[data-rec-manage-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-rec-manage-tab');
+      if (next !== state.recurringManageTab) {
+        closeOpenSwipeRow({ immediate: true });
+        abortCategoryReorder();
+        state.recurringManageTab = next;
+        renderRecurringView();
+      }
+    });
+  });
 
   const emptyAddBtn = document.getElementById('empty-add-rec-btn');
   if (emptyAddBtn) {
@@ -6526,6 +7080,229 @@ function renderRecurringView() {
       const id = input.getAttribute('data-rec-toggle');
       handleToggleRecurringEnabled(id, input.checked);
     });
+  });
+}
+
+/* --- 定型明細の新規追加・編集ボトムシート（設定の固定費・定型管理から起動） --- */
+function openTemplateSheet(existingTemplate = null) {
+  closeOpenSwipeRow({ immediate: true });
+  const isEdit = Boolean(existingTemplate);
+  const type = isEdit ? existingTemplate.type : 'expense';
+  const defaultCats = getDisplayCategoriesForPicker(type);
+  const validCat =
+    isEdit &&
+    state.categories.some((c) => c.id === existingTemplate.categoryId && c.type === type)
+      ? existingTemplate.categoryId
+      : defaultCats[0]?.id || SYSTEM_CATEGORY_IDS[type];
+
+  const form = {
+    isEdit,
+    id: isEdit ? existingTemplate.id : null,
+    createdAt: isEdit ? existingTemplate.createdAt : null,
+    order: isEdit ? existingTemplate.order : undefined,
+    type,
+    amountRaw: isEdit ? String(existingTemplate.amount) : '',
+    calcOpen: false,
+    categoryId: validCat,
+    name: isEdit ? existingTemplate.name || '' : '',
+    memo: isEdit ? existingTemplate.memo || '' : '',
+  };
+
+  state.sheet = { mode: 'template', form };
+  renderTemplateSheetContent();
+  openBottomSheet();
+
+  if (!isEdit) {
+    requestAnimationFrame(() => {
+      const amountEl = document.getElementById('tx-amount-input-tplsheet');
+      if (amountEl) amountEl.focus();
+    });
+  }
+}
+
+function renderTemplateSheetContent() {
+  if (!state.sheet || state.sheet.mode !== 'template') return;
+  const { form } = state.sheet;
+  const av = validateAmount(form.amountRaw);
+  const nv = validateTransactionName(form.name);
+  const mv = validateMemo(form.memo);
+  const canSave = av.valid && nv.valid && mv.valid;
+
+  dom.sheetContent.innerHTML = `
+    <div class="sheet-header">
+      <h2 id="sheet-title" class="sheet-title">${form.isEdit ? '定型を編集' : '定型を追加'}</h2>
+      <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="閉じる">
+        ${renderUiIcon('close', 'sheet-close-btn__svg')}
+      </button>
+    </div>
+
+    <form id="tpl-sheet-form" class="sheet-form" novalidate>
+      <div class="segmented segmented--full" role="tablist" aria-label="定型の収支種別">
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${form.type === 'expense'}"
+          class="segmented__btn segmented__btn--expense ${form.type === 'expense' ? 'is-active' : ''}"
+          data-tpl-sheet-type="expense"
+        >支出</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${form.type === 'income'}"
+          class="segmented__btn segmented__btn--income ${form.type === 'income' ? 'is-active' : ''}"
+          data-tpl-sheet-type="income"
+        >収入</button>
+      </div>
+
+      ${renderAmountFieldWithCalcHtml({
+        key: 'tplsheet',
+        type: form.type,
+        amountRaw: form.amountRaw,
+        calcOpen: Boolean(form.calcOpen),
+        showInitialError: Boolean(form.amountRaw),
+      })}
+
+      ${renderCategoryPickerSectionHtml({
+        key: 'tplsheet',
+        type: form.type,
+        selectedCategoryId: form.categoryId,
+        attrName: 'data-tpl-sheet-cat',
+        preserveSelected: form.isEdit,
+      })}
+
+      <div class="sheet-row-fields">
+        <div class="field-group">
+          <div class="field-label-row">
+            <label class="field-label" for="tpl-sheet-name-input">名前（任意）</label>
+            <span id="tpl-sheet-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
+          </div>
+          <input
+            type="text"
+            id="tpl-sheet-name-input"
+            class="text-input"
+            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+            placeholder="例：くら寿司、ランチ、定期代など"
+            value="${escapeHtml(form.name)}"
+          >
+          <p id="tpl-sheet-name-error" class="field-error">${escapeHtml(nv.error)}</p>
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label class="field-label" for="tpl-sheet-memo-input">メモ（任意）</label>
+            <span id="tpl-sheet-memo-count" class="char-count tabular-nums">${form.memo.length}/${MAX_MEMO_LENGTH}</span>
+          </div>
+          <input
+            type="text"
+            id="tpl-sheet-memo-input"
+            class="text-input"
+            maxlength="${MAX_MEMO_LENGTH}"
+            placeholder="例：外食、スーパーなど"
+            value="${escapeHtml(form.memo)}"
+          >
+          <p id="tpl-sheet-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
+        </div>
+      </div>
+
+      <div class="sheet-footer">
+        ${
+          form.isEdit
+            ? '<button type="button" class="btn btn--danger-outline" id="tpl-sheet-delete-btn">削除</button>'
+            : ''
+        }
+        <button type="submit" class="btn btn--primary btn--grow" id="tpl-sheet-save-btn" ${canSave ? '' : 'disabled'}>
+          ${form.isEdit ? '更新する' : '定型を登録'}
+        </button>
+      </div>
+    </form>
+  `;
+
+  document.getElementById('sheet-close-btn').addEventListener('click', () => {
+    closeBottomSheet();
+  });
+
+  const saveBtn = document.getElementById('tpl-sheet-save-btn');
+  const syncValidation = () => {
+    const curAv = validateAmount(form.amountRaw);
+    const curNv = validateTransactionName(form.name);
+    const curMv = validateMemo(form.memo);
+    const nameErrEl = document.getElementById('tpl-sheet-name-error');
+    if (nameErrEl) nameErrEl.textContent = curNv.error;
+    const memoErrEl = document.getElementById('tpl-sheet-memo-error');
+    if (memoErrEl) memoErrEl.textContent = curMv.error;
+    saveBtn.disabled = !(curAv.valid && curNv.valid && curMv.valid);
+  };
+
+  dom.sheetContent.querySelectorAll('[data-tpl-sheet-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextType = btn.getAttribute('data-tpl-sheet-type');
+      if (nextType === form.type) return;
+      form.type = nextType;
+      const nextCats = getDisplayCategoriesForPicker(nextType);
+      form.categoryId = nextCats[0]?.id || SYSTEM_CATEGORY_IDS[nextType];
+      renderTemplateSheetContent();
+    });
+  });
+
+  bindAmountFieldWithCalc(dom.sheetContent, {
+    key: 'tplsheet',
+    getValue: () => form.amountRaw,
+    setValue: (val) => {
+      form.amountRaw = val;
+    },
+    getCalcOpen: () => Boolean(form.calcOpen),
+    setCalcOpen: (open) => {
+      form.calcOpen = open;
+    },
+    onChange: syncValidation,
+  });
+
+  bindCategoryPickerSection(dom.sheetContent, {
+    key: 'tplsheet',
+    type: form.type,
+    attrName: 'data-tpl-sheet-cat',
+    preserveSelected: form.isEdit,
+    getSelectedId: () => form.categoryId,
+    onSelectId: (nextCatId) => {
+      form.categoryId = nextCatId;
+    },
+    onRerender: () => renderTemplateSheetContent(),
+  });
+
+  const nameInput = document.getElementById('tpl-sheet-name-input');
+  const nameCount = document.getElementById('tpl-sheet-name-count');
+  nameInput.addEventListener('input', () => {
+    form.name = nameInput.value;
+    nameCount.textContent = `${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}`;
+    syncValidation();
+  });
+
+  const memoInput = document.getElementById('tpl-sheet-memo-input');
+  const memoCount = document.getElementById('tpl-sheet-memo-count');
+  memoInput.addEventListener('input', () => {
+    form.memo = memoInput.value;
+    memoCount.textContent = `${form.memo.length}/${MAX_MEMO_LENGTH}`;
+    syncValidation();
+  });
+
+  const deleteBtn = document.getElementById('tpl-sheet-delete-btn');
+  if (deleteBtn) {
+    deleteBtn.addEventListener('click', async () => {
+      const confirmed = await showConfirmDialog({
+        title: 'ゴミ箱へ移動',
+        message: 'この定型明細をゴミ箱へ移動しますか？\n設定の「ゴミ箱」からいつでも復元できます。',
+        confirmLabel: 'ゴミ箱へ移動',
+        destructive: true,
+      });
+      if (!confirmed) return;
+      closeBottomSheet();
+      await handleSwipeDeleteTemplate(form.id);
+    });
+  }
+
+  document.getElementById('tpl-sheet-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleSaveTemplate(form);
   });
 }
 
@@ -7416,6 +8193,7 @@ function openTemplateFormInSheet(existingTemplate = null) {
     isEdit,
     id: isEdit ? existingTemplate.id : null,
     createdAt: isEdit ? existingTemplate.createdAt : null,
+    order: isEdit ? existingTemplate.order : undefined,
     type,
     amountRaw: isEdit ? String(existingTemplate.amount) : '',
     calcOpen: false,
@@ -7612,6 +8390,7 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
   if (idx < 0) return;
 
   closeOpenSwipeRow({ immediate: true });
+  abortCategoryReorder();
   sheet.tab = nextTab;
 
   const track = document.getElementById('sheet-pager-track');
@@ -8001,10 +8780,17 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
         syncAddSheetFooter();
       });
     } else {
-      const listHtml = state.templates.length
+      const sortedTpls = getSortedTemplates();
+      const listHtml = sortedTpls.length
         ? `
-          <div class="card card--list sheet-picker-list">
-            ${state.templates
+          <div class="sheet-tpl-sort-bar">
+            ${renderTemplateSortControlsHtml()}
+          </div>
+          <div
+            class="card card--list sheet-picker-list reorderable-list"
+            data-reorder-scope="template"
+          >
+            ${sortedTpls
               .map((tpl) => {
                 const cat =
                   catMap.get(tpl.categoryId) ||
@@ -8018,7 +8804,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
 
                 return `
                   <div
-                    class="swipe-row"
+                    class="swipe-row swipe-row--template"
                     data-swipe-scope="template"
                     data-swipe-id="${escapeHtml(tpl.id)}"
                   >
@@ -8043,27 +8829,37 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
                       </button>
                     </div>
                     <div class="swipe-row__content">
-                      <button
-                        type="button"
-                        class="tx-row sheet-pick-row"
-                        data-pick-template="${escapeHtml(tpl.id)}"
-                      >
-                        <span
-                          class="cat-badge"
-                          style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
+                      <div class="tpl-manage-row tpl-manage-row--sheet">
+                        <button
+                          type="button"
+                          class="tpl-manage-row__main sheet-pick-row"
+                          data-pick-template="${escapeHtml(tpl.id)}"
                         >
-                          ${renderCategoryIcon(iconId, 'cat-badge__svg')}
-                        </span>
-                        <span class="tx-row__body">
-                          <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
-                          ${
-                            tpl.memo
-                              ? `<span class="tx-row__memo">${escapeHtml(tpl.memo)}</span>`
-                              : ''
-                          }
-                        </span>
-                        <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>
-                      </button>
+                          <span
+                            class="cat-badge"
+                            style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
+                          >
+                            ${renderCategoryIcon(iconId, 'cat-badge__svg')}
+                          </span>
+                          <span class="tx-row__body">
+                            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                            ${
+                              tpl.memo
+                                ? `<span class="tx-row__memo">${escapeHtml(tpl.memo)}</span>`
+                                : ''
+                            }
+                          </span>
+                          <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="drag-handle"
+                          data-drag-handle="${escapeHtml(tpl.id)}"
+                          aria-label="${escapeHtml(displayTitle)}を長押しして並び替え"
+                        >
+                          ${renderUiIcon('grip', 'drag-handle__svg')}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 `;
@@ -8089,7 +8885,7 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
             <div class="sheet-tab-toolbar__btns">
               <button type="button" class="sheet-mini-btn" id="open-recurring-from-sheet-btn">
                 ${renderUiIcon('repeat', 'sheet-mini-btn__svg')}
-                <span>固定費</span>
+                <span>固定費・管理</span>
               </button>
               <button type="button" class="sheet-mini-btn sheet-mini-btn--primary" id="open-template-create-btn">
                 ${renderUiIcon('plus', 'sheet-mini-btn__svg')}
@@ -8101,10 +8897,15 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
         </div>
       `;
 
+      bindTemplateSortControls(paneEl, () => {
+        renderAddSheetPane('templates', { resetScroll: true });
+      });
+
       const openRecBtn = paneEl.querySelector('#open-recurring-from-sheet-btn');
       if (openRecBtn) {
         openRecBtn.addEventListener('click', () => {
           closeBottomSheet({ immediate: true });
+          state.recurringManageTab = 'recurring';
           navigateTo('#/settings/recurring');
         });
       }
@@ -8494,6 +9295,7 @@ function syncAddSheetFooter() {
 /* --- 新規追加シート：入力 / 定型 / 履歴 タブ間の左右スワイプページャー --- */
 function setupSheetPagerGestures() {
   const startPager = (target, clientX, clientY, isMouse) => {
+    if (categoryReorderState.dragging) return;
     const sheet = state.sheet;
     if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
     if (!target.closest('.sheet-pager, .sheet-mode-tabs')) return;
@@ -8518,6 +9320,10 @@ function setupSheetPagerGestures() {
   };
 
   const movePager = (clientX, clientY, ev) => {
+    if (categoryReorderState.dragging) {
+      sheetPagerState.active = null;
+      return;
+    }
     const a = sheetPagerState.active;
     if (!a || a.mode === 'ignored') return;
     const dx = clientX - a.startX;
@@ -8538,6 +9344,7 @@ function setupSheetPagerGestures() {
         a.mode = 'ignored';
         return;
       }
+      cancelCategoryReorderPending();
       closeOpenSwipeRow({ immediate: true });
       if (document.activeElement && dom.sheetContent.contains(document.activeElement)) {
         document.activeElement.blur();
@@ -8688,7 +9495,7 @@ async function handleSaveTemplate(tf) {
   );
   const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tf.type];
 
-  // 日付は保存しない（種別・金額・カテゴリ・名前・メモ）
+  // 日付は保存しない（種別・金額・カテゴリ・名前・メモ・並び順）
   const record = {
     id: tf.isEdit ? tf.id : generateId('tpl'),
     type: tf.type,
@@ -8696,6 +9503,10 @@ async function handleSaveTemplate(tf) {
     categoryId,
     name: nv.value,
     memo: mv.value,
+    order:
+      tf.isEdit && typeof tf.order === 'number' && Number.isFinite(tf.order)
+        ? tf.order
+        : getNextTemplateTopOrder(),
     createdAt: tf.isEdit && tf.createdAt ? tf.createdAt : now,
     updatedAt: now,
   };
@@ -8710,12 +9521,16 @@ async function handleSaveTemplate(tf) {
   }
   syncDerivedLists();
 
+  const fromStandaloneSheet = state.sheet?.mode === 'template';
   if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
     state.sheet.templateMode = 'list';
     state.sheet.templateForm = null;
     updateAddSheetTabCounts();
     renderAddSheetPane('templates', { resetScroll: true });
     syncAddSheetFooter();
+  } else if (fromStandaloneSheet) {
+    closeBottomSheet();
+    renderCurrentRoute('none');
   }
   showToast(tf.isEdit ? '定型を更新しました' : '定型を登録しました', 'success');
 
@@ -8729,6 +9544,8 @@ async function handleSaveTemplate(tf) {
       updateAddSheetTabCounts();
       renderAddSheetPane('templates', { preserveScroll: true });
       syncAddSheetFooter();
+    } else if (fromStandaloneSheet) {
+      renderCurrentRoute('none');
     }
     if (isQuotaExceededError(err)) {
       showQuotaErrorToast();
@@ -9043,6 +9860,7 @@ async function handleSaveTransaction(form) {
         categoryId,
         name: nv.value,
         memo: mv.value,
+        order: getNextTemplateTopOrder(),
         createdAt: now,
         updatedAt: now,
       }
@@ -9565,6 +10383,7 @@ function openBottomSheet() {
 
 function closeBottomSheet({ immediate = false } = {}) {
   closeOpenSwipeRow({ immediate: true });
+  abortCategoryReorder();
   sheetPagerState.active = null;
   if (state.sheetCloseTimer) {
     clearTimeout(state.sheetCloseTimer);
@@ -9618,12 +10437,15 @@ function setupBottomSheetGestures() {
   dom.sheetPanel.addEventListener(
     'touchstart',
     (e) => {
+      if (categoryReorderState.dragging) return;
       if (e.touches.length !== 1) return;
       const fromHandle = Boolean(e.target.closest('#sheet-handle-area'));
-      // テキスト入力・カラーピッカー・スワイプ行アクション・下部日付バー操作中の誤爆を防止
+      // テキスト入力・カラーピッカー・スワイプ行アクション・並び替えハンドル・下部日付バー操作中の誤爆を防止
       if (
         !fromHandle &&
-        e.target.closest('input, textarea, select, .swipe-row__actions, .sheet-dock')
+        e.target.closest(
+          'input, textarea, select, .swipe-row__actions, [data-drag-handle], .sheet-dock'
+        )
       ) {
         return;
       }
@@ -9637,6 +10459,7 @@ function setupBottomSheetGestures() {
     (e) => {
       if (!dragging) return;
       if (
+        categoryReorderState.dragging ||
         swipeRowState.active?.mode === 'dragging' ||
         sheetPagerState.active?.mode === 'dragging'
       ) {
@@ -9656,6 +10479,7 @@ function setupBottomSheetGestures() {
           dom.sheetPanel.style.transition = '';
           return;
         }
+        cancelCategoryReorderPending();
         lockedAxis = 'y';
         dom.sheetPanel.style.transition = 'none';
       }

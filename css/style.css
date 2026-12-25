@@ -2964,8 +2964,9 @@ body.is-swipe-view .app-header {
   border: 1px solid rgba(0, 0, 0, 0.12);
 }
 
-/* 右端の並び替え三本線ハンドル（長押しで並び替え・左スライド時は非表示） */
-.cat-drag-handle {
+/* 右端の並び替え三本線ハンドル（カテゴリ・定型共用：長押しで並び替え・左スライド時は非表示） */
+.cat-drag-handle,
+.drag-handle {
   width: 44px;
   height: 44px;
   flex-shrink: 0;
@@ -2982,54 +2983,59 @@ body.is-swipe-view .app-header {
   transition: opacity 150ms ease, color 120ms ease, background-color 120ms ease;
 }
 
-.cat-drag-handle:active {
+.cat-drag-handle:active,
+.drag-handle:active {
   color: var(--text-secondary);
   background: var(--bg-pressed);
 }
 
-.cat-drag-handle__svg {
+.cat-drag-handle__svg,
+.drag-handle__svg {
   width: 20px;
   height: 20px;
 }
 
-.swipe-row.is-dragging .cat-drag-handle {
+.swipe-row.is-dragging .cat-drag-handle,
+.swipe-row.is-dragging .drag-handle {
   transition: none;
 }
 
 .swipe-row.is-open:not(.is-dragging) .cat-drag-handle,
-.swipe-row.is-full-swipe .cat-drag-handle {
+.swipe-row.is-full-swipe .cat-drag-handle,
+.swipe-row.is-open:not(.is-dragging) .drag-handle,
+.swipe-row.is-full-swipe .drag-handle {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
 }
 
-/* 長押しドラッグ並び替え中の演出 */
+/* 長押しドラッグ並び替え中の演出（カテゴリ・定型共用） */
 body.is-cat-reordering {
   user-select: none;
   -webkit-user-select: none;
   overscroll-behavior: none;
 }
 
-#cat-manage-list.is-reordering {
+.reorderable-list.is-reordering {
   overflow: visible;
 }
 
-#cat-manage-list.is-reordering .swipe-row:first-child {
+.reorderable-list.is-reordering .swipe-row:first-child {
   border-top-left-radius: var(--radius-lg);
   border-top-right-radius: var(--radius-lg);
 }
 
-#cat-manage-list.is-reordering .swipe-row:last-child {
+.reorderable-list.is-reordering .swipe-row:last-child {
   border-bottom-left-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-lg);
 }
 
-#cat-manage-list.is-reordering .swipe-row {
+.reorderable-list.is-reordering .swipe-row {
   transition: transform 180ms var(--ease-ios);
   will-change: transform;
 }
 
-#cat-manage-list.is-reordering .swipe-row.is-reordering-item {
+.reorderable-list.is-reordering .swipe-row.is-reordering-item {
   position: relative;
   z-index: 20;
   overflow: visible;
@@ -3038,27 +3044,76 @@ body.is-cat-reordering {
   transition: box-shadow 150ms ease;
 }
 
-#cat-manage-list.is-reordering .swipe-row.is-reordering-item::before,
-#cat-manage-list.is-reordering .swipe-row.is-reordering-item + .swipe-row::before {
+.reorderable-list.is-reordering .swipe-row.is-reordering-item::before,
+.reorderable-list.is-reordering .swipe-row.is-reordering-item + .swipe-row::before {
   opacity: 0;
 }
 
-#cat-manage-list.is-reordering .swipe-row.is-reordering-item .swipe-row__content {
+.reorderable-list.is-reordering .swipe-row.is-reordering-item .swipe-row__content,
+.reorderable-list.is-reordering .swipe-row.is-reordering-item .cat-manage-row,
+.reorderable-list.is-reordering .swipe-row.is-reordering-item .tpl-manage-row {
   border-radius: 14px;
 }
 
-#cat-manage-list.is-reordering .swipe-row.is-reordering-item .cat-manage-row {
-  border-radius: 14px;
-}
-
-#cat-manage-list.is-reordering .swipe-row.is-reordering-item .cat-drag-handle {
+.reorderable-list.is-reordering .swipe-row.is-reordering-item .cat-drag-handle,
+.reorderable-list.is-reordering .swipe-row.is-reordering-item .drag-handle {
   color: var(--accent);
   cursor: grabbing;
 }
 
-#cat-manage-list.is-reordering .swipe-row.is-reordering-item.is-dropping {
+.reorderable-list.is-reordering .swipe-row.is-reordering-item.is-dropping {
   transition: transform 160ms var(--ease-ios), box-shadow 160ms ease;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+/* 定型管理リスト・ソートバー */
+.tpl-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.tpl-sort-row__count {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.sheet-tpl-sort-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.tpl-manage-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 12px;
+  min-height: 60px;
+  background: var(--bg-card);
+}
+
+.tpl-manage-row--sheet {
+  padding-left: 10px;
+}
+
+.tpl-manage-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 4px 4px 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  border-radius: 10px;
+  transition: background-color 110ms ease;
+}
+
+.tpl-manage-row__main:active {
+  background: var(--bg-pressed);
 }
 
 .mini-icon-btn {
