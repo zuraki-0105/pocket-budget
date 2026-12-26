@@ -124,129 +124,123 @@ const CHANGELOG_ENTRIES = [
     version: '2.5.0',
     date: '2026-12-27',
     tag: '最新',
-    title: '月別カレンダー表示、明細の名前検索、履歴の記録順、使い方ガイド刷新、ゴミ箱30日自動削除などを追加',
+    title: 'カレンダー表示・明細検索・ゴミ箱自動削除などを追加',
     items: [
-      '月別ページで「カレンダー」と「グラフ（円グラフ・カテゴリ別内訳）」をタブで切り替えられるよう対応（デフォルトはカレンダー、設定の「表示設定」から初期表示を選択可能）',
-      'カレンダー各日にその日の収入（緑）・支出（赤）合計を表示し、日付をタップすると下の明細一覧がその日の明細に絞り込まれ、そのまま右下の「＋」ボタンからその日付で記録を作成できるよう対応',
-      '月別ページの明細一覧に名前・カテゴリ・メモでのリアルタイム検索機能（「この月／全期間」切替・クリアボタン付き）を追加',
-      '収支追加シートの「履歴」タブに「記録順（端末に保存した順）」ソートを追加し、日付順／記録順と昇順・降順を切り替えられるよう対応',
-      '明細作成・編集画面などのカテゴリ選択でアイコンを長押しすると、入力中の内容を保持したままそのカテゴリを編集できるよう対応',
-      'ゴミ箱へ移動してから 30 日経過した明細・カテゴリ・定型明細を自動で完全削除するよう対応し、ゴミ箱画面に各アイテムの残り日数を表示',
-      '初回起動・初期化時のデフォルト支出カテゴリ構成（食費(自炊)・食費(外食)・住居・水道光熱・日用品・交際・美容・被服・通信・サブスクリプション・娯楽・交通費・医療・雑費・未分類）および色・アイコンを刷新',
-      '使い方ガイドを「操作方法」タブと「バックアップ」タブの 2 タブ構成へ全面刷新し、最新機能の操作方法に加え JSON・CSV・GitHub 自動バックアップの仕組み・トークン設定手順・複数端末共有フローを図解付きで案内',
+      '月別ページにカレンダー表示を追加（グラフとタブ切替）',
+      'カレンダーの日付タップで明細表示、長押しや＋でその日に記録',
+      '設定で今月画面の初期表示（カレンダー／グラフ）を選択可能に',
+      '明細の名前検索（この月／全期間）を追加',
+      '履歴タブに記録順の並び替えを追加',
+      'カテゴリ選択で長押しするとその場で編集可能に',
+      'ゴミ箱のアイテムを30日後に自動削除',
+      'デフォルトカテゴリを刷新',
+      '使い方ガイドを「操作方法」「バックアップ」の2タブに刷新',
     ],
   },
   {
     version: '2.4.3',
     date: '2026-12-27',
     tag: '',
-    title: '金額入力コンマ表示・入力欄一括クリア・トースト下フリック消去・データ容量表示を追加',
+    title: '入力まわりの細かな改善',
     items: [
-      '金額入力画面でも 3 桁区切りのコンマ（例：12,000）をリアルタイム表示するよう対応（簡易電卓式入力中も対応）',
-      '記録画面・フォルダ・年度まとめ・棒グラフ・固定費サマリーの「収支差」表記を「収支」へ統一',
-      '金額・名前・メモ・カテゴリ・GitHub 連携など文字／数値を入力する全ボックスの右端に「×」全消しボタンを追加',
-      '削除・ゴミ箱移動時の「元に戻す」トースト表示時間を 5 秒から 3 秒へ短縮し、下方向へのフリックで時間経過を待たずに消せるよう対応',
-      '設定画面「この端末のデータ」およびバックアップ画面「ローカルデータ情報」に保存データの容量を表示',
-      'iOS 環境で記録時の日付変更や入力シート展開直後に画面が拡大されたまま残る事象を防止',
+      '金額入力欄にコンマを表示',
+      '「収支差」の表記を「収支」に統一',
+      '入力欄に×（全消し）ボタンを追加',
+      '元に戻すトーストを3秒に短縮し、下フリックで消去可能に',
+      '端末データ・バックアップ画面にデータ容量を表示',
+      '記録後に画面が拡大されたままになる問題を修正',
     ],
   },
   {
     version: '2.4.2',
     date: '2026-12-26',
     tag: '',
-    title: '旧世代 iPhone（iPhone XR 等）での保存ボタン反応性・タップ安定性を改善',
+    title: '旧機種での保存ボタンの反応を改善',
     items: [
-      '入力シートの保存バーを DOM 差分更新へ改め、日付変更やフラグ切替の直後に「保存する」をタップしても反応を取りこぼさないよう改善',
-      'キーボード表示中に保存ボタンを押した際の 1 回目タップ空振りを防ぐタップ処理と、展開完了後の transform 解除・svh/vh 高さ安定化を導入（見た目は変更なし）',
-      '編集・定型・固定費・カテゴリ各シートの下部保存バーが下スワイプ閉じと競合しないよう調整',
+      'iPhone XR等で保存ボタンが反応しないことがある問題を改善',
+      'キーボード表示中の保存ボタンのタップ空振りを修正',
     ],
   },
   {
     version: '2.4.1',
     date: '2026-12-26',
     tag: '',
-    title: 'GitHub 未取得データの起動時ダウンロード通知とバージョン更新通知マークを追加',
+    title: 'GitHub未取得データとバージョン更新の通知を追加',
     items: [
-      'GitHub 連携時にアプリを開いた際、他端末などから更新されて未ダウンロードのデータがあれば確認ダイアログで通知し、その場でダウンロード・反映できるよう対応',
-      'アプリの新しい更新データが届いている場合や、アップデート後の未読バージョン履歴がある場合に、設定タブと設定画面の「バージョン履歴」に通知マークを表示するよう対応',
-      '設定画面の「サポート・情報」にこのアプリの URL 表示・コピー・共有機能を追加',
+      '起動時にGitHub上の未取得データがあればダウンロードを確認',
+      '新しいバージョンがあると設定のバージョン履歴に通知マークを表示',
+      '設定にアプリのURL表示・コピー・共有を追加',
     ],
   },
   {
     version: '2.4.0',
     date: '2026-12-25',
     tag: '',
-    title: '固定費・定型統合管理、金額電卓、お気に入り活用、タブ内右スワイプ戻りを追加',
+    title: '固定費・定型の統合、電卓、右スワイプ戻りを追加',
     items: [
-      'フォルダ子画面・設定サブ画面（カテゴリ管理・固定費/定型・バックアップ・ゴミ箱・ガイド・履歴）で、戻るボタン以外に画面の右スライドで前の画面へ戻れるよう対応',
-      '設定の「固定費・定型管理」に固定費（毎月自動登録）と定型明細を統合し、定型の三本線長押しドラッグ並び替え・並び替え基準（手動／登録／金額）と昇順降順トグルを実装',
-      'すべての金額入力欄に簡易電卓（＋・−・×・÷・＝・クリア）を追加し、レシート合算や割り勘をその場で計算してそのまま保存できるよう対応',
-      'お気に入り登録したカテゴリを収支入力時に「★先頭」「★のみ」で素早く選択できるよう改修し、月別フィルターにも★表示を追加',
+      'サブ画面で右スワイプによる戻るに対応',
+      '固定費と定型の管理を統合し、定型の並び替えに対応',
+      '金額入力に簡易電卓を追加',
+      'お気に入りカテゴリの先頭表示・絞り込みに対応',
     ],
   },
   {
     version: '2.3.1',
     date: '2026-12-24',
     tag: '',
-    title: '明細入力・履歴参照時にそのまま定型へ追加できる機能を追加',
+    title: '入力時に定型へ同時追加できる機能を追加',
     items: [
-      '収支の「入力」タブおよび「履歴」タブから参照して入力する際、「今回の入力を定型にも追加」を ON にして保存と同時に定型登録できるよう対応',
-      '既存明細の編集画面からも同じ操作で定型へ追加できるよう対応',
+      '入力・履歴・編集画面から保存と同時に定型へ追加可能に',
     ],
   },
   {
     version: '2.3.0',
     date: '2026-12-24',
     tag: '',
-    title: 'GitHub 非公開リポジトリへの自動バックアップ・復元連携を追加',
+    title: 'GitHub自動バックアップを追加',
     items: [
-      '設定の「バックアップ・CSV出力」に GitHub 自動バックアップ連携を追加し、同一の JSON ファイルへ自動で上書き保存できるよう対応',
-      '明細・カテゴリ・定型の変更時に自動でバックアップし、オフライン中の変更もオンライン復帰時に自動送信',
-      '公開（Public）リポジトリへの誤保存防止チェック、空データ上書き確認、GitHub からのワンタップ復元に対応',
+      'GitHub非公開リポジトリへ自動で上書きバックアップ',
+      'オフライン中の変更はオンライン復帰時に自動送信',
+      'GitHubからのワンタップ復元に対応',
     ],
   },
   {
     version: '2.2.0',
     date: '2026-12-23',
     tag: '',
-    title: 'スマホ画面端スワイプでの誤戻り防止に対応',
+    title: '画面端スワイプでの誤戻りを防止',
     items: [
-      'iPhone等の画面端スワイプによる意図しないブラウザ戻る／進むを抑止（アプリ内遷移で履歴を積まない方式へ変更）',
-      '横方向のブラウザ標準オーバースクロールを抑制し、スワイプ操作時の誤動作を軽減',
+      'iPhoneの画面端スワイプによる意図しない戻る／進むを抑止',
     ],
   },
   {
     version: '2.1.0',
     date: '2026-12-23',
     tag: '',
-    title: 'カテゴリ管理のスワイプ操作（お気に入り・削除）と長押し並び替えに対応',
+    title: 'カテゴリ管理のスワイプ操作と並び替えを追加',
     items: [
-      'カテゴリ管理の左スワイプでお気に入りスター（左側）・ゴミ箱（右側）を表示し、左へ振り切るとそのまま削除できる操作に対応（5秒間の元に戻すトースト付き）',
-      '各カテゴリ右端の三本線マークを長押しドラッグで直感的に並び替えできるよう刷新（左スワイプ時は三本線マークが非表示になり、代わりにスター・削除を表示）',
-      'お気に入りスターを付けたカテゴリに星マークを表示（カテゴリ管理・収支入力のカテゴリ選択・JSONバックアップ/復元に対応）',
+      '左スワイプでお気に入り・削除に対応（振り切りで削除）',
+      '三本線の長押しドラッグで並び替えに対応',
     ],
   },
   {
     version: '2.0.1',
     date: '2026-12-23',
     tag: '',
-    title: '明細に任意の名前を付けられる機能を追加',
+    title: '明細に名前を付けられる機能を追加',
     items: [
-      '明細や定型明細に任意の名前を付けられるようになり、一覧では「カテゴリ名-任意の名前」形式（例：食費-くら寿司）で表示（未入力時は従来通りカテゴリ名のみ）',
-      'メモは従来通り下段に表示し、定型・履歴からの入力、ゴミ箱、JSONバックアップ/復元、CSV出力にも対応',
+      '一覧で「カテゴリ-名前」形式で表示（例：食費-くら寿司）',
     ],
   },
   {
     version: '2.0.0',
     date: '2026-12-23',
     tag: '',
-    title: '明細の大型アップデート（スワイプ操作・並び替え/フィルター・定型/履歴入力）',
+    title: '明細のスワイプ操作・並び替え・定型/履歴入力を追加',
     items: [
-      '明細を右から左へスワイプすると「フラグ（オレンジ）」「ゴミ箱（赤）」が表示され、そのまま引き切って離すとゴミ箱へ移動（5秒間の元に戻すトースト付き）',
-      '明細一覧の並び替え（日付順／金額順・昇順降順トグル）およびフィルター（カテゴリ・フラグ・収入/支出）を追加',
-      '収支追加画面に「入力」「定型」「履歴」タブを新設し、高さを統一した左右スワイプ切替と同一画面での日付入力に対応',
-      '定型明細の新規登録・編集・削除に対応し、定型や履歴を選択してもタブ移動せずその場で金額・カテゴリ・メモを変更可能に',
-      '年度内の全履歴から入力、左スワイプで定型登録・履歴削除（5秒間の元に戻すトースト付き）に対応',
+      '左スワイプでフラグ・ゴミ箱に対応（振り切りで削除）',
+      '明細の並び替えとフィルターを追加',
+      '収支入力に「入力」「定型」「履歴」タブを追加',
     ],
   },
   {
@@ -373,6 +367,7 @@ const UNDO_TOAST_DURATION_MS = 3000;
 const TRASH_RETENTION_DAYS = 30;
 const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 const CAT_PICKER_HOLD_MS = 420;
+const CALENDAR_DATE_HOLD_MS = 420;
 
 let trashPurgeInFlight = false;
 
@@ -2206,7 +2201,148 @@ function renderMonthView(route) {
   if (activeMonthTab === 'calendar') {
     syncCalendarSelectedUi();
     dom.main.querySelectorAll('[data-cal-date]').forEach((cell) => {
-      cell.addEventListener('click', () => {
+      let holdTimer = null;
+      let holdStartX = 0;
+      let holdStartY = 0;
+      let holdTriggered = false;
+      let lastTouchAt = 0;
+
+      // 長押しでシートを開いた後、指／マウスを離した瞬間のゴーストクリックを 1 回だけ抑止
+      const armPostHoldClickGuard = () => {
+        const armClickBlock = (isTouchRelease) => {
+          let cleanupTimer = null;
+          const cleanup = () => {
+            if (cleanupTimer) {
+              clearTimeout(cleanupTimer);
+              cleanupTimer = null;
+            }
+            window.removeEventListener('click', blockClick, true);
+            window.removeEventListener('touchstart', cleanup, true);
+            window.removeEventListener('mousedown', cleanup, true);
+          };
+          const blockClick = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            cleanup();
+          };
+          window.addEventListener('click', blockClick, true);
+          window.addEventListener('touchstart', cleanup, true);
+          if (!isTouchRelease) {
+            window.addEventListener('mousedown', cleanup, true);
+          }
+          cleanupTimer = window.setTimeout(cleanup, 450);
+        };
+
+        const onRelease = (ev) => {
+          holdTriggered = false;
+          window.removeEventListener('touchend', onRelease, true);
+          window.removeEventListener('touchcancel', onRelease, true);
+          window.removeEventListener('mouseup', onRelease, true);
+          armClickBlock(ev.type !== 'mouseup');
+        };
+        window.addEventListener('touchend', onRelease, true);
+        window.addEventListener('touchcancel', onRelease, true);
+        window.addEventListener('mouseup', onRelease, true);
+      };
+
+      const clearHold = () => {
+        if (holdTimer) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        cell.classList.remove('is-holding');
+      };
+
+      const startHold = (x, y) => {
+        clearHold();
+        holdTriggered = false;
+        holdStartX = x;
+        holdStartY = y;
+        cell.classList.add('is-holding');
+        holdTimer = window.setTimeout(() => {
+          holdTimer = null;
+          cell.classList.remove('is-holding');
+          if (
+            !cell.isConnected ||
+            state.route?.view !== 'month' ||
+            !dom.sheetOverlay.hidden ||
+            swipeGesture.mode === 'dragging'
+          ) {
+            return;
+          }
+          const targetDate = cell.getAttribute('data-cal-date');
+          if (!targetDate) return;
+          holdTriggered = true;
+          armPostHoldClickGuard();
+          if (swipeGesture.mode === 'pending') {
+            swipeGesture.mode = 'ignored';
+          }
+          if (typeof navigator.vibrate === 'function') {
+            try { navigator.vibrate(14); } catch { /* ignore */ }
+          }
+          state.monthSelectedDate = targetDate;
+          if (state.monthSearchScope === 'all') {
+            state.monthSearchScope = 'month';
+            dom.main.querySelectorAll('[data-search-scope]').forEach((el) => {
+              const active = el.getAttribute('data-search-scope') === 'month';
+              el.classList.toggle('is-active', active);
+              el.setAttribute('aria-selected', String(active));
+            });
+          }
+          syncCalendarSelectedUi();
+          updateMonthTxListSection();
+          openTransactionSheet(null);
+        }, CALENDAR_DATE_HOLD_MS);
+      };
+
+      const checkMove = (x, y) => {
+        if (!holdTimer) return;
+        if (Math.hypot(x - holdStartX, y - holdStartY) > 10) {
+          clearHold();
+        }
+      };
+
+      cell.addEventListener(
+        'touchstart',
+        (e) => {
+          lastTouchAt = Date.now();
+          if (e.touches.length !== 1) {
+            clearHold();
+            return;
+          }
+          startHold(e.touches[0].clientX, e.touches[0].clientY);
+        },
+        { passive: true }
+      );
+      cell.addEventListener(
+        'touchmove',
+        (e) => {
+          if (!holdTimer || e.touches.length !== 1) return;
+          checkMove(e.touches[0].clientX, e.touches[0].clientY);
+        },
+        { passive: true }
+      );
+      cell.addEventListener('touchend', clearHold, { passive: true });
+      cell.addEventListener('touchcancel', clearHold, { passive: true });
+
+      cell.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || Date.now() - lastTouchAt < 600) return;
+        startHold(e.clientX, e.clientY);
+      });
+      cell.addEventListener('mousemove', (e) => checkMove(e.clientX, e.clientY));
+      cell.addEventListener('mouseup', clearHold);
+      cell.addEventListener('mouseleave', clearHold);
+      cell.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+      });
+
+      cell.addEventListener('click', (e) => {
+        if (holdTriggered) {
+          holdTriggered = false;
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         const clickedDate = cell.getAttribute('data-cal-date');
         state.monthSelectedDate =
           state.monthSelectedDate === clickedDate ? null : clickedDate;
@@ -5886,7 +6022,7 @@ function renderGuideView() {
           { id: 'guide-add', label: '記録する' },
           { id: 'guide-shortcuts', label: '定型・履歴・固定費' },
           { id: 'guide-list', label: '検索・スワイプ' },
-          { id: 'guide-charts', label: 'グラフ・年間' },
+          { id: 'guide-charts', label: 'カレンダー・年間' },
           { id: 'guide-category', label: 'カテゴリ' },
           { id: 'guide-trash', label: 'ゴミ箱' },
           { id: 'guide-nav', label: '画面操作' },
@@ -5907,7 +6043,7 @@ function renderGuideView() {
         >
       </figure>
       <p class="guide-card__text">
-        右下の <strong>＋</strong> ボタンから金額とカテゴリを選んで保存します。入力中の金額は <strong>3桁コンマ</strong> 付きで表示され、文字・数値入力欄の右端にある <strong>×</strong> で一括消去できます。
+        右下の <strong>＋</strong> ボタン（またはカレンダーの日付を <strong>長押し</strong>）から金額とカテゴリを選んで保存します。入力中の金額は <strong>3桁コンマ</strong> 付きで表示され、文字・数値入力欄の右端にある <strong>×</strong> で一括消去できます。
       </p>
       <div class="guide-feature-grid">
         <div class="guide-feature-pill">
@@ -6003,9 +6139,11 @@ function renderGuideView() {
     <!-- 4. カレンダー・グラフ・年度まとめ -->
     <article class="card guide-card" id="guide-charts">
       <h2 class="guide-card__title">カレンダー・グラフ・年度まとめ</h2>
-      <p class="guide-card__text">
-        月別ページでは <strong>「カレンダー」</strong> と <strong>「グラフ（円グラフ・カテゴリ別内訳）」</strong> をタブで切り替えられます。カレンダーの日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細をすぐ追加できます（初期表示は「設定 → 表示設定」で変更できます）。
-      </p>
+      <ul class="info-list">
+        <li><strong>カレンダー／グラフ切替:</strong> 月別ページ上部で「カレンダー」と「グラフ（円グラフ・カテゴリ別内訳）」を切り替えられます。初期表示は「設定 → 表示設定」で変更できます。</li>
+        <li><strong>日付タップで明細表示:</strong> カレンダーの日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細を追加できます。</li>
+        <li><strong>日付長押しですぐ記録:</strong> カレンダーの日付を長押しすると、その日付が自動で入力された記録画面が直接開きます。</li>
+      </ul>
       <figure class="guide-figure">
         <img
           src="./guide/step-month.png"

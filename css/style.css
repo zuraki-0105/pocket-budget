@@ -1381,12 +1381,21 @@ body.is-swipe-view .app-header {
   justify-content: flex-start;
   gap: 2px;
   text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   transition: background-color 110ms ease, border-color 110ms ease, transform 90ms var(--ease-ios);
 }
 
 .cal-cell:not(.cal-cell--empty):active {
   transform: scale(0.94);
   background: var(--bg-pressed);
+}
+
+.cal-cell.is-holding {
+  transform: scale(0.92);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .cal-cell--empty {
