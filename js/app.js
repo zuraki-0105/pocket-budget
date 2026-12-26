@@ -23,6 +23,7 @@ import {
   moveTemplateToTrash,
   moveTransactionToTrash,
   permanentlyDeleteCategory,
+  purgeExpiredTrashItems,
   putCategoriesBatch,
   putCategory,
   putRecurringRule,
@@ -80,6 +81,7 @@ import {
   evaluateAmountExpression,
   formatAmountInputDisplay,
   formatByteSize,
+  formatCalendarCompactAmount,
   formatCurrency,
   formatDateString,
   formatDateTimeLabel,
@@ -90,6 +92,7 @@ import {
   generateId,
   getAnnualAverageMeta,
   getContrastIconColor,
+  getDaysInMonth,
   getFiscalMonths,
   getFiscalYear,
   getNextYearMonth,
@@ -114,13 +117,29 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.4.3';
+const APP_VERSION = '2.5.0';
 
 const CHANGELOG_ENTRIES = [
   {
-    version: '2.4.3',
+    version: '2.5.0',
     date: '2026-12-27',
     tag: '最新',
+    title: '月別カレンダー表示、明細の名前検索、履歴の記録順、使い方ガイド刷新、ゴミ箱30日自動削除などを追加',
+    items: [
+      '月別ページで「カレンダー」と「グラフ（円グラフ・カテゴリ別内訳）」をタブで切り替えられるよう対応（デフォルトはカレンダー、設定の「表示設定」から初期表示を選択可能）',
+      'カレンダー各日にその日の収入（緑）・支出（赤）合計を表示し、日付をタップすると下の明細一覧がその日の明細に絞り込まれ、そのまま右下の「＋」ボタンからその日付で記録を作成できるよう対応',
+      '月別ページの明細一覧に名前・カテゴリ・メモでのリアルタイム検索機能（「この月／全期間」切替・クリアボタン付き）を追加',
+      '収支追加シートの「履歴」タブに「記録順（端末に保存した順）」ソートを追加し、日付順／記録順と昇順・降順を切り替えられるよう対応',
+      '明細作成・編集画面などのカテゴリ選択でアイコンを長押しすると、入力中の内容を保持したままそのカテゴリを編集できるよう対応',
+      'ゴミ箱へ移動してから 30 日経過した明細・カテゴリ・定型明細を自動で完全削除するよう対応し、ゴミ箱画面に各アイテムの残り日数を表示',
+      '初回起動・初期化時のデフォルト支出カテゴリ構成（食費(自炊)・食費(外食)・住居・水道光熱・日用品・交際・美容・被服・通信・サブスクリプション・娯楽・交通費・医療・雑費・未分類）および色・アイコンを刷新',
+      '使い方ガイドを「操作方法」タブと「バックアップ」タブの 2 タブ構成へ全面刷新し、最新機能の操作方法に加え JSON・CSV・GitHub 自動バックアップの仕組み・トークン設定手順・複数端末共有フローを図解付きで案内',
+    ],
+  },
+  {
+    version: '2.4.3',
+    date: '2026-12-27',
+    tag: '',
     title: '金額入力コンマ表示・入力欄一括クリア・トースト下フリック消去・データ容量表示を追加',
     items: [
       '金額入力画面でも 3 桁区切りのコンマ（例：12,000）をリアルタイム表示するよう対応（簡易電卓式入力中も対応）',
@@ -346,8 +365,55 @@ const CAT_FAV_PIN_TOP_KEY = 'kakeibo_cat_fav_pin_top';
 const CAT_FAV_ONLY_KEY = 'kakeibo_cat_fav_only';
 const TEMPLATE_SORT_BY_KEY = 'kakeibo_template_sort_by';
 const TEMPLATE_SORT_DIR_KEY = 'kakeibo_template_sort_dir';
+const HISTORY_SORT_BY_KEY = 'kakeibo_history_sort_by';
+const HISTORY_SORT_DIR_KEY = 'kakeibo_history_sort_dir';
+const MONTH_DEFAULT_VIEW_KEY = 'kakeibo_month_default_view';
 const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
 const UNDO_TOAST_DURATION_MS = 3000;
+const TRASH_RETENTION_DAYS = 30;
+const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const CAT_PICKER_HOLD_MS = 420;
+
+let trashPurgeInFlight = false;
+
+function formatTrashRemainingMeta(deletedAt) {
+  if (typeof deletedAt !== 'number' || !Number.isFinite(deletedAt)) {
+    return { text: `${TRASH_RETENTION_DAYS}日後に自動削除`, soon: false };
+  }
+  const remainingMs = deletedAt + TRASH_RETENTION_MS - Date.now();
+  if (remainingMs <= 0) {
+    return { text: 'まもなく自動削除', soon: true };
+  }
+  const dayMs = 24 * 60 * 60 * 1000;
+  const remainingDays = Math.ceil(remainingMs / dayMs);
+  if (remainingDays <= 1) {
+    return { text: '残り1日未満で自動削除', soon: true };
+  }
+  return {
+    text: `あと${remainingDays}日で自動削除`,
+    soon: remainingDays <= 3,
+  };
+}
+
+async function purgeExpiredTrashIfNeeded() {
+  if (trashPurgeInFlight) return 0;
+  trashPurgeInFlight = true;
+  try {
+    const res = await purgeExpiredTrashItems(TRASH_RETENTION_MS);
+    if (res.totalPurged > 0) {
+      await reloadMemoryState();
+      if (state.route && (state.route.view === 'trash' || state.route.view === 'settings' || state.route.view === 'backup')) {
+        renderCurrentRoute('none');
+      }
+    }
+    return res.totalPurged;
+  } catch (err) {
+    console.warn('[TrashAutoPurge]', err);
+    return 0;
+  } finally {
+    trashPurgeInFlight = false;
+  }
+}
 
 function getLocalDataByteSize() {
   try {
@@ -532,11 +598,16 @@ const state = {
   trashedTemplates: [],
   route: null,
   prevRoute: null,
+  monthDefaultView: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
+  monthMainTab: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
+  monthSelectedDate: null,
   monthChartType: 'expense',
   monthSelectedCategoryId: null,
   monthFilterType: 'all',
   monthFilterFlag: 'all',
   monthFilterCategoryId: 'all',
+  monthSearchQuery: '',
+  monthSearchScope: 'month',
   monthSortBy: 'date',
   monthSortDir: 'desc',
   annualBarMode: 'both',
@@ -547,6 +618,8 @@ const state = {
   recurringManageTab: 'recurring',
   templateSortBy: loadStringPref(TEMPLATE_SORT_BY_KEY, ['custom', 'date', 'amount'], 'custom'),
   templateSortDir: loadStringPref(TEMPLATE_SORT_DIR_KEY, ['asc', 'desc'], 'asc'),
+  historySortBy: loadStringPref(HISTORY_SORT_BY_KEY, ['date', 'created'], 'date'),
+  historySortDir: loadStringPref(HISTORY_SORT_DIR_KEY, ['desc', 'asc'], 'desc'),
   favCatPinTop: loadBoolPref(CAT_FAV_PIN_TOP_KEY, true),
   favCatOnly: loadBoolPref(CAT_FAV_ONLY_KEY, false),
   trashTab: 'transactions',
@@ -558,6 +631,7 @@ const state = {
   githubEditingConfig: false,
   githubTokenVisible: false,
   githubFormDraft: null,
+  guideTab: 'usage',
   changelogMajorTab: null,
   swRegistration: null,
   waitingWorker: null,
@@ -628,12 +702,16 @@ async function bootstrap() {
     return;
   }
 
+  // ゴミ箱へ移動後30日経過したアイテムを自動完全削除
+  await purgeExpiredTrashIfNeeded();
+
   // 固定費・定期収支の未登録分を自動反映
   await processDueRecurringRules({ showNotification: true });
 
-  // フォアグラウンド復帰時にも日付またぎの固定費自動登録を確認
+  // フォアグラウンド復帰時にも日付またぎの固定費自動登録・ゴミ箱期限切れ削除を確認
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      purgeExpiredTrashIfNeeded();
       processDueRecurringRules({ showNotification: true });
     }
   });
@@ -1098,6 +1176,7 @@ function handleHashChange() {
   }
   if (!prev || prev.view !== parsed.view || prev.yearMonth !== parsed.yearMonth) {
     state.monthSelectedCategoryId = null;
+    state.monthSelectedDate = null;
   }
   if (!prev || prev.view !== parsed.view || prev.fiscalYear !== parsed.fiscalYear) {
     state.annualSelectedMonth = null;
@@ -1366,61 +1445,6 @@ function renderMonthView(route) {
     }
   }
 
-  // 明細一覧向けフィルター適用
-  const filteredTxs = monthTxs.filter((tx) => {
-    if (state.monthFilterType !== 'all' && tx.type !== state.monthFilterType) {
-      return false;
-    }
-    if (state.monthFilterFlag === 'flagged' && !tx.flagged) {
-      return false;
-    }
-    if (state.monthFilterFlag === 'unflagged' && tx.flagged) {
-      return false;
-    }
-    if (
-      state.monthFilterCategoryId !== 'all' &&
-      tx.categoryId !== state.monthFilterCategoryId
-    ) {
-      return false;
-    }
-    return true;
-  });
-
-  // 明細一覧向け並び替え適用
-  const sortBy = state.monthSortBy;
-  const sortDir = state.monthSortDir;
-  const sortedTxs = [...filteredTxs].sort((a, b) => {
-    if (sortBy === 'amount') {
-      // 収入・支出をひとまとめ（デフォルト降順＝上から支出大→支出小→収入小→収入大）
-      const aVal = a.type === 'expense' ? a.amount : -a.amount;
-      const bVal = b.type === 'expense' ? b.amount : -b.amount;
-      const diff = sortDir === 'desc' ? bVal - aVal : aVal - bVal;
-      if (diff !== 0) return diff;
-      const dateTie =
-        sortDir === 'desc'
-          ? b.date.localeCompare(a.date)
-          : a.date.localeCompare(b.date);
-      if (dateTie !== 0) return dateTie;
-      return sortDir === 'desc'
-        ? b.createdAt - a.createdAt
-        : a.createdAt - b.createdAt;
-    }
-    // 日付順（デフォルト降順＝上から最新順）
-    const dateCmp =
-      sortDir === 'desc'
-        ? b.date.localeCompare(a.date)
-        : a.date.localeCompare(b.date);
-    if (dateCmp !== 0) return dateCmp;
-    return sortDir === 'desc'
-      ? b.createdAt - a.createdAt
-      : a.createdAt - b.createdAt;
-  });
-
-  const hasActiveFilter =
-    state.monthFilterType !== 'all' ||
-    state.monthFilterFlag !== 'all' ||
-    state.monthFilterCategoryId !== 'all';
-
   // カテゴリフィルター選択肢（種別フィルターに応じて絞り込み・お気に入りを★付き優先表示）
   const filterCatOptionsHtml = (() => {
     const opts = ['<option value="all">全カテゴリ</option>'];
@@ -1485,7 +1509,18 @@ function renderMonthView(route) {
     `
     : `<p class="subtle-empty-note">${chartType === 'expense' ? '支出' : '収入'}の記録はありません</p>`;
 
-  const renderMonthTxSwipeRow = (tx, { showDateSub = false } = {}) => {
+  const matchesSearch = (tx, terms) => {
+    if (!terms.length) return true;
+    const cat =
+      catMap.get(tx.categoryId) ||
+      catMap.get(SYSTEM_CATEGORY_IDS[tx.type]);
+    const catName = cat ? cat.name : '未分類';
+    const displayTitle = formatTransactionDisplayTitle(catName, tx.name);
+    const haystack = `${displayTitle} ${catName} ${tx.name || ''} ${tx.memo || ''}`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  };
+
+  const renderMonthTxSwipeRow = (tx, { showDateSub = false, showFullDate = false } = {}) => {
     const cat =
       catMap.get(tx.categoryId) ||
       catMap.get(SYSTEM_CATEGORY_IDS[tx.type]);
@@ -1497,7 +1532,8 @@ function renderMonthView(route) {
     const amountPrefix = tx.type === 'income' ? '+' : '-';
     const isFlagged = Boolean(tx.flagged);
     const subParts = [];
-    if (showDateSub) subParts.push(formatMonthDateLabel(tx.date));
+    if (showFullDate) subParts.push(tx.date.replace(/-/g, '/'));
+    else if (showDateSub) subParts.push(formatMonthDateLabel(tx.date));
     if (tx.memo) subParts.push(tx.memo);
     const subLine = subParts.join('・');
 
@@ -1561,53 +1597,301 @@ function renderMonthView(route) {
     `;
   };
 
-  let txListHtml = '';
-  if (monthTxs.length === 0) {
-    txListHtml = `
-      <div class="card empty-state-card">
-        <p class="empty-state-card__text">この月の記録はまだありません。<br>右下の＋ボタンから追加できます。</p>
-      </div>
-    `;
-  } else if (sortedTxs.length === 0) {
-    txListHtml = `
-      <div class="card empty-state-card">
-        <p class="empty-state-card__text">条件に一致する明細はありません。</p>
-        <button type="button" class="btn btn--secondary empty-state-card__btn" id="empty-reset-filter-btn">
-          フィルターを解除
-        </button>
-      </div>
-    `;
-  } else if (sortBy === 'amount') {
-    // 金額順は収入・支出ひとまとめの単一リストで表示（各行に日付も表示）
-    txListHtml = `
-      <div class="card card--list">
-        ${sortedTxs.map((tx) => renderMonthTxSwipeRow(tx, { showDateSub: true })).join('')}
-      </div>
-    `;
-  } else {
-    // 日付順は日付ごとにグループ化
-    const groupedDays = [];
-    let currentGroup = null;
-    for (const tx of sortedTxs) {
-      if (!currentGroup || currentGroup.date !== tx.date) {
-        currentGroup = { date: tx.date, items: [] };
-        groupedDays.push(currentGroup);
-      }
-      currentGroup.items.push(tx);
+  // 選択日の整合性確認（別月の日付が残っていればクリア）
+  if (state.monthSelectedDate && !state.monthSelectedDate.startsWith(yearMonth)) {
+    state.monthSelectedDate = null;
+  }
+
+  const activeMonthTab = state.monthMainTab === 'chart' ? 'chart' : 'calendar';
+
+  // カレンダー用：日別集計マップ（収入・支出・件数・フラグ有無）
+  const daySummaryMap = new Map();
+  for (const tx of monthTxs) {
+    let entry = daySummaryMap.get(tx.date);
+    if (!entry) {
+      entry = { income: 0, expense: 0, count: 0, hasFlag: false };
+      daySummaryMap.set(tx.date, entry);
     }
-    txListHtml = groupedDays
-      .map(
-        (group) => `
-        <div class="tx-day-group">
-          <h3 class="tx-day-header">${escapeHtml(formatMonthDateLabel(group.date))}</h3>
-          <div class="card card--list">
-            ${group.items.map((tx) => renderMonthTxSwipeRow(tx)).join('')}
+    if (tx.type === 'income') entry.income += tx.amount;
+    else entry.expense += tx.amount;
+    entry.count += 1;
+    if (tx.flagged) entry.hasFlag = true;
+  }
+
+  const buildCalendarCardHtml = () => {
+    const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+    const firstDow = new Date(year, month - 1, 1).getDay();
+    const daysInMonth = getDaysInMonth(year, month);
+    const trailingEmpty = (7 - ((firstDow + daysInMonth) % 7)) % 7;
+
+    const cells = [];
+    for (let i = 0; i < firstDow; i += 1) {
+      cells.push('<span class="cal-cell cal-cell--empty" aria-hidden="true"></span>');
+    }
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dateStr = formatDateString(year, month, day);
+      const dow = (firstDow + day - 1) % 7;
+      const ds = daySummaryMap.get(dateStr);
+      const isTodayCell = dateStr === today.dateStr;
+      const isSelectedCell = state.monthSelectedDate === dateStr;
+      const dowClass = dow === 0 ? 'is-sun' : dow === 6 ? 'is-sat' : '';
+      const incText = ds && ds.income > 0 ? formatCalendarCompactAmount(ds.income) : '';
+      const expText = ds && ds.expense > 0 ? formatCalendarCompactAmount(ds.expense) : '';
+      const ariaParts = [`${month}月${day}日`];
+      if (ds && ds.income > 0) ariaParts.push(`収入${formatCurrency(ds.income)}`);
+      if (ds && ds.expense > 0) ariaParts.push(`支出${formatCurrency(ds.expense)}`);
+      if (!ds) ariaParts.push('記録なし');
+
+      cells.push(`
+        <button
+          type="button"
+          class="cal-cell ${dowClass} ${isTodayCell ? 'is-today' : ''} ${isSelectedCell ? 'is-selected' : ''} ${ds ? 'has-records' : ''}"
+          data-cal-date="${escapeHtml(dateStr)}"
+          aria-pressed="${isSelectedCell}"
+          aria-label="${escapeHtml(ariaParts.join(' '))}"
+        >
+          <span class="cal-cell__day tabular-nums">${day}</span>
+          ${ds?.hasFlag ? '<span class="cal-cell__flag-dot" aria-hidden="true"></span>' : ''}
+          <span class="cal-cell__amounts tabular-nums">
+            ${expText ? `<span class="cal-cell__amt is-expense">${escapeHtml(expText)}</span>` : ''}
+            ${incText ? `<span class="cal-cell__amt is-income">${escapeHtml(incText)}</span>` : ''}
+          </span>
+        </button>
+      `);
+    }
+    for (let i = 0; i < trailingEmpty; i += 1) {
+      cells.push('<span class="cal-cell cal-cell--empty" aria-hidden="true"></span>');
+    }
+
+    return `
+      <section class="card cal-card" aria-label="月間カレンダー">
+        <div class="cal-weekdays" aria-hidden="true">
+          ${weekdays
+            .map(
+              (w, idx) =>
+                `<span class="cal-weekday ${idx === 0 ? 'is-sun' : idx === 6 ? 'is-sat' : ''}">${w}</span>`
+            )
+            .join('')}
+        </div>
+        <div class="cal-grid" role="grid" aria-label="${year}年${month}月のカレンダー">
+          ${cells.join('')}
+        </div>
+        <div id="cal-selected-bar" class="cal-selected-bar" ${state.monthSelectedDate ? '' : 'hidden'}></div>
+      </section>
+    `;
+  };
+
+  const renderCalendarSelectedBarHtml = () => {
+    const selDate = state.monthSelectedDate;
+    if (!selDate) return '';
+    const ds = daySummaryMap.get(selDate);
+    const label = formatMonthDateLabel(selDate);
+    const summaryParts = [];
+    if (ds && ds.income > 0) {
+      summaryParts.push(`<span class="is-income">+${formatCurrency(ds.income)}</span>`);
+    }
+    if (ds && ds.expense > 0) {
+      summaryParts.push(`<span class="is-expense">-${formatCurrency(ds.expense)}</span>`);
+    }
+    const totalsHtml = summaryParts.length
+      ? `<span class="cal-selected-bar__totals tabular-nums">${summaryParts.join(' / ')}</span>`
+      : '<span class="cal-selected-bar__totals">記録なし</span>';
+
+    return `
+      <div class="cal-selected-bar__info">
+        <span class="cal-selected-bar__date">${escapeHtml(label)}</span>
+        ${totalsHtml}
+      </div>
+      <button type="button" class="cal-selected-bar__clear" id="cal-clear-date-btn">全表示</button>
+    `;
+  };
+
+  const sortBy = state.monthSortBy;
+  const sortDir = state.monthSortDir;
+
+  const computeMonthTxListParts = () => {
+    const isAllScope = state.monthSearchScope === 'all';
+    const activeCalDate =
+      activeMonthTab === 'calendar' && !isAllScope ? state.monthSelectedDate : null;
+    const sourceTxs = isAllScope ? state.transactions : monthTxs;
+    const rawQuery = (state.monthSearchQuery || '').trim();
+    const searchTerms = rawQuery
+      ? rawQuery.toLowerCase().split(/[\s\u3000]+/).filter(Boolean)
+      : [];
+
+    const filteredTxs = sourceTxs.filter((tx) => {
+      if (activeCalDate && tx.date !== activeCalDate) {
+        return false;
+      }
+      if (state.monthFilterType !== 'all' && tx.type !== state.monthFilterType) {
+        return false;
+      }
+      if (state.monthFilterFlag === 'flagged' && !tx.flagged) {
+        return false;
+      }
+      if (state.monthFilterFlag === 'unflagged' && tx.flagged) {
+        return false;
+      }
+      if (
+        state.monthFilterCategoryId !== 'all' &&
+        tx.categoryId !== state.monthFilterCategoryId
+      ) {
+        return false;
+      }
+      if (!matchesSearch(tx, searchTerms)) {
+        return false;
+      }
+      return true;
+    });
+
+    const sortedTxs = [...filteredTxs].sort((a, b) => {
+      if (sortBy === 'amount') {
+        const aVal = a.type === 'expense' ? a.amount : -a.amount;
+        const bVal = b.type === 'expense' ? b.amount : -b.amount;
+        const diff = sortDir === 'desc' ? bVal - aVal : aVal - bVal;
+        if (diff !== 0) return diff;
+        const dateTie =
+          sortDir === 'desc'
+            ? b.date.localeCompare(a.date)
+            : a.date.localeCompare(b.date);
+        if (dateTie !== 0) return dateTie;
+        return sortDir === 'desc'
+          ? b.createdAt - a.createdAt
+          : a.createdAt - b.createdAt;
+      }
+      const dateCmp =
+        sortDir === 'desc'
+          ? b.date.localeCompare(a.date)
+          : a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      return sortDir === 'desc'
+        ? b.createdAt - a.createdAt
+        : a.createdAt - b.createdAt;
+    });
+
+    const hasOtherFilter =
+      state.monthFilterType !== 'all' ||
+      state.monthFilterFlag !== 'all' ||
+      state.monthFilterCategoryId !== 'all' ||
+      searchTerms.length > 0 ||
+      isAllScope;
+
+    const hasActiveFilter = hasOtherFilter || Boolean(activeCalDate);
+
+    let txListHtml = '';
+    if (activeCalDate && sortedTxs.length === 0 && !hasOtherFilter) {
+      txListHtml = `
+        <div class="card empty-state-card">
+          <p class="empty-state-card__text">${escapeHtml(formatMonthDateLabel(activeCalDate))} の記録はまだありません。</p>
+          <div class="empty-state-card__actions">
+            <button type="button" class="btn btn--primary empty-state-card__btn" id="empty-add-selected-date-btn">
+              ＋ この日に記録を追加
+            </button>
           </div>
         </div>
-      `
-      )
-      .join('');
-  }
+      `;
+    } else if (sourceTxs.length === 0) {
+      txListHtml = `
+        <div class="card empty-state-card">
+          <p class="empty-state-card__text">${
+            isAllScope
+              ? 'まだ記録がありません。<br>右下の＋ボタンから追加できます。'
+              : 'この月の記録はまだありません。<br>右下の＋ボタンから追加できます。'
+          }</p>
+        </div>
+      `;
+    } else if (sortedTxs.length === 0) {
+      const searchHint =
+        !isAllScope && searchTerms.length > 0
+          ? `<button type="button" class="btn btn--primary empty-state-card__btn" id="empty-search-all-btn">全期間から「${escapeHtml(rawQuery)}」を検索</button>`
+          : '';
+      txListHtml = `
+        <div class="card empty-state-card">
+          <p class="empty-state-card__text">条件に一致する明細はありません。</p>
+          <div class="empty-state-card__actions">
+            ${searchHint}
+            <button type="button" class="btn btn--secondary empty-state-card__btn" id="empty-reset-filter-btn">
+              条件を解除
+            </button>
+          </div>
+        </div>
+      `;
+    } else if (sortBy === 'amount' || activeCalDate) {
+      txListHtml = `
+        <div class="card card--list">
+          ${sortedTxs
+            .map((tx) =>
+              renderMonthTxSwipeRow(tx, {
+                showDateSub: !isAllScope && !activeCalDate,
+                showFullDate: isAllScope,
+              })
+            )
+            .join('')}
+        </div>
+      `;
+    } else {
+      const groupedDays = [];
+      let currentGroup = null;
+      for (const tx of sortedTxs) {
+        if (!currentGroup || currentGroup.date !== tx.date) {
+          currentGroup = { date: tx.date, items: [] };
+          groupedDays.push(currentGroup);
+        }
+        currentGroup.items.push(tx);
+      }
+      txListHtml = groupedDays
+        .map((group) => {
+          const parsed = parseDateString(group.date);
+          const dayLabel =
+            isAllScope && parsed
+              ? `${parsed.year}年${formatMonthDateLabel(group.date)}`
+              : formatMonthDateLabel(group.date);
+          return `
+            <div class="tx-day-group">
+              <h3 class="tx-day-header">${escapeHtml(dayLabel)}</h3>
+              <div class="card card--list">
+                ${group.items.map((tx) => renderMonthTxSwipeRow(tx)).join('')}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    const filteredSummary = hasActiveFilter ? summarizeTransactions(sortedTxs) : null;
+    const summaryBarHtml =
+      hasActiveFilter && filteredSummary && sortedTxs.length > 0 && !activeCalDate
+        ? `
+          <div class="tx-filter-summary tabular-nums">
+            <span>${isAllScope ? '全期間の絞り込み計' : '絞り込み計'}</span>
+            <span>
+              ${filteredSummary.income > 0 ? `<strong class="is-income">+${formatCurrency(filteredSummary.income)}</strong>` : ''}
+              ${filteredSummary.income > 0 && filteredSummary.expense > 0 ? ' / ' : ''}
+              ${filteredSummary.expense > 0 ? `<strong class="is-expense">-${formatCurrency(filteredSummary.expense)}</strong>` : ''}
+            </span>
+          </div>
+        `
+        : '';
+
+    const countText = activeCalDate
+      ? `${sortedTxs.length}件`
+      : hasActiveFilter
+        ? `${sortedTxs.length} / ${sourceTxs.length}件`
+        : `${sourceTxs.length}件`;
+
+    const headingText = activeCalDate
+      ? `${formatMonthDateLabel(activeCalDate)}の明細`
+      : '明細一覧';
+
+    return {
+      hasActiveFilter,
+      countText,
+      headingText,
+      bodyHtml: `${summaryBarHtml}${txListHtml}`,
+    };
+  };
+
+  const initialParts = computeMonthTxListParts();
 
   const sortDirLabel =
     sortBy === 'date'
@@ -1618,11 +1902,35 @@ function renderMonthView(route) {
         ? '金額：支出から順（降順）'
         : '金額：収入から順（昇順）';
 
-  const countText = hasActiveFilter
-    ? `${sortedTxs.length} / ${monthTxs.length}件`
-    : `${monthTxs.length}件`;
-
-  const filteredSummary = hasActiveFilter ? summarizeTransactions(sortedTxs) : null;
+  const mainVisualCardHtml =
+    activeMonthTab === 'calendar'
+      ? buildCalendarCardHtml()
+      : `
+        <!-- 円グラフ＆カテゴリ内訳 -->
+        <section class="card chart-card" aria-label="カテゴリ別内訳">
+          <div class="card-head-row">
+            <h2 class="section-title-inline">カテゴリ別内訳</h2>
+            <div class="segmented segmented--sm" role="tablist" aria-label="グラフ種別切替">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${chartType === 'expense'}"
+                class="segmented__btn ${chartType === 'expense' ? 'is-active' : ''}"
+                data-month-chart-type="expense"
+              >支出</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${chartType === 'income'}"
+                class="segmented__btn ${chartType === 'income' ? 'is-active' : ''}"
+                data-month-chart-type="income"
+              >収入</button>
+            </div>
+          </div>
+          <div id="month-donut-slot" class="donut-slot"></div>
+          ${categoryBreakdownHtml}
+        </section>
+      `;
 
   dom.main.innerHTML = `
     <div class="page-container page-container--with-fab">
@@ -1647,37 +1955,32 @@ function renderMonthView(route) {
         </div>
       </section>
 
-      <!-- 円グラフ＆カテゴリ内訳 -->
-      <section class="card chart-card" aria-label="カテゴリ別内訳">
-        <div class="card-head-row">
-          <h2 class="section-title-inline">カテゴリ別内訳</h2>
-          <div class="segmented segmented--sm" role="tablist" aria-label="グラフ種別切替">
-            <button
-              type="button"
-              role="tab"
-              aria-selected="${chartType === 'expense'}"
-              class="segmented__btn ${chartType === 'expense' ? 'is-active' : ''}"
-              data-month-chart-type="expense"
-            >支出</button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected="${chartType === 'income'}"
-              class="segmented__btn ${chartType === 'income' ? 'is-active' : ''}"
-              data-month-chart-type="income"
-            >収入</button>
-          </div>
-        </div>
-        <div id="month-donut-slot" class="donut-slot"></div>
-        ${categoryBreakdownHtml}
-      </section>
+      <!-- カレンダー ／ 円グラフ（内訳）タブ切替 -->
+      <div class="segmented segmented--full month-view-tabs" role="tablist" aria-label="カレンダーとグラフの切替">
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${activeMonthTab === 'calendar'}"
+          class="segmented__btn ${activeMonthTab === 'calendar' ? 'is-active' : ''}"
+          data-month-main-tab="calendar"
+        >カレンダー</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${activeMonthTab === 'chart'}"
+          class="segmented__btn ${activeMonthTab === 'chart' ? 'is-active' : ''}"
+          data-month-main-tab="chart"
+        >グラフ</button>
+      </div>
 
-      <!-- 明細一覧（並び替え・フィルター・スワイプ操作対応） -->
+      ${mainVisualCardHtml}
+
+      <!-- 明細一覧（名前検索・並び替え・フィルター・スワイプ操作対応） -->
       <section class="tx-section" aria-label="明細一覧">
         <div class="section-header-row section-header-row--tx">
           <div class="section-heading-group">
-            <h2 class="section-heading">明細一覧</h2>
-            <span class="section-count tabular-nums">${countText}</span>
+            <h2 class="section-heading" id="month-tx-heading">${escapeHtml(initialParts.headingText)}</h2>
+            <span class="section-count tabular-nums" id="month-tx-count">${initialParts.countText}</span>
           </div>
           <div class="tx-sort-controls" role="group" aria-label="明細の並び替え">
             <div class="segmented segmented--xs" role="tablist" aria-label="並び替え基準">
@@ -1705,6 +2008,43 @@ function renderMonthView(route) {
             >
               ${renderUiIcon(sortDir === 'desc' ? 'arrowDown' : 'arrowUp', 'sort-dir-btn__svg')}
             </button>
+          </div>
+        </div>
+
+        <div class="tx-search-bar" role="search" aria-label="明細の名前検索">
+          <div class="tx-search-input-wrap">
+            <span class="tx-search-icon" aria-hidden="true">${renderUiIcon('search', 'tx-search-icon__svg')}</span>
+            <input
+              type="text"
+              id="tx-search-input"
+              class="text-input tx-search-input"
+              placeholder="名前・カテゴリ・メモで検索"
+              autocomplete="off"
+              value="${escapeHtml(state.monthSearchQuery)}"
+            >
+            <button
+              type="button"
+              class="input-clear-btn"
+              data-clear-input="tx-search-input"
+              aria-label="検索をクリア"
+              ${state.monthSearchQuery ? '' : 'hidden'}
+            >${renderUiIcon('close', 'input-clear-btn__svg')}</button>
+          </div>
+          <div class="segmented segmented--xs tx-search-scope" role="tablist" aria-label="検索対象範囲">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${state.monthSearchScope === 'month'}"
+              class="segmented__btn ${state.monthSearchScope === 'month' ? 'is-active' : ''}"
+              data-search-scope="month"
+            >この月</button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${state.monthSearchScope === 'all'}"
+              class="segmented__btn ${state.monthSearchScope === 'all' ? 'is-active' : ''}"
+              data-search-scope="all"
+            >全期間</button>
           </div>
         </div>
 
@@ -1736,36 +2076,36 @@ function renderMonthView(route) {
             </select>
           </label>
 
-          ${
-            hasActiveFilter
-              ? `<button type="button" class="tx-filter-reset-btn" id="tx-filter-reset-btn">解除</button>`
-              : ''
-          }
+          <button
+            type="button"
+            class="tx-filter-reset-btn"
+            id="tx-filter-reset-btn"
+            ${initialParts.hasActiveFilter ? '' : 'hidden'}
+          >解除</button>
         </div>
 
-        ${
-          hasActiveFilter && filteredSummary && sortedTxs.length > 0
-            ? `
-            <div class="tx-filter-summary tabular-nums">
-              <span>絞り込み計</span>
-              <span>
-                ${filteredSummary.income > 0 ? `<strong class="is-income">+${formatCurrency(filteredSummary.income)}</strong>` : ''}
-                ${filteredSummary.income > 0 && filteredSummary.expense > 0 ? ' / ' : ''}
-                ${filteredSummary.expense > 0 ? `<strong class="is-expense">-${formatCurrency(filteredSummary.expense)}</strong>` : ''}
-              </span>
-            </div>
-          `
-            : ''
-        }
-
-        ${txListHtml}
+        <div id="month-tx-list-slot" class="tx-list-slot">
+          ${initialParts.bodyHtml}
+        </div>
       </section>
     </div>
   `;
 
-  // 円グラフ描画（選択時はグラフと内訳ハイライトのみ部分更新）
+  // カレンダー ／ グラフ タブ切替
+  dom.main.querySelectorAll('[data-month-main-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTab = btn.getAttribute('data-month-main-tab');
+      if (nextTab !== state.monthMainTab) {
+        state.monthMainTab = nextTab;
+        renderMonthView(route);
+      }
+    });
+  });
+
+  // 円グラフ描画（グラフタブ表示時のみ）
   const donutSlot = document.getElementById('month-donut-slot');
   const syncMonthDonut = () => {
+    if (!donutSlot) return;
     renderDonutChart(donutSlot, {
       items: agg.items,
       totalAmount: agg.totalAmount,
@@ -1783,7 +2123,109 @@ function renderMonthView(route) {
       );
     });
   };
-  syncMonthDonut();
+  if (donutSlot) {
+    syncMonthDonut();
+  }
+
+  const resetMonthFilters = () => {
+    state.monthFilterType = 'all';
+    state.monthFilterFlag = 'all';
+    state.monthFilterCategoryId = 'all';
+    state.monthSearchQuery = '';
+    state.monthSearchScope = 'month';
+    state.monthSelectedDate = null;
+    renderMonthView(route);
+  };
+
+  const syncCalendarSelectedUi = () => {
+    dom.main.querySelectorAll('[data-cal-date]').forEach((cell) => {
+      const sel = cell.getAttribute('data-cal-date') === state.monthSelectedDate;
+      cell.classList.toggle('is-selected', sel);
+      cell.setAttribute('aria-pressed', String(sel));
+    });
+    const selBarEl = document.getElementById('cal-selected-bar');
+    if (selBarEl) {
+      if (state.monthSelectedDate) {
+        selBarEl.hidden = false;
+        selBarEl.innerHTML = renderCalendarSelectedBarHtml();
+        const clearBtn = document.getElementById('cal-clear-date-btn');
+        if (clearBtn) {
+          clearBtn.addEventListener('click', () => {
+            state.monthSelectedDate = null;
+            syncCalendarSelectedUi();
+            updateMonthTxListSection();
+          });
+        }
+      } else {
+        selBarEl.hidden = true;
+        selBarEl.innerHTML = '';
+      }
+    }
+  };
+
+  const bindMonthTxListInteractions = (slotEl) => {
+    const emptyAddSelectedBtn = slotEl.querySelector('#empty-add-selected-date-btn');
+    if (emptyAddSelectedBtn) {
+      emptyAddSelectedBtn.addEventListener('click', () => openTransactionSheet(null));
+    }
+    const emptyResetBtn = slotEl.querySelector('#empty-reset-filter-btn');
+    if (emptyResetBtn) emptyResetBtn.addEventListener('click', resetMonthFilters);
+    const emptySearchAllBtn = slotEl.querySelector('#empty-search-all-btn');
+    if (emptySearchAllBtn) {
+      emptySearchAllBtn.addEventListener('click', () => {
+        state.monthSearchScope = 'all';
+        state.monthSelectedDate = null;
+        renderMonthView(route);
+      });
+    }
+    slotEl.querySelectorAll('[data-tx-id]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const id = row.getAttribute('data-tx-id');
+        const target = state.transactions.find((t) => t.id === id);
+        if (target) openTransactionSheet(target);
+      });
+    });
+  };
+
+  const updateMonthTxListSection = () => {
+    closeOpenSwipeRow({ immediate: true });
+    const parts = computeMonthTxListParts();
+    const headingEl = document.getElementById('month-tx-heading');
+    if (headingEl) headingEl.textContent = parts.headingText;
+    const countEl = document.getElementById('month-tx-count');
+    if (countEl) countEl.textContent = parts.countText;
+    const resetBtnEl = document.getElementById('tx-filter-reset-btn');
+    if (resetBtnEl) resetBtnEl.hidden = !parts.hasActiveFilter;
+    const slotEl = document.getElementById('month-tx-list-slot');
+    if (slotEl) {
+      slotEl.innerHTML = parts.bodyHtml;
+      bindMonthTxListInteractions(slotEl);
+    }
+  };
+
+  if (activeMonthTab === 'calendar') {
+    syncCalendarSelectedUi();
+    dom.main.querySelectorAll('[data-cal-date]').forEach((cell) => {
+      cell.addEventListener('click', () => {
+        const clickedDate = cell.getAttribute('data-cal-date');
+        state.monthSelectedDate =
+          state.monthSelectedDate === clickedDate ? null : clickedDate;
+        if (state.monthSelectedDate && state.monthSearchScope === 'all') {
+          state.monthSearchScope = 'month';
+          dom.main.querySelectorAll('[data-search-scope]').forEach((el) => {
+            const active = el.getAttribute('data-search-scope') === 'month';
+            el.classList.toggle('is-active', active);
+            el.setAttribute('aria-selected', String(active));
+          });
+        }
+        syncCalendarSelectedUi();
+        updateMonthTxListSection();
+      });
+    });
+  }
+
+  const listSlotEl = document.getElementById('month-tx-list-slot');
+  if (listSlotEl) bindMonthTxListInteractions(listSlotEl);
 
   // 支出 / 収入 切替タブ
   dom.main.querySelectorAll('[data-month-chart-type]').forEach((btn) => {
@@ -1825,6 +2267,34 @@ function renderMonthView(route) {
     renderMonthView(route);
   });
 
+  // 名前検索（入力中は明細リストのみ部分更新し、キーボード・フォーカスを維持）
+  const searchInputEl = document.getElementById('tx-search-input');
+  if (searchInputEl) {
+    searchInputEl.addEventListener('input', () => {
+      state.monthSearchQuery = searchInputEl.value;
+      updateMonthTxListSection();
+    });
+  }
+
+  // 検索範囲切替（この月 / 全期間）
+  dom.main.querySelectorAll('[data-search-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextScope = btn.getAttribute('data-search-scope');
+      if (nextScope === state.monthSearchScope) return;
+      state.monthSearchScope = nextScope;
+      if (nextScope === 'all' && state.monthSelectedDate) {
+        state.monthSelectedDate = null;
+        syncCalendarSelectedUi();
+      }
+      dom.main.querySelectorAll('[data-search-scope]').forEach((el) => {
+        const active = el.getAttribute('data-search-scope') === nextScope;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-selected', String(active));
+      });
+      updateMonthTxListSection();
+    });
+  });
+
   // フィルター操作
   document.getElementById('tx-filter-type').addEventListener('change', (e) => {
     state.monthFilterType = e.target.value;
@@ -1847,25 +2317,8 @@ function renderMonthView(route) {
     renderMonthView(route);
   });
 
-  const resetMonthFilters = () => {
-    state.monthFilterType = 'all';
-    state.monthFilterFlag = 'all';
-    state.monthFilterCategoryId = 'all';
-    renderMonthView(route);
-  };
   const resetFilterBtn = document.getElementById('tx-filter-reset-btn');
   if (resetFilterBtn) resetFilterBtn.addEventListener('click', resetMonthFilters);
-  const emptyResetBtn = document.getElementById('empty-reset-filter-btn');
-  if (emptyResetBtn) emptyResetBtn.addEventListener('click', resetMonthFilters);
-
-  // 明細タップで編集シートを開く
-  dom.main.querySelectorAll('[data-tx-id]').forEach((row) => {
-    row.addEventListener('click', () => {
-      const id = row.getAttribute('data-tx-id');
-      const target = state.transactions.find((t) => t.id === id);
-      if (target) openTransactionSheet(target);
-    });
-  });
 }
 
 /* ============================================================================
@@ -2777,6 +3230,7 @@ function captureRoutePreviewSnapshot(route) {
   const savedRoute = state.route;
   const savedSelection = {
     monthSelectedCategoryId: state.monthSelectedCategoryId,
+    monthSelectedDate: state.monthSelectedDate,
     annualSelectedMonth: state.annualSelectedMonth,
     annualSelectedCategoryId: state.annualSelectedCategoryId,
   };
@@ -2790,6 +3244,7 @@ function captureRoutePreviewSnapshot(route) {
   try {
     state.route = route;
     state.monthSelectedCategoryId = null;
+    state.monthSelectedDate = null;
     state.annualSelectedMonth = null;
     state.annualSelectedCategoryId = null;
     renderRouteContent(route);
@@ -3123,7 +3578,7 @@ function setupPageSwipeGesture() {
     if (e.touches.length !== 1 || pageTransition.pendingSwipe) return;
 
     const backMode = isBackSwipeableView();
-    if (backMode && e.target.closest('input, textarea, select, .ios-switch')) {
+    if (e.target.closest('input, textarea, select, .ios-switch')) {
       return;
     }
 
@@ -4010,7 +4465,7 @@ function renderSettingsView() {
             </span>
             <span class="settings-row__body">
               <span class="settings-row__label-row">
-                <span class="settings-row__label">バックアップ・CSV出力</span>
+                <span class="settings-row__label">バックアップ・出力</span>
                 ${backupBadgeHtml}
               </span>
               <span class="settings-row__sub tabular-nums">${escapeHtml(backupSubText)}</span>
@@ -4032,6 +4487,38 @@ function renderSettingsView() {
         </div>
       </section>
 
+      <!-- 表示設定 -->
+      <section class="settings-section">
+        <h2 class="settings-section__title">表示設定</h2>
+        <div class="card card--list">
+          <div class="settings-row settings-row--static settings-row--stacked">
+            <div class="settings-row__head">
+              <span class="settings-row__icon settings-row__icon--blue">${renderUiIcon('calendar', 'settings-row__svg')}</span>
+              <span class="settings-row__body">
+                <span class="settings-row__label">今月画面の初期表示</span>
+                <span class="settings-row__sub">アプリを開いたときに表示するタブを選択</span>
+              </span>
+            </div>
+            <div class="segmented segmented--full settings-row__segmented" role="tablist" aria-label="今月画面の初期表示">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${state.monthDefaultView === 'calendar'}"
+                class="segmented__btn ${state.monthDefaultView === 'calendar' ? 'is-active' : ''}"
+                data-default-month-view="calendar"
+              >カレンダー</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${state.monthDefaultView === 'chart'}"
+                class="segmented__btn ${state.monthDefaultView === 'chart' ? 'is-active' : ''}"
+                data-default-month-view="chart"
+              >グラフ</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- サポート・情報 -->
       <section class="settings-section">
         <h2 class="settings-section__title">サポート・情報</h2>
@@ -4040,7 +4527,7 @@ function renderSettingsView() {
             <span class="settings-row__icon settings-row__icon--amber">${renderUiIcon('bookHelp', 'settings-row__svg')}</span>
             <span class="settings-row__body">
               <span class="settings-row__label">使い方ガイド</span>
-              <span class="settings-row__sub">基本操作・スワイプ・年度集計・ホーム画面追加</span>
+              <span class="settings-row__sub">操作方法・スワイプ・検索・JSON/CSV/GitHubバックアップ</span>
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>
@@ -4154,6 +4641,21 @@ function renderSettingsView() {
   });
   document.getElementById('open-trash-btn').addEventListener('click', () => {
     navigateTo('#/settings/trash');
+  });
+  dom.main.querySelectorAll('[data-default-month-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-default-month-view');
+      if (next === state.monthDefaultView) return;
+      state.monthDefaultView = next;
+      state.monthMainTab = next;
+      saveStringPref(MONTH_DEFAULT_VIEW_KEY, next);
+      renderSettingsView();
+      showToast(
+        `今月画面の初期表示を「${next === 'calendar' ? 'カレンダー' : 'グラフ'}」に変更しました`,
+        'info',
+        2000
+      );
+    });
   });
   document.getElementById('open-guide-btn').addEventListener('click', () => {
     navigateTo('#/settings/guide');
@@ -4762,6 +5264,9 @@ function renderBackupView() {
         <li>Repository access で <strong>Only select repositories</strong> を選び、作成した非公開リポジトリだけを指定します。</li>
         <li>Permissions → Repository permissions → <strong>Contents</strong> を <strong>Read and write</strong> にして生成したトークンを下に入力します。</li>
       </ol>
+      <button type="button" class="github-text-link github-guide__more-link" id="open-backup-guide-btn">
+        図解付きの詳しいガイドを見る →
+      </button>
     </details>
   `;
 
@@ -5107,6 +5612,14 @@ function renderBackupView() {
   `;
 
   // GitHub 連携フォーム／ステータス操作のイベントバインド
+  const openBackupGuideBtn = document.getElementById('open-backup-guide-btn');
+  if (openBackupGuideBtn) {
+    openBackupGuideBtn.addEventListener('click', () => {
+      state.guideTab = 'backup';
+      navigateTo('#/settings/guide');
+    });
+  }
+
   if (showGhForm) {
     const repoInput = document.getElementById('gh-repo-input');
     const branchInput = document.getElementById('gh-branch-input');
@@ -5343,6 +5856,8 @@ function renderBackupView() {
 }
 
 function renderGuideView() {
+  const activeTab = state.guideTab === 'backup' ? 'backup' : 'usage';
+
   dom.header.innerHTML = `
     <div class="header-bar header-bar--sub">
       <button type="button" class="back-btn" id="guide-back-btn">
@@ -5358,20 +5873,558 @@ function renderGuideView() {
     navigateTo('#/settings');
   });
 
-  const navItems = [
-    { id: 'guide-add', label: '記録する' },
-    { id: 'guide-edit', label: '直す・消す' },
-    { id: 'guide-month', label: 'グラフ・月移動' },
-    { id: 'guide-annual', label: '年間を見る' },
-    { id: 'guide-category', label: 'カテゴリ' },
-    { id: 'guide-home', label: 'ホーム画面' },
-    { id: 'guide-backup', label: 'バックアップ' },
-  ];
+  const navItems =
+    activeTab === 'backup'
+      ? [
+          { id: 'guide-bk-overview', label: '保存・比較' },
+          { id: 'guide-bk-github', label: 'GitHub仕組み' },
+          { id: 'guide-bk-gh-setup', label: 'GitHub設定' },
+          { id: 'guide-bk-gh-multi', label: '複数端末共有' },
+          { id: 'guide-bk-json-csv', label: 'JSON・CSV' },
+        ]
+      : [
+          { id: 'guide-add', label: '記録する' },
+          { id: 'guide-shortcuts', label: '定型・履歴・固定費' },
+          { id: 'guide-list', label: '検索・スワイプ' },
+          { id: 'guide-charts', label: 'グラフ・年間' },
+          { id: 'guide-category', label: 'カテゴリ' },
+          { id: 'guide-trash', label: 'ゴミ箱' },
+          { id: 'guide-nav', label: '画面操作' },
+          { id: 'guide-home', label: 'ホーム画面' },
+        ];
+
+  const usageBodyHtml = `
+    <!-- 1. 記録をつける -->
+    <article class="card guide-card" id="guide-add">
+      <h2 class="guide-card__title">記録をつける（電卓・名前・同時定型登録）</h2>
+      <figure class="guide-figure">
+        <img
+          src="./guide/step-add.png"
+          alt="収支を追加する画面の操作手順"
+          class="guide-figure__img"
+          width="720"
+          height="639"
+        >
+      </figure>
+      <p class="guide-card__text">
+        右下の <strong>＋</strong> ボタンから金額とカテゴリを選んで保存します。入力中の金額は <strong>3桁コンマ</strong> 付きで表示され、文字・数値入力欄の右端にある <strong>×</strong> で一括消去できます。
+      </p>
+      <div class="guide-feature-grid">
+        <div class="guide-feature-pill">
+          <span class="guide-feature-pill__icon">${renderUiIcon('calculator', 'guide-feature-pill__svg')}</span>
+          <div class="guide-feature-pill__body">
+            <strong>簡易電卓</strong>
+            <span>金額欄右の電卓ボタンで <code>＋ − × ÷</code> をその場で計算して保存できます。</span>
+          </div>
+        </div>
+        <div class="guide-feature-pill">
+          <span class="guide-feature-pill__icon">${renderUiIcon('edit', 'guide-feature-pill__svg')}</span>
+          <div class="guide-feature-pill__body">
+            <strong>任意の名前＋メモ</strong>
+            <span>名前を入れると一覧で「カテゴリ-名前」（例：食費-くら寿司）と表示されます。</span>
+          </div>
+        </div>
+        <div class="guide-feature-pill">
+          <span class="guide-feature-pill__icon">${renderUiIcon('bookmarkPlus', 'guide-feature-pill__svg')}</span>
+          <div class="guide-feature-pill__body">
+            <strong>定型へ同時追加</strong>
+            <span>「今回の入力を定型にも追加」を ON にすると保存と同時に定型登録されます。</span>
+          </div>
+        </div>
+      </div>
+      <p class="guide-card__text">
+        画面下部の共通バーで <strong>今日／昨日</strong> のワンタップ切替や <strong>フラグ</strong> 設定ができます。別の月の日付を選ぶと、その月に自動で振り分けられます。
+      </p>
+    </article>
+
+    <!-- 2. 定型・履歴・固定費で時短入力 -->
+    <article class="card guide-card" id="guide-shortcuts">
+      <h2 class="guide-card__title">定型・履歴・固定費で時短入力</h2>
+      <div class="guide-diagram" aria-label="3つの時短入力方法の図解">
+        <div class="guide-flow guide-flow--triple">
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon" aria-hidden="true">${renderUiIcon('bookmark', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">定型タブ</span>
+            <span class="guide-flow__sub">よく使う収支</span>
+          </div>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--amber" aria-hidden="true">${renderUiIcon('history', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">履歴タブ</span>
+            <span class="guide-flow__sub">過去から参照</span>
+          </div>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--teal" aria-hidden="true">${renderUiIcon('repeat', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">固定費管理</span>
+            <span class="guide-flow__sub">毎月自動登録</span>
+          </div>
+        </div>
+      </div>
+      <ul class="info-list">
+        <li><strong>入力／定型／履歴の切替:</strong> 収支追加シート上部のタブ、または左右スワイプで切り替えられます。</li>
+        <li><strong>定型タブ:</strong> タップするとタブ移動せずその場で金額やメモを調整して保存できます。右端の <strong>三本線長押し</strong> で並び替え、<strong>手動／登録／金額</strong> の昇順・降順切替に対応しています。</li>
+        <li><strong>履歴タブ:</strong> 過去の明細をタップして再利用できます。<strong>日付順</strong> に加え、日付によらず端末に保存した順の <strong>記録順</strong> でも並べ替えられます。左スワイプで定型登録・履歴削除ができます。</li>
+        <li><strong>固定費の毎月自動登録:</strong> 「設定 → 固定費・定型管理」で家賃・サブスク・給与などを毎月 1〜30 日・末日指定で登録すると、指定日以降の起動時に自動で明細へ追加されます（一時停止や当月一括登録にも対応）。</li>
+      </ul>
+    </article>
+
+    <!-- 3. 明細の検索・絞り込み・スワイプ操作 -->
+    <article class="card guide-card" id="guide-list">
+      <h2 class="guide-card__title">明細の検索・絞り込み・スワイプ操作</h2>
+      <div class="guide-diagram" aria-label="明細行の左スワイプ操作イメージ">
+        <div class="guide-swipe-mock">
+          <div class="guide-swipe-mock__card">
+            <span class="guide-swipe-mock__title">食費-くら寿司</span>
+            <span class="guide-swipe-mock__amount">-¥1,650</span>
+          </div>
+          <div class="guide-swipe-mock__actions">
+            <span class="guide-swipe-mock__btn is-flag">${renderUiIcon('flag', 'guide-swipe-mock__svg')}<span>フラグ</span></span>
+            <span class="guide-swipe-mock__btn is-trash">${renderUiIcon('trash', 'guide-swipe-mock__svg')}<span>ゴミ箱</span></span>
+          </div>
+        </div>
+        <span class="guide-diagram__caption">← 左へスワイプでフラグ・ゴミ箱を表示（振り切ると即ゴミ箱へ移動）</span>
+      </div>
+      <ul class="info-list">
+        <li><strong>名前検索:</strong> 明細一覧の検索ボックスで名前・カテゴリ名・メモをリアルタイム検索できます。右のタブで <strong>「この月」／「全期間」</strong> を切り替えられます。</li>
+        <li><strong>並び替え・フィルター:</strong> 日付順／金額順（昇順・降順）および収支・フラグ・カテゴリで絞り込みできます。</li>
+        <li><strong>編集と削除:</strong> 明細をタップで編集画面を開きます。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
+      </ul>
+      <figure class="guide-figure">
+        <img
+          src="./guide/step-edit.png"
+          alt="一覧から記録をタップして編集・削除する手順"
+          class="guide-figure__img"
+          width="720"
+          height="460"
+          loading="lazy"
+        >
+      </figure>
+    </article>
+
+    <!-- 4. カレンダー・グラフ・年度まとめ -->
+    <article class="card guide-card" id="guide-charts">
+      <h2 class="guide-card__title">カレンダー・グラフ・年度まとめ</h2>
+      <p class="guide-card__text">
+        月別ページでは <strong>「カレンダー」</strong> と <strong>「グラフ（円グラフ・カテゴリ別内訳）」</strong> をタブで切り替えられます。カレンダーの日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細をすぐ追加できます（初期表示は「設定 → 表示設定」で変更できます）。
+      </p>
+      <figure class="guide-figure">
+        <img
+          src="./guide/step-month.png"
+          alt="月別ページの操作方法"
+          class="guide-figure__img"
+          width="720"
+          height="662"
+          loading="lazy"
+        >
+      </figure>
+      <p class="guide-card__text">
+        画面を左右にスワイプするか、上の <strong>＜ ＞</strong> で前後の月へ移動できます。円グラフやカテゴリ行をタップすると、そのカテゴリの金額と割合が強調表示されます。
+      </p>
+      <figure class="guide-figure">
+        <img
+          src="./guide/step-annual.png"
+          alt="年度まとめ画面の見方"
+          class="guide-figure__img"
+          width="720"
+          height="605"
+          loading="lazy"
+        >
+      </figure>
+      <p class="guide-card__text">
+        「フォルダ」や「年度まとめ」は <strong>4月〜翌年3月</strong> の 1 年度単位で集計されます。フォルダ画面では任意年度の追加・削除ができ、棒グラフをタップすると各月の収入・支出・収支を確認できます。
+      </p>
+    </article>
+
+    <!-- 5. カテゴリのカスタマイズ -->
+    <article class="card guide-card" id="guide-category">
+      <h2 class="guide-card__title">カテゴリのカスタマイズ・長押し編集</h2>
+      <figure class="guide-figure">
+        <img
+          src="./guide/step-category.png"
+          alt="カテゴリの色やアイコンを変更する画面"
+          class="guide-figure__img"
+          width="720"
+          height="647"
+          loading="lazy"
+        >
+      </figure>
+      <div class="guide-diagram" aria-label="入力画面からのカテゴリ長押し編集フロー">
+        <div class="guide-flow guide-flow--triple">
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon" aria-hidden="true">${renderCategoryIcon('tag', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">カテゴリ長押し</span>
+            <span class="guide-flow__sub">入力画面のまま</span>
+          </div>
+          <span class="guide-flow__arrow" aria-hidden="true">→</span>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--purple" aria-hidden="true">${renderUiIcon('edit', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">色・名前を編集</span>
+            <span class="guide-flow__sub">保存ですぐ反映</span>
+          </div>
+          <span class="guide-flow__arrow" aria-hidden="true">→</span>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--green" aria-hidden="true">${renderUiIcon('check', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">入力へ戻る</span>
+            <span class="guide-flow__sub">入力内容を保持</span>
+          </div>
+        </div>
+      </div>
+      <ul class="info-list">
+        <li><strong>入力画面から長押し編集:</strong> 明細作成・編集画面でカテゴリアイコンを長押しすると、入力中の金額やメモを消さずにそのままカテゴリを編集できます。</li>
+        <li><strong>カテゴリ管理:</strong> 「設定 → カテゴリ管理」で左スワイプすると <strong>★お気に入り</strong>・<strong>ゴミ箱</strong> が表示され、右端の <strong>三本線長押し</strong> で並び替えできます。</li>
+        <li><strong>お気に入り活用:</strong> ★を付けたカテゴリは入力時の <strong>「★先頭」「★のみ」</strong> ボタンで素早く呼び出せます。</li>
+      </ul>
+    </article>
+
+    <!-- 6. ゴミ箱と 30 日自動削除 -->
+    <article class="card guide-card" id="guide-trash">
+      <h2 class="guide-card__title">ゴミ箱と 30 日後の自動削除</h2>
+      <div class="guide-diagram" aria-label="ゴミ箱の保管と30日後の自動削除フロー">
+        <div class="guide-flow guide-flow--triple">
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--rose" aria-hidden="true">${renderUiIcon('trash', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">ゴミ箱へ移動</span>
+            <span class="guide-flow__sub">明細・カテゴリ・定型</span>
+          </div>
+          <span class="guide-flow__arrow" aria-hidden="true">→</span>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--green" aria-hidden="true">${renderUiIcon('refresh', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">いつでも復元</span>
+            <span class="guide-flow__sub">30日間は保管</span>
+          </div>
+          <span class="guide-flow__arrow" aria-hidden="true">→</span>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--amber" aria-hidden="true">${renderUiIcon('history', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">30日後に自動削除</span>
+            <span class="guide-flow__sub">残り日数を表示</span>
+          </div>
+        </div>
+      </div>
+      <p class="guide-card__text">
+        削除した明細・カテゴリ・定型は「設定 → ゴミ箱」に一時保管されます。カテゴリを復元すると、一時的に「未分類」へ移っていた記録も元のカテゴリへ戻ります。ゴミ箱へ移動してから <strong>30日経過</strong> したアイテムは自動で完全削除されます。
+      </p>
+    </article>
+
+    <!-- 7. タブ内の右スライド戻りと更新通知 -->
+    <article class="card guide-card" id="guide-nav">
+      <h2 class="guide-card__title">画面の右スライド戻りとアプリ更新</h2>
+      <ul class="info-list">
+        <li><strong>右スライドで前の画面へ戻る:</strong> フォルダの年度別画面や設定のサブ画面では、左上の戻るボタンだけでなく <strong>画面を右へスライド</strong> してもアプリ内で前の画面に戻れます。</li>
+        <li><strong>バージョン更新通知:</strong> 新しい更新データが届くと設定タブと「バージョン履歴」に <strong>赤い通知マーク</strong> が点灯し、データを保持したまま最新版へ更新できます。</li>
+        <li><strong>データ容量の確認:</strong> 設定画面の「この端末のデータ」およびバックアップ画面で現在の保存容量を確認できます。</li>
+      </ul>
+    </article>
+
+    <!-- 8. ホーム画面追加とアプリURL共有 -->
+    <article class="card guide-card" id="guide-home">
+      <h2 class="guide-card__title">ホーム画面に追加・アプリ URL 共有</h2>
+      <div class="guide-diagram" aria-label="iPhoneとAndroidでのホーム画面追加手順">
+        <div class="guide-diagram__block">
+          <span class="guide-diagram__os">iPhone（Safari）</span>
+          <div class="guide-flow">
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">${renderUiIcon('share', 'guide-flow__svg')}</span>
+              <span class="guide-flow__label">下の共有ボタン</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7"/><path d="M8.5 12h7"/>
+                </svg>
+              </span>
+              <span class="guide-flow__label">ホーム画面に追加</span>
+            </div>
+          </div>
+        </div>
+        <div class="guide-diagram__divider" aria-hidden="true"></div>
+        <div class="guide-diagram__block">
+          <span class="guide-diagram__os">Android（Chrome）</span>
+          <div class="guide-flow">
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <circle cx="12" cy="5.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="18.5" r="1.2" fill="currentColor"/>
+                </svg>
+              </span>
+              <span class="guide-flow__label">右上のメニュー</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 8v5"/><path d="M9.5 11l2.5 2.5L14.5 11"/>
+                </svg>
+              </span>
+              <span class="guide-flow__label">アプリをインストール</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="guide-card__text">
+        ホーム画面に追加すると通常のアプリのように素早く起動でき、オフラインでも利用できます。「設定 → アプリのURL」からいつでも URL を確認・コピー・共有できます。
+      </p>
+    </article>
+  `;
+
+  const githubOctoSvg = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="guide-flow__svg" aria-hidden="true">
+      <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>
+    </svg>
+  `;
+
+  const backupBodyHtml = `
+    <!-- 1. 保存の仕組みと 3 方式の比較 -->
+    <article class="card guide-card" id="guide-bk-overview">
+      <h2 class="guide-card__title">データの保存先と 3 つのバックアップ方法</h2>
+      <p class="guide-card__text">
+        このアプリのデータは通常 <strong>お使いの端末内（IndexedDB）だけ</strong> に保存されます。端末の故障・機種変更・ブラウザ履歴消去に備えて、用途に合わせて次の 3 つの方法を使えます。
+      </p>
+      <div class="guide-compare-table" role="table" aria-label="バックアップ方法の比較">
+        <div class="guide-compare-row guide-compare-row--head" role="row">
+          <span role="columnheader">方法</span>
+          <span role="columnheader">自動化</span>
+          <span role="columnheader">復元</span>
+          <span role="columnheader">向いている用途</span>
+        </div>
+        <div class="guide-compare-row" role="row">
+          <span role="cell"><strong>GitHub連携</strong></span>
+          <span role="cell"><span class="badge-pill badge-pill--success">自動</span></span>
+          <span role="cell">○</span>
+          <span role="cell">日々の自動保管・別端末共有</span>
+        </div>
+        <div class="guide-compare-row" role="row">
+          <span role="cell"><strong>JSON出力</strong></span>
+          <span role="cell"><span class="badge-pill badge-pill--muted">手動</span></span>
+          <span role="cell">○</span>
+          <span role="cell">端末内保管・機種変更の移行</span>
+        </div>
+        <div class="guide-compare-row" role="row">
+          <span role="cell"><strong>CSV出力</strong></span>
+          <span role="cell"><span class="badge-pill badge-pill--muted">手動</span></span>
+          <span role="cell">×</span>
+          <span role="cell">Excel・スプレッドシート集計</span>
+        </div>
+      </div>
+    </article>
+
+    <!-- 2. GitHub 自動バックアップの仕組み -->
+    <article class="card guide-card" id="guide-bk-github">
+      <h2 class="guide-card__title">GitHub 自動バックアップの仕組み</h2>
+      <div class="guide-diagram guide-diagram--arch" aria-label="スマホとGitHub非公開リポジトリの自動同期図解">
+        <div class="guide-arch-row">
+          <div class="guide-arch-node">
+            <span class="guide-flow__icon" aria-hidden="true">${renderCategoryIcon('smartphone', 'guide-flow__svg')}</span>
+            <strong class="guide-arch-node__title">この端末</strong>
+            <span class="guide-arch-node__sub">IndexedDB</span>
+          </div>
+          <div class="guide-arch-bridge">
+            <div class="guide-arch-arrow is-up">
+              <span>変更後 自動上書き</span>
+              <span class="guide-arch-arrow__line" aria-hidden="true">───▶</span>
+            </div>
+            <div class="guide-arch-arrow is-down">
+              <span class="guide-arch-arrow__line" aria-hidden="true">◀───</span>
+              <span>通知・復元取得</span>
+            </div>
+          </div>
+          <div class="guide-arch-node guide-arch-node--gh">
+            <span class="guide-flow__icon guide-flow__icon--dark" aria-hidden="true">${githubOctoSvg}</span>
+            <strong class="guide-arch-node__title">GitHub（非公開）</strong>
+            <span class="guide-arch-node__sub">backup.json</span>
+          </div>
+        </div>
+        <div class="guide-security-chips">
+          <span class="guide-sec-chip">${renderUiIcon('lock', 'guide-sec-chip__svg')}<span>Public（公開）リポジトリは自動拒否</span></span>
+          <span class="guide-sec-chip">${renderUiIcon('check', 'guide-sec-chip__svg')}<span>トークンは端末内のみ保存</span></span>
+        </div>
+      </div>
+      <ul class="info-list">
+        <li><strong>自動で同じファイルへ上書き:</strong> 明細・カテゴリ・定型・固定費を変更すると約 2.5 秒後に <code>backup.json</code> へ自動で上書き保存します（毎回ファイルを手動保存する手間が不要）。</li>
+        <li><strong>オフライン耐性:</strong> 電波がない場所での入力も「未同期」として記憶し、オンライン復帰時・アプリ再表示時に自動で送信します。</li>
+        <li><strong>安全設計:</strong> 公開リポジトリへの誤保存をブロックし、トークンはバックアップ JSON には一切含まれません。また家計簿初期化時は空データで上書きしないよう自動同期を自動で OFF にします。</li>
+      </ul>
+    </article>
+
+    <!-- 3. GitHub 連携の初回セットアップ手順 -->
+    <article class="card guide-card" id="guide-bk-gh-setup">
+      <h2 class="guide-card__title">GitHub 連携の初回セットアップ手順</h2>
+      <div class="guide-steps" aria-label="GitHub連携の4ステップ手順">
+        <div class="guide-step-item">
+          <span class="guide-step-num">1</span>
+          <div class="guide-step-body">
+            <strong class="guide-step-title">バックアップ専用の非公開リポジトリを作成</strong>
+            <p class="guide-step-desc">
+              GitHub で新規リポジトリを作成します（例：<code>kakeibo-backup</code>）。必ず <strong>Private（非公開）</strong> を選び、<strong>Add a README file</strong> を <strong>ON</strong> にして作成してください。
+            </p>
+          </div>
+        </div>
+
+        <div class="guide-step-item">
+          <span class="guide-step-num">2</span>
+          <div class="guide-step-body">
+            <strong class="guide-step-title">Fine-grained トークン発行画面を開く</strong>
+            <p class="guide-step-desc">
+              GitHub 右上アイコン → <strong>Settings</strong> → 左下の <strong>Developer settings</strong> → <strong>Personal access tokens</strong> → <strong>Fine-grained tokens</strong> → <strong>Generate new token</strong> を開きます。
+            </p>
+          </div>
+        </div>
+
+        <div class="guide-step-item">
+          <span class="guide-step-num">3</span>
+          <div class="guide-step-body">
+            <strong class="guide-step-title">対象リポジトリと権限を設定してトークン生成</strong>
+            <div class="guide-mock-box" aria-label="GitHubトークン設定項目の目安">
+              <div class="guide-mock-row">
+                <span class="guide-mock-key">Expiration（有効期限）</span>
+                <span class="guide-mock-val">任意（期限切れ時は再発行して更新）</span>
+              </div>
+              <div class="guide-mock-row">
+                <span class="guide-mock-key">Repository access</span>
+                <span class="guide-mock-val is-accent">Only select repositories → STEP 1 のみ</span>
+              </div>
+              <div class="guide-mock-row">
+                <span class="guide-mock-key">Permissions → Contents</span>
+                <span class="guide-mock-val is-accent">Read and write</span>
+              </div>
+            </div>
+            <p class="guide-step-desc">
+              最後に <strong>Generate token</strong> を押し、表示された <code>github_pat_...</code> をコピーします（画面を閉じると再表示できません）。
+            </p>
+          </div>
+        </div>
+
+        <div class="guide-step-item">
+          <span class="guide-step-num">4</span>
+          <div class="guide-step-body">
+            <strong class="guide-step-title">アプリに入力して「接続テストして保存」</strong>
+            <p class="guide-step-desc">
+              アプリの「設定 → バックアップ・出力」で <code>ユーザー名/リポジトリ名</code>・ブランチ（通常 <code>main</code>）・ファイル名（通常 <code>backup.json</code>）・トークンを入力し、<strong>接続テストして保存</strong> をタップすれば完了です。
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn--primary btn--full" id="guide-open-backup-settings-btn">
+        ${renderUiIcon('cloudUpload', 'btn__svg')}
+        <span>バックアップ・GitHub設定画面を開く</span>
+      </button>
+    </article>
+
+    <!-- 4. 複数端末での共有と起動時通知 -->
+    <article class="card guide-card" id="guide-bk-gh-multi">
+      <h2 class="guide-card__title">別デバイスでの共有と起動時ダウンロード通知</h2>
+      <div class="guide-diagram" aria-label="メイン端末とサブ端末のGitHub経由共有図解">
+        <div class="guide-flow guide-flow--triple">
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon" aria-hidden="true">${renderCategoryIcon('smartphone', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">メイン端末</span>
+            <span class="guide-flow__sub">自動同期 ON</span>
+          </div>
+          <span class="guide-flow__arrow" aria-hidden="true">→</span>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--dark" aria-hidden="true">${githubOctoSvg}</span>
+            <span class="guide-flow__label">GitHub</span>
+            <span class="guide-flow__sub">最新を保管</span>
+          </div>
+          <span class="guide-flow__arrow" aria-hidden="true">→</span>
+          <div class="guide-flow__step">
+            <span class="guide-flow__icon guide-flow__icon--green" aria-hidden="true">${renderCategoryIcon('laptop', 'guide-flow__svg')}</span>
+            <span class="guide-flow__label">別端末を開く</span>
+            <span class="guide-flow__sub">通知から復元</span>
+          </div>
+        </div>
+        <div class="guide-notify-preview" aria-label="起動時ダウンロード通知のイメージ">
+          <span class="guide-notify-preview__badge">起動時に自動検知</span>
+          <span class="guide-notify-preview__text">「GitHub に新しいデータがあります」→ <strong>ダウンロードする</strong> で最新を反映</span>
+        </div>
+      </div>
+      <ul class="info-list">
+        <li><strong>起動時・復帰時の自動チェック:</strong> 別端末でも同じリポジトリ・トークンを設定しておくと、アプリを開いたときに未ダウンロードの更新を自動検知して通知します。</li>
+        <li><strong>「あとで」を選んだ場合:</strong> 設定タブとバックアップ画面に「更新あり」マークが残り、好きなタイミングでワンタップ取得できます。</li>
+      </ul>
+      <div class="guide-callout guide-callout--warn">
+        <strong>複数端末で使うときの注意点</strong>
+        <p>差分マージではなくファイル全体を上書きする仕組みのため、同時入力すると後から保存した端末のデータで上書きされます。メイン端末のみ <strong>自動同期 ON</strong> にし、サブ端末は <strong>自動同期 OFF</strong> にして閲覧時に取り込む運用が安全です。</p>
+      </div>
+    </article>
+
+    <!-- 5. 手動バックアップ（JSON）と CSV 出力 -->
+    <article class="card guide-card" id="guide-bk-json-csv">
+      <h2 class="guide-card__title">手動バックアップ（JSON）と表計算出力（CSV）</h2>
+      <div class="guide-diagram" aria-label="JSONバックアップと復元の流れ">
+        <div class="guide-diagram__block">
+          <span class="guide-diagram__os">JSON 完全バックアップ＆復元</span>
+          <div class="guide-flow guide-flow--triple">
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">${renderCategoryIcon('smartphone', 'guide-flow__svg')}</span>
+              <span class="guide-flow__label">全データ</span>
+              <span class="guide-flow__sub">明細・設定・ゴミ箱</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon guide-flow__icon--green" aria-hidden="true">${renderUiIcon('download', 'guide-flow__svg')}</span>
+              <span class="guide-flow__label">JSON保存</span>
+              <span class="guide-flow__sub">ファイルに保管</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">${renderUiIcon('upload', 'guide-flow__svg')}</span>
+              <span class="guide-flow__label">安全に復元</span>
+              <span class="guide-flow__sub">検証後に一括反映</span>
+            </div>
+          </div>
+        </div>
+        <div class="guide-diagram__divider" aria-hidden="true"></div>
+        <div class="guide-diagram__block">
+          <span class="guide-diagram__os">CSV 出力（Excel・Googleスプレッドシート用）</span>
+          <div class="guide-flow guide-flow--triple">
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon guide-flow__icon--amber" aria-hidden="true">${renderUiIcon('calendar', 'guide-flow__svg')}</span>
+              <span class="guide-flow__label">範囲を選択</span>
+              <span class="guide-flow__sub">全期間 / 年度別</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon guide-flow__icon--teal" aria-hidden="true">${renderUiIcon('table', 'guide-flow__svg')}</span>
+              <span class="guide-flow__label">CSV書き出し</span>
+              <span class="guide-flow__sub">UTF-8 BOM付き</span>
+            </div>
+            <span class="guide-flow__arrow" aria-hidden="true">→</span>
+            <div class="guide-flow__step">
+              <span class="guide-flow__icon" aria-hidden="true">${renderCategoryIcon('laptop', 'guide-flow__svg')}</span>
+              <span class="guide-flow__label">表計算で分析</span>
+              <span class="guide-flow__sub">文字化けなし</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul class="info-list">
+        <li><strong>JSON（復元用）:</strong> 全期間の明細・カテゴリ（色・アイコン・お気に入り・並び順）・定型明細・固定費ルール・ゴミ箱を含みます。復元時は事前検証を行い、破損ファイルの場合は既存データを一切変更せず停止します。</li>
+        <li><strong>CSV（閲覧・集計用）:</strong> <code>日付, 年度, 月, 種別, カテゴリ名, 名前, 金額, メモ</code> の 8 列で出力されます。Excel でも文字化けせず開けます（※CSV からのアプリ復元には非対応です）。</li>
+      </ul>
+    </article>
+  `;
 
   dom.main.innerHTML = `
-    <!-- スクロール時も上部に薄く固定されるもくじバー -->
-    <nav class="guide-toc-sticky" aria-label="使い方のもくじ">
+    <!-- スクロール時も上部に固定されるタブ＆もくじバー -->
+    <nav class="guide-toc-sticky" id="guide-sticky-nav" aria-label="使い方ガイドの切替ともくじ">
       <div class="guide-toc-sticky__inner">
+        <div class="segmented segmented--full guide-main-tabs" role="tablist" aria-label="ガイドのカテゴリ切替">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${activeTab === 'usage'}"
+            class="segmented__btn ${activeTab === 'usage' ? 'is-active' : ''}"
+            data-guide-tab="usage"
+          >操作方法</button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${activeTab === 'backup'}"
+            class="segmented__btn ${activeTab === 'backup' ? 'is-active' : ''}"
+            data-guide-tab="backup"
+          >バックアップ</button>
+        </div>
         <div class="filter-chip-row guide-toc">
           ${navItems
             .map(
@@ -5387,183 +6440,27 @@ function renderGuideView() {
     </nav>
 
     <div class="page-container">
-      <!-- 1. 記録をつける -->
-      <article class="card guide-card" id="guide-add">
-        <h2 class="guide-card__title">記録をつける</h2>
-        <figure class="guide-figure">
-          <img
-            src="./guide/step-add.png"
-            alt="収支を追加する画面の操作手順"
-            class="guide-figure__img"
-            width="720"
-            height="639"
-          >
-        </figure>
-        <p class="guide-card__text">
-          右下の <strong>＋</strong> ボタンから金額とカテゴリを選んで保存します。別の月の日付を選ぶと、その月に自動で入ります。
-        </p>
-      </article>
-
-      <!-- 2. 記録を直す・消す -->
-      <article class="card guide-card" id="guide-edit">
-        <h2 class="guide-card__title">記録を直す・消す</h2>
-        <figure class="guide-figure">
-          <img
-            src="./guide/step-edit.png"
-            alt="一覧から記録をタップして編集・削除する手順"
-            class="guide-figure__img"
-            width="720"
-            height="460"
-            loading="lazy"
-          >
-        </figure>
-        <p class="guide-card__text">
-          一覧から記録をタップすると、金額やメモの変更・削除ができます。
-        </p>
-      </article>
-
-      <!-- 3. グラフと月の切り替え -->
-      <article class="card guide-card" id="guide-month">
-        <h2 class="guide-card__title">グラフと月の切り替え</h2>
-        <figure class="guide-figure">
-          <img
-            src="./guide/step-month.png"
-            alt="月別ページの操作方法"
-            class="guide-figure__img"
-            width="720"
-            height="662"
-            loading="lazy"
-          >
-        </figure>
-        <p class="guide-card__text">
-          画面を左右にスワイプするか、上の <strong>＜ ＞</strong> で前後の月に移動できます。円グラフをタップすると、そのカテゴリの金額と割合が表示されます。
-        </p>
-      </article>
-
-      <!-- 4. 過去や年間のまとめを見る -->
-      <article class="card guide-card" id="guide-annual">
-        <h2 class="guide-card__title">過去・年間のまとめを見る</h2>
-        <figure class="guide-figure">
-          <img
-            src="./guide/step-annual.png"
-            alt="年度まとめ画面の見方"
-            class="guide-figure__img"
-            width="720"
-            height="605"
-            loading="lazy"
-          >
-        </figure>
-        <p class="guide-card__text">
-          「フォルダ」や「年度まとめ」は <strong>4月〜翌年3月</strong> の1年ごとに集計されます。棒グラフをタップすると、その月の収入と支出が確認できます。
-        </p>
-      </article>
-
-      <!-- 5. カテゴリを自分好みにする -->
-      <article class="card guide-card" id="guide-category">
-        <h2 class="guide-card__title">カテゴリをカスタマイズする</h2>
-        <figure class="guide-figure">
-          <img
-            src="./guide/step-category.png"
-            alt="カテゴリの色やアイコンを変更する画面"
-            class="guide-figure__img"
-            width="720"
-            height="647"
-            loading="lazy"
-          >
-        </figure>
-        <p class="guide-card__text">
-          「設定 → カテゴリ管理」から追加・編集・並び替えができます。カテゴリを消しても、記録自体は「未分類」に残ります。
-        </p>
-      </article>
-
-      <!-- 6. ホーム画面に追加する -->
-      <article class="card guide-card" id="guide-home">
-        <h2 class="guide-card__title">ホーム画面に追加する</h2>
-        <div class="guide-diagram" aria-label="iPhoneとAndroidでのホーム画面追加手順">
-          <div class="guide-diagram__block">
-            <span class="guide-diagram__os">iPhone（Safari）</span>
-            <div class="guide-flow">
-              <div class="guide-flow__step">
-                <span class="guide-flow__icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>
-                  </svg>
-                </span>
-                <span class="guide-flow__label">下の共有ボタン</span>
-              </div>
-              <span class="guide-flow__arrow" aria-hidden="true">→</span>
-              <div class="guide-flow__step">
-                <span class="guide-flow__icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7"/><path d="M8.5 12h7"/>
-                  </svg>
-                </span>
-                <span class="guide-flow__label">ホーム画面に追加</span>
-              </div>
-            </div>
-          </div>
-          <div class="guide-diagram__divider" aria-hidden="true"></div>
-          <div class="guide-diagram__block">
-            <span class="guide-diagram__os">Android（Chrome）</span>
-            <div class="guide-flow">
-              <div class="guide-flow__step">
-                <span class="guide-flow__icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                    <circle cx="12" cy="5.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="18.5" r="1.2" fill="currentColor"/>
-                  </svg>
-                </span>
-                <span class="guide-flow__label">右上のメニュー</span>
-              </div>
-              <span class="guide-flow__arrow" aria-hidden="true">→</span>
-              <div class="guide-flow__step">
-                <span class="guide-flow__icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 8v5"/><path d="M9.5 11l2.5 2.5L14.5 11"/>
-                  </svg>
-                </span>
-                <span class="guide-flow__label">アプリをインストール</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <p class="guide-card__text">
-          ホーム画面に置いておくと、ふつうのアプリのようにすぐ開けます。電波がない場所でもそのまま使えます。
-        </p>
-      </article>
-
-      <!-- 7. バックアップと引き継ぎ -->
-      <article class="card guide-card" id="guide-backup">
-        <h2 class="guide-card__title">データの保存とバックアップ</h2>
-        <div class="guide-diagram" aria-label="データのバックアップと機種変更時の復元イメージ">
-          <div class="guide-flow guide-flow--triple">
-            <div class="guide-flow__step">
-              <span class="guide-flow__icon" aria-hidden="true">
-                ${renderCategoryIcon('smartphone', 'guide-flow__svg')}
-              </span>
-              <span class="guide-flow__label">スマホに保存</span>
-            </div>
-            <span class="guide-flow__arrow" aria-hidden="true">→</span>
-            <div class="guide-flow__step">
-              <span class="guide-flow__icon guide-flow__icon--green" aria-hidden="true">
-                ${renderUiIcon('download', 'guide-flow__svg')}
-              </span>
-              <span class="guide-flow__label">JSONで書き出し</span>
-            </div>
-            <span class="guide-flow__arrow" aria-hidden="true">→</span>
-            <div class="guide-flow__step">
-              <span class="guide-flow__icon" aria-hidden="true">
-                ${renderUiIcon('upload', 'guide-flow__svg')}
-              </span>
-              <span class="guide-flow__label">新端末で復元</span>
-            </div>
-          </div>
-        </div>
-        <p class="guide-card__text">
-          記録はこのスマホの中にだけ保存されます。機種変更のまえや、ときどき「設定 → バックアップ・CSV出力」から保存しておくと安心です。
-        </p>
-      </article>
+      ${activeTab === 'backup' ? backupBodyHtml : usageBodyHtml}
     </div>
   `;
+
+  dom.main.querySelectorAll('[data-guide-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-guide-tab');
+      if (next !== state.guideTab) {
+        state.guideTab = next;
+        renderGuideView();
+        window.scrollTo(0, 0);
+      }
+    });
+  });
+
+  const openBackupSettingsBtn = document.getElementById('guide-open-backup-settings-btn');
+  if (openBackupSettingsBtn) {
+    openBackupSettingsBtn.addEventListener('click', () => {
+      navigateTo('#/settings/backup');
+    });
+  }
 
   dom.main.querySelectorAll('[data-guide-jump]').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -5573,8 +6470,12 @@ function renderGuideView() {
         el.classList.toggle('is-active', el === chip);
       });
       if (targetEl) {
-        const y =
-          targetEl.getBoundingClientRect().top + window.scrollY - 116;
+        const stickyEl = document.getElementById('guide-sticky-nav');
+        const offset =
+          (dom.header ? dom.header.offsetHeight : 56) +
+          (stickyEl ? stickyEl.offsetHeight : 92) +
+          12;
+        const y = targetEl.getBoundingClientRect().top + window.scrollY - offset;
         window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
       }
     });
@@ -5781,6 +6682,7 @@ function renderTrashView() {
               const deletedLabel = formatDateTimeLabel(
                 new Date(tx.deletedAt).toISOString()
               );
+              const remainMeta = formatTrashRemainingMeta(tx.deletedAt);
 
               return `
                 <div class="trash-item" data-trash-tx="${escapeHtml(tx.id)}">
@@ -5799,7 +6701,9 @@ function renderTrashView() {
                       <span class="trash-item__sub tabular-nums">
                         ${escapeHtml(tx.date)}${tx.memo ? `・${escapeHtml(tx.memo)}` : ''}
                       </span>
-                      <span class="trash-item__meta tabular-nums">削除: ${escapeHtml(deletedLabel)}</span>
+                      <span class="trash-item__meta tabular-nums">
+                        削除: ${escapeHtml(deletedLabel)}・<span class="trash-item__expire ${remainMeta.soon ? 'is-soon' : ''}">${escapeHtml(remainMeta.text)}</span>
+                      </span>
                     </div>
                   </div>
                   <div class="trash-item__actions">
@@ -5837,6 +6741,7 @@ function renderTrashView() {
               const deletedLabel = formatDateTimeLabel(
                 new Date(cat.deletedAt).toISOString()
               );
+              const remainMeta = formatTrashRemainingMeta(cat.deletedAt);
               return `
                 <div class="trash-item" data-trash-cat="${escapeHtml(cat.id)}">
                   <div class="trash-item__top">
@@ -5853,7 +6758,7 @@ function renderTrashView() {
                       </div>
                       <span class="trash-item__meta tabular-nums">
                         <span class="color-dot" style="background:${escapeHtml(cat.color)}"></span>
-                        ${escapeHtml(cat.color)}・削除: ${escapeHtml(deletedLabel)}
+                        ${escapeHtml(cat.color)}・削除: ${escapeHtml(deletedLabel)}・<span class="trash-item__expire ${remainMeta.soon ? 'is-soon' : ''}">${escapeHtml(remainMeta.text)}</span>
                       </span>
                     </div>
                   </div>
@@ -5899,6 +6804,7 @@ function renderTrashView() {
             const deletedLabel = formatDateTimeLabel(
               new Date(tpl.deletedAt).toISOString()
             );
+            const remainMeta = formatTrashRemainingMeta(tpl.deletedAt);
 
             return `
               <div class="trash-item" data-trash-tpl="${escapeHtml(tpl.id)}">
@@ -5919,7 +6825,9 @@ function renderTrashView() {
                         ? `<span class="trash-item__sub">${escapeHtml(tpl.memo)}</span>`
                         : ''
                     }
-                    <span class="trash-item__meta tabular-nums">削除: ${escapeHtml(deletedLabel)}</span>
+                    <span class="trash-item__meta tabular-nums">
+                      削除: ${escapeHtml(deletedLabel)}・<span class="trash-item__expire ${remainMeta.soon ? 'is-soon' : ''}">${escapeHtml(remainMeta.text)}</span>
+                    </span>
                   </div>
                 </div>
                 <div class="trash-item__actions">
@@ -5971,7 +6879,7 @@ function renderTrashView() {
       ${listHtml}
 
       <p class="settings-help settings-help--page">
-        ゴミ箱内のアイテムは復元または完全削除できます。カテゴリを復元すると、一時的に「未分類」へ移っていた記録も元のカテゴリへ戻ります。
+        ゴミ箱内のアイテムは復元または完全削除できます。ゴミ箱へ移動してから ${TRASH_RETENTION_DAYS} 日が経過したアイテムは自動的に完全削除されます。カテゴリを復元すると、一時的に「未分類」へ移っていた記録も元のカテゴリへ戻ります。
       </p>
     </div>
   `;
@@ -7786,6 +8694,12 @@ function renderTemplateSheetContent() {
     </form>
   `;
 
+  const catBackBtn = document.getElementById('cat-sheet-back-btn');
+  if (catBackBtn) {
+    catBackBtn.addEventListener('click', () => {
+      closeBottomSheet();
+    });
+  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -8138,6 +9052,12 @@ function renderRecurringSheetContent() {
     </form>
   `;
 
+  const catBackBtn = document.getElementById('cat-sheet-back-btn');
+  if (catBackBtn) {
+    catBackBtn.addEventListener('click', () => {
+      closeBottomSheet();
+    });
+  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -8410,10 +9330,13 @@ function renderCategoryPickerSectionHtml({
   return `
     <div class="sheet-section" data-cat-picker-section="${escapeHtml(key)}">
       <div class="field-label-row cat-picker-head">
-        <span class="field-label">カテゴリ</span>
+        <span class="field-label-group">
+          <span class="field-label">カテゴリ</span>
+          <span class="cat-picker-hint">長押しで編集</span>
+        </span>
         ${favControlsHtml}
       </div>
-      <div class="cat-grid" role="radiogroup" aria-label="カテゴリ選択">
+      <div class="cat-grid" role="radiogroup" aria-label="カテゴリ選択（長押しで編集）">
         ${renderCategoryGridButtons(visibleCats, selectedCategoryId, attrName)}
       </div>
     </div>
@@ -8741,12 +9664,18 @@ function openTransactionSheet(existingTx) {
   const isEdit = Boolean(existingTx);
   const today = getTodayParts();
 
-  // 新規作成時のデフォルト日付：現在月なら今日、過去・未来月なら表示中月の1日
+  // 新規作成時のデフォルト日付：カレンダーで選択中の日付があれば優先、なければ今月は今日／他月は1日
   let defaultDate = today.dateStr;
   if (isEdit) {
     defaultDate = existingTx.date;
   } else if (state.route?.view === 'month') {
-    if (state.route.yearMonth === today.yearMonth) {
+    if (
+      state.monthMainTab === 'calendar' &&
+      state.monthSelectedDate &&
+      state.monthSelectedDate.startsWith(state.route.yearMonth)
+    ) {
+      defaultDate = state.monthSelectedDate;
+    } else if (state.route.yearMonth === today.yearMonth) {
       defaultDate = today.dateStr;
     } else {
       defaultDate = formatDateString(state.route.year, state.route.month, 1);
@@ -8886,7 +9815,90 @@ function renderCategoryGridButtons(cats, selectedCategoryId, attrName) {
 
 function bindCategoryGridSelection(scopeEl, attrName, onSelectId) {
   scopeEl.querySelectorAll(`[${attrName}]`).forEach((btn) => {
-    btn.addEventListener('click', () => {
+    let holdTimer = null;
+    let holdStartX = 0;
+    let holdStartY = 0;
+    let holdTriggered = false;
+    let lastTouchAt = 0;
+
+    const clearHold = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      btn.classList.remove('is-holding');
+    };
+
+    const startHold = (x, y) => {
+      clearHold();
+      holdTriggered = false;
+      holdStartX = x;
+      holdStartY = y;
+      btn.classList.add('is-holding');
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        btn.classList.remove('is-holding');
+        if (!btn.isConnected) return;
+        const catId = btn.getAttribute(attrName);
+        const cat = state.categories.find((c) => c.id === catId);
+        if (!cat || !state.sheet) return;
+        holdTriggered = true;
+        sheetPagerState.active = null;
+        if (typeof navigator.vibrate === 'function') {
+          try { navigator.vibrate(14); } catch { /* ignore */ }
+        }
+        openCategorySheet(cat, cat.type, { returnSheet: state.sheet });
+      }, CAT_PICKER_HOLD_MS);
+    };
+
+    const checkMove = (x, y) => {
+      if (!holdTimer) return;
+      if (Math.hypot(x - holdStartX, y - holdStartY) > 10) {
+        clearHold();
+      }
+    };
+
+    btn.addEventListener(
+      'touchstart',
+      (e) => {
+        lastTouchAt = Date.now();
+        if (e.touches.length !== 1) {
+          clearHold();
+          return;
+        }
+        startHold(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+    btn.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!holdTimer || e.touches.length !== 1) return;
+        checkMove(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+    btn.addEventListener('touchend', clearHold, { passive: true });
+    btn.addEventListener('touchcancel', clearHold, { passive: true });
+
+    btn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || Date.now() - lastTouchAt < 600) return;
+      startHold(e.clientX, e.clientY);
+    });
+    btn.addEventListener('mousemove', (e) => checkMove(e.clientX, e.clientY));
+    btn.addEventListener('mouseup', clearHold);
+    btn.addEventListener('mouseleave', clearHold);
+    btn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+
+    btn.addEventListener('click', (e) => {
+      if (holdTriggered) {
+        holdTriggered = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const nextCatId = btn.getAttribute(attrName);
       onSelectId(nextCatId);
       const catMap = getCategoryMap();
@@ -8992,6 +10004,12 @@ function renderAddTransactionShell(sheet) {
     </div>
   `;
 
+  const catBackBtn = document.getElementById('cat-sheet-back-btn');
+  if (catBackBtn) {
+    catBackBtn.addEventListener('click', () => {
+      closeBottomSheet();
+    });
+  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -9612,18 +10630,24 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
       });
     } else {
       const fy = sheet.targetFiscalYear;
-      const dir = sheet.historySortDir;
+      const sortBy = state.historySortBy === 'created' ? 'created' : 'date';
+      const dir = state.historySortDir === 'asc' ? 'asc' : 'desc';
       const historyItems = state.transactions
-        .filter((tx) => tx.fiscalYear === fy && !tx.historyDeletedAt)
+        .filter((tx) => !tx.historyDeletedAt && (sortBy === 'created' || tx.fiscalYear === fy))
         .sort((a, b) => {
+          if (sortBy === 'created') {
+            return dir === 'desc'
+              ? (b.createdAt || 0) - (a.createdAt || 0)
+              : (a.createdAt || 0) - (b.createdAt || 0);
+          }
           const cmp =
             dir === 'desc'
               ? b.date.localeCompare(a.date)
               : a.date.localeCompare(b.date);
           if (cmp !== 0) return cmp;
           return dir === 'desc'
-            ? b.createdAt - a.createdAt
-            : a.createdAt - b.createdAt;
+            ? (b.createdAt || 0) - (a.createdAt || 0)
+            : (a.createdAt || 0) - (b.createdAt || 0);
         });
 
       const listHtml = historyItems.length
@@ -9641,6 +10665,14 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
                 const amountClass = tx.type === 'income' ? 'is-income' : 'is-expense';
                 const amountPrefix = tx.type === 'income' ? '+' : '-';
                 const displayDate = tx.date.replace(/-/g, '/');
+                let subLine = tx.memo || '';
+                if (sortBy === 'created' && tx.createdAt) {
+                  const savedAt = new Date(tx.createdAt);
+                  if (!Number.isNaN(savedAt.getTime())) {
+                    const savedLabel = `記録 ${savedAt.getMonth() + 1}/${savedAt.getDate()} ${String(savedAt.getHours()).padStart(2, '0')}:${String(savedAt.getMinutes()).padStart(2, '0')}`;
+                    subLine = subLine ? `${savedLabel}・${subLine}` : savedLabel;
+                  }
+                }
 
                 return `
                   <div
@@ -9686,8 +10718,8 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
                             <span class="history-date-tag tabular-nums">${escapeHtml(displayDate)}</span>
                           </span>
                           ${
-                            tx.memo
-                              ? `<span class="tx-row__memo">${escapeHtml(tx.memo)}</span>`
+                            subLine
+                              ? `<span class="tx-row__memo">${escapeHtml(subLine)}</span>`
                               : ''
                           }
                         </span>
@@ -9702,32 +10734,83 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
         `
         : `
           <div class="card empty-state-card sheet-empty-card">
-            <p class="empty-state-card__text">${fy}年度の履歴はまだありません。</p>
+            <p class="empty-state-card__text">${
+              sortBy === 'created'
+                ? '記録された履歴はまだありません。'
+                : `${fy}年度の履歴はまだありません。`
+            }</p>
           </div>
         `;
+
+      const histDirLabel =
+        sortBy === 'created'
+          ? dir === 'desc'
+            ? '記録順：新しい順（降順）'
+            : '記録順：古い順（昇順）'
+          : dir === 'desc'
+            ? '日付順：新しい順（降順）'
+            : '日付順：古い順（昇順）';
 
       paneEl.innerHTML = `
         <div class="sheet-tab-panel">
           <div class="sheet-tab-toolbar">
-            <span class="sheet-tab-toolbar__title">${fy}年度の履歴（${historyItems.length}件）</span>
-            <button
-              type="button"
-              class="sheet-mini-btn"
-              id="history-sort-dir-btn"
-              aria-label="${dir === 'desc' ? '新しい順（タップで古い順へ）' : '古い順（タップで新しい順へ）'}"
-            >
-              <span>${dir === 'desc' ? '新しい順' : '古い順'}</span>
-              ${renderUiIcon(dir === 'desc' ? 'arrowDown' : 'arrowUp', 'sheet-mini-btn__svg')}
-            </button>
+            <span class="sheet-tab-toolbar__title">${
+              sortBy === 'created'
+                ? `記録順の履歴（${historyItems.length}件）`
+                : `${fy}年度の履歴（${historyItems.length}件）`
+            }</span>
+            <div class="tx-sort-controls" aria-label="履歴の並び替え">
+              <div class="segmented segmented--xs" role="tablist" aria-label="履歴の並び替え基準">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="${sortBy === 'date'}"
+                  class="segmented__btn ${sortBy === 'date' ? 'is-active' : ''}"
+                  data-hist-sort="date"
+                >日付</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="${sortBy === 'created'}"
+                  class="segmented__btn ${sortBy === 'created' ? 'is-active' : ''}"
+                  data-hist-sort="created"
+                >記録</button>
+              </div>
+              <button
+                type="button"
+                class="sort-dir-btn"
+                id="history-sort-dir-btn"
+                aria-label="${escapeHtml(histDirLabel)}（タップで昇順・降順を切替）"
+                title="${escapeHtml(histDirLabel)}"
+              >
+                ${renderUiIcon(dir === 'desc' ? 'arrowDown' : 'arrowUp', 'sort-dir-btn__svg')}
+              </button>
+            </div>
           </div>
           ${listHtml}
         </div>
       `;
 
+      paneEl.querySelectorAll('[data-hist-sort]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextSort = btn.getAttribute('data-hist-sort');
+          if (nextSort === state.historySortBy) {
+            state.historySortDir = state.historySortDir === 'desc' ? 'asc' : 'desc';
+          } else {
+            state.historySortBy = nextSort;
+            state.historySortDir = 'desc';
+          }
+          saveStringPref(HISTORY_SORT_BY_KEY, state.historySortBy);
+          saveStringPref(HISTORY_SORT_DIR_KEY, state.historySortDir);
+          renderAddSheetPane('history', { resetScroll: true });
+        });
+      });
+
       const sortBtn = paneEl.querySelector('#history-sort-dir-btn');
       if (sortBtn) {
         sortBtn.addEventListener('click', () => {
-          sheet.historySortDir = sheet.historySortDir === 'desc' ? 'asc' : 'desc';
+          state.historySortDir = state.historySortDir === 'desc' ? 'asc' : 'desc';
+          saveStringPref(HISTORY_SORT_DIR_KEY, state.historySortDir);
           renderAddSheetPane('history', { resetScroll: true });
         });
       }
@@ -10440,6 +11523,12 @@ function renderEditTransactionSheet(sheet) {
     </form>
   `;
 
+  const catBackBtn = document.getElementById('cat-sheet-back-btn');
+  if (catBackBtn) {
+    catBackBtn.addEventListener('click', () => {
+      closeBottomSheet();
+    });
+  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -10705,7 +11794,7 @@ async function handleDeleteTransaction(txId) {
  * カテゴリ作成・編集ボトムシート（PowerPoint風パレット＋ピッカー＋HEX同期）
  * ========================================================================== */
 
-function openCategorySheet(existingCat, type) {
+function openCategorySheet(existingCat, type, { returnSheet = null } = {}) {
   const isEdit = Boolean(existingCat);
   const form = {
     isEdit,
@@ -10721,9 +11810,39 @@ function openCategorySheet(existingCat, type) {
     iconGroup: 'all',
   };
 
-  state.sheet = { mode: 'category', form };
+  state.sheet = { mode: 'category', form, returnSheet };
+  dom.sheetPanel.classList.remove('sheet-panel--add');
   renderCategorySheetContent();
-  openBottomSheet();
+  dom.sheetContent.scrollTop = 0;
+  if (dom.sheetOverlay.hidden || !dom.sheetOverlay.classList.contains('is-open')) {
+    openBottomSheet();
+  }
+}
+
+function restoreReturnSheet(returnSheet) {
+  if (!returnSheet) {
+    closeBottomSheet({ force: true });
+    return;
+  }
+  closeOpenSwipeRow({ immediate: true });
+  abortCategoryReorder();
+  sheetPagerState.active = null;
+  state.sheet = returnSheet;
+  dom.sheetPanel.classList.toggle(
+    'sheet-panel--add',
+    Boolean(returnSheet.mode === 'transaction' && !returnSheet.isEdit)
+  );
+  if (returnSheet.mode === 'transaction') {
+    renderTransactionSheetContent();
+  } else if (returnSheet.mode === 'template') {
+    renderTemplateSheetContent();
+  } else if (returnSheet.mode === 'recurring') {
+    renderRecurringSheetContent();
+  } else {
+    closeBottomSheet({ force: true });
+    return;
+  }
+  dom.sheetContent.scrollTop = 0;
 }
 
 function renderCategorySheetContent() {
@@ -10797,12 +11916,22 @@ function renderCategorySheetContent() {
 
   const selectedIconLabel = ICON_MAP.get(form.iconId)?.label || 'その他';
 
+  const hasReturnSheet = Boolean(state.sheet?.returnSheet);
+
   dom.sheetContent.innerHTML = `
     <div class="sheet-header">
+      ${
+        hasReturnSheet
+          ? `<button type="button" class="pane-back-btn" id="cat-sheet-back-btn">
+              ${renderUiIcon('chevronLeft', 'pane-back-btn__svg')}
+              <span>入力に戻る</span>
+            </button>`
+          : ''
+      }
       <h2 id="sheet-title" class="sheet-title">
         ${form.isEdit ? 'カテゴリを編集' : `${form.type === 'expense' ? '支出' : '収入'}カテゴリを追加`}
       </h2>
-      <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="閉じる">
+      <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="${hasReturnSheet ? '入力画面へ戻る' : '閉じる'}">
         ${renderUiIcon('close', 'sheet-close-btn__svg')}
       </button>
     </div>
@@ -10923,6 +12052,12 @@ function renderCategorySheetContent() {
     </form>
   `;
 
+  const catBackBtn = document.getElementById('cat-sheet-back-btn');
+  if (catBackBtn) {
+    catBackBtn.addEventListener('click', () => {
+      closeBottomSheet();
+    });
+  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -11083,6 +12218,9 @@ async function handleSaveCategory(form) {
     category.favorite = true;
   }
 
+  const returnSheet =
+    state.sheet?.mode === 'category' ? state.sheet.returnSheet : null;
+
   const snapshot = state.allCategories;
   if (form.isEdit) {
     state.allCategories = sortCategories(
@@ -11093,8 +12231,13 @@ async function handleSaveCategory(form) {
   }
   syncDerivedLists();
 
-  closeBottomSheet();
-  renderCategoriesView();
+  if (returnSheet) {
+    restoreReturnSheet(returnSheet);
+    renderCurrentRoute('none');
+  } else {
+    closeBottomSheet({ force: true });
+    renderCategoriesView();
+  }
   showToast(
     form.isEdit ? 'カテゴリを更新しました' : 'カテゴリを追加しました',
     'success'
@@ -11106,7 +12249,14 @@ async function handleSaveCategory(form) {
     console.error(err);
     state.allCategories = snapshot;
     syncDerivedLists();
-    renderCategoriesView();
+    if (returnSheet && state.sheet === returnSheet) {
+      restoreReturnSheet(returnSheet);
+    }
+    if (state.route?.view === 'categories') {
+      renderCategoriesView();
+    } else {
+      renderCurrentRoute('none');
+    }
     if (isQuotaExceededError(err)) {
       showQuotaErrorToast();
     } else {
@@ -11166,7 +12316,17 @@ function openBottomSheet() {
   });
 }
 
-function closeBottomSheet({ immediate = false } = {}) {
+function closeBottomSheet({ immediate = false, force = false } = {}) {
+  // 明細作成画面等からカテゴリ編集へ遷移していた場合は、シートを閉じず元の入力画面へ戻す
+  if (
+    !immediate &&
+    !force &&
+    state.sheet?.mode === 'category' &&
+    state.sheet.returnSheet
+  ) {
+    restoreReturnSheet(state.sheet.returnSheet);
+    return;
+  }
   closeOpenSwipeRow({ immediate: true });
   abortCategoryReorder();
   sheetPagerState.active = null;
@@ -11660,7 +12820,7 @@ function openResetFlowDialog() {
     if (step === 2) {
       dom.dialogTitle.textContent = '家計簿の初期化（確認 2/3）';
       dom.dialogMessage.textContent =
-        '削除されたデータは二度と元に戻せません。\n必要な場合は、先に「バックアップ・CSV出力」からJSONバックアップを保存してください。';
+        '削除されたデータは二度と元に戻せません。\n必要な場合は、先に「バックアップ・出力」からJSONバックアップを保存してください。';
       dom.dialogExtra.innerHTML = renderStepDots(2);
       // ステップ2：左右交互（左=次へ / 右=キャンセル）
       dom.dialogActions.innerHTML = `
@@ -11783,9 +12943,12 @@ function openResetFlowDialog() {
         saveCustomFolderYears(state.extraFolderYears);
         state.csvExportRange = 'all';
         state.monthSelectedCategoryId = null;
+        state.monthSelectedDate = null;
         state.monthFilterType = 'all';
         state.monthFilterFlag = 'all';
         state.monthFilterCategoryId = 'all';
+        state.monthSearchQuery = '';
+        state.monthSearchScope = 'month';
         state.monthSortBy = 'date';
         state.monthSortDir = 'desc';
         state.annualSelectedMonth = null;

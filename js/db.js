@@ -46,15 +46,19 @@ export function isQuotaExceededError(err) {
 export function getInitialSeedCategories() {
   return [
     // 支出カテゴリ
-    { id: 'cat_exp_food', name: '食費', type: 'expense', color: '#FF6B6B', iconId: 'utensils', order: 1, isSystem: false },
-    { id: 'cat_exp_transport', name: '交通費', type: 'expense', color: '#3B82F6', iconId: 'train', order: 2, isSystem: false },
-    { id: 'cat_exp_daily', name: '日用品', type: 'expense', color: '#F59E0B', iconId: 'shopping-bag', order: 3, isSystem: false },
-    { id: 'cat_exp_housing', name: '住居', type: 'expense', color: '#8B5CF6', iconId: 'home', order: 4, isSystem: false },
-    { id: 'cat_exp_utilities', name: '水道光熱', type: 'expense', color: '#06B6D4', iconId: 'bolt', order: 5, isSystem: false },
-    { id: 'cat_exp_telecom', name: '通信', type: 'expense', color: '#2563EB', iconId: 'wifi', order: 6, isSystem: false },
-    { id: 'cat_exp_entertainment', name: '娯楽', type: 'expense', color: '#EC4899', iconId: 'film', order: 7, isSystem: false },
-    { id: 'cat_exp_clothes', name: '衣服', type: 'expense', color: '#A855F7', iconId: 'shirt', order: 8, isSystem: false },
-    { id: 'cat_exp_medical', name: '医療', type: 'expense', color: '#EF4444', iconId: 'heart-pulse', order: 9, isSystem: false },
+    { id: 'cat_exp_food_home', name: '食費(自炊)', type: 'expense', color: '#FF7272', iconId: 'chef', order: 1, isSystem: false },
+    { id: 'cat_exp_food_out', name: '食費(外食)', type: 'expense', color: '#EA0069', iconId: 'pizza', order: 2, isSystem: false },
+    { id: 'cat_exp_housing', name: '住居', type: 'expense', color: '#EA580C', iconId: 'home', order: 3, isSystem: false },
+    { id: 'cat_exp_utilities', name: '水道光熱', type: 'expense', color: '#FDBA74', iconId: 'bolt', order: 4, isSystem: false },
+    { id: 'cat_exp_daily', name: '日用品', type: 'expense', color: '#FDE047', iconId: 'shopping-bag', order: 5, isSystem: false },
+    { id: 'cat_exp_social', name: '交際', type: 'expense', color: '#EC5B7E', iconId: 'users', order: 6, isSystem: false },
+    { id: 'cat_exp_clothes', name: '美容・被服', type: 'expense', color: '#854D0E', iconId: 'shirt', order: 7, isSystem: false },
+    { id: 'cat_exp_telecom', name: '通信', type: 'expense', color: '#00FF25', iconId: 'wifi', order: 8, isSystem: false },
+    { id: 'cat_exp_subscription', name: 'サブスクリプション', type: 'expense', color: '#86EFAC', iconId: 'cloud', order: 9, isSystem: false },
+    { id: 'cat_exp_entertainment', name: '娯楽', type: 'expense', color: '#6B21A8', iconId: 'film', order: 10, isSystem: false },
+    { id: 'cat_exp_transport', name: '交通費', type: 'expense', color: '#2563EB', iconId: 'train', order: 11, isSystem: false },
+    { id: 'cat_exp_medical', name: '医療', type: 'expense', color: '#FF8DD7', iconId: 'heart-pulse', order: 12, isSystem: false },
+    { id: 'cat_exp_misc', name: '雑費', type: 'expense', color: '#333333', iconId: 'bell', order: 13, isSystem: false },
     { id: SYSTEM_CATEGORY_IDS.expense, name: '未分類', type: 'expense', color: '#64748B', iconId: 'tag', order: 9999, isSystem: true },
     // 収入カテゴリ
     { id: 'cat_inc_salary', name: '給与', type: 'income', color: '#10B981', iconId: 'briefcase', order: 1, isSystem: false },
@@ -862,6 +866,104 @@ export async function moveFiscalYearTransactionsToTrash(fiscalYear) {
   await transactionToPromise(tx);
   if (movedCount > 0) notifyDataMutated();
   return movedCount;
+}
+
+/**
+ * ゴミ箱へ移動してから指定期間（デフォルト30日）以上経過したアイテムを完全削除する
+ * @param {number} retentionMs 保持期間（ミリ秒）
+ * @returns {Promise<{ purgedTransactions: number, purgedCategories: number, purgedTemplates: number, totalPurged: number }>}
+ */
+export async function purgeExpiredTrashItems(
+  retentionMs = 30 * 24 * 60 * 60 * 1000
+) {
+  const db = await initDatabase();
+  const tx = db.transaction(
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING],
+    'readwrite'
+  );
+  const catStore = tx.objectStore(STORE_CATEGORIES);
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
+  const recStore = tx.objectStore(STORE_RECURRING);
+
+  const [allCats, allTxs, allTpls, allRecs] = await Promise.all([
+    requestToPromise(catStore.getAll()),
+    requestToPromise(txStore.getAll()),
+    requestToPromise(tplStore.getAll()),
+    requestToPromise(recStore.getAll()),
+  ]);
+
+  const now = Date.now();
+  const isExpired = (deletedAt) =>
+    typeof deletedAt === 'number' &&
+    Number.isFinite(deletedAt) &&
+    now - deletedAt >= retentionMs;
+
+  const expiredCatIds = new Set();
+  let purgedCategories = 0;
+  let purgedTransactions = 0;
+  let purgedTemplates = 0;
+
+  for (const c of allCats) {
+    if (!c.isSystem && isExpired(c.deletedAt)) {
+      expiredCatIds.add(c.id);
+      catStore.delete(c.id);
+      purgedCategories += 1;
+    }
+  }
+
+  for (const item of allTxs) {
+    if (isExpired(item.deletedAt)) {
+      txStore.delete(item.id);
+      purgedTransactions += 1;
+    } else if (
+      item.previousCategoryId &&
+      expiredCatIds.has(item.previousCategoryId)
+    ) {
+      const cleaned = { ...item, updatedAt: now };
+      delete cleaned.previousCategoryId;
+      txStore.put(cleaned);
+    }
+  }
+
+  for (const tpl of allTpls) {
+    if (isExpired(tpl.deletedAt)) {
+      tplStore.delete(tpl.id);
+      purgedTemplates += 1;
+    } else if (
+      tpl.previousCategoryId &&
+      expiredCatIds.has(tpl.previousCategoryId)
+    ) {
+      const cleaned = { ...tpl, updatedAt: now };
+      delete cleaned.previousCategoryId;
+      tplStore.put(cleaned);
+    }
+  }
+
+  if (expiredCatIds.size > 0) {
+    for (const rec of allRecs) {
+      if (
+        rec.previousCategoryId &&
+        expiredCatIds.has(rec.previousCategoryId)
+      ) {
+        const cleaned = { ...rec, updatedAt: now };
+        delete cleaned.previousCategoryId;
+        recStore.put(cleaned);
+      }
+    }
+  }
+
+  await transactionToPromise(tx);
+  const totalPurged = purgedTransactions + purgedCategories + purgedTemplates;
+  if (totalPurged > 0) {
+    notifyDataMutated();
+  }
+  return {
+    purgedTransactions,
+    purgedCategories,
+    purgedTemplates,
+    totalPurged,
+  };
 }
 
 /**

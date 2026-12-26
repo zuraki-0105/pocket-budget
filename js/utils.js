@@ -247,6 +247,23 @@ export function formatCompactYen(amount) {
 }
 
 /**
+ * カレンダーの1マス向けコンパクト金額表記（色分け前提で記号省略・5桁までコンマ付き、10万以上は万/億表記）
+ * @param {number} amount
+ * @returns {string}
+ */
+export function formatCalendarCompactAmount(amount) {
+  const num = Math.abs(Math.round(Number(amount) || 0));
+  if (num === 0) return '';
+  if (num >= 100000000) {
+    return `${(num / 100000000).toFixed(1).replace(/\.0$/, '')}億`;
+  }
+  if (num >= 100000) {
+    return `${(num / 10000).toFixed(1).replace(/\.0$/, '')}万`;
+  }
+  return num.toLocaleString('ja-JP');
+}
+
+/**
  * 構成比(%)を小数第1位まで四捨五入して整形（総計0時は 0.0%）
  */
 export function formatPercent(part, total) {
