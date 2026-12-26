@@ -128,6 +128,7 @@ const CHANGELOG_ENTRIES = [
       '金額・名前・メモ・カテゴリ・GitHub 連携など文字／数値を入力する全ボックスの右端に「×」全消しボタンを追加',
       '削除・ゴミ箱移動時の「元に戻す」トースト表示時間を 5 秒から 3 秒へ短縮し、下方向へのフリックで時間経過を待たずに消せるよう対応',
       '設定画面「この端末のデータ」およびバックアップ画面「ローカルデータ情報」に保存データの容量を表示',
+      'iOS 環境で記録時の日付変更や入力シート展開直後に画面が拡大されたまま残る事象を防止',
     ],
   },
   {
@@ -391,6 +392,15 @@ function syncInputClearButton(inputEl) {
   btn.hidden = Boolean(inputEl.disabled || inputEl.readOnly || !inputEl.value);
 }
 
+function focusWithoutScroll(el) {
+  if (!el || typeof el.focus !== 'function') return;
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    el.focus();
+  }
+}
+
 function setupInputClearButtons() {
   document.addEventListener('input', (e) => {
     if (e.target instanceof HTMLInputElement) {
@@ -414,7 +424,7 @@ function setupInputClearButtons() {
     inputEl.value = '';
     btn.hidden = true;
     inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-    inputEl.focus();
+    focusWithoutScroll(inputEl);
   });
 }
 
@@ -3446,7 +3456,7 @@ function openAddFiscalYearDialog() {
   });
 
   requestAnimationFrame(() => {
-    inputEl.focus();
+    focusWithoutScroll(inputEl);
     inputEl.select();
   });
 }
@@ -7666,7 +7676,7 @@ function openTemplateSheet(existingTemplate = null) {
   if (!isEdit) {
     requestAnimationFrame(() => {
       const amountEl = document.getElementById('tx-amount-input-tplsheet');
-      if (amountEl) amountEl.focus();
+      focusWithoutScroll(amountEl);
     });
   }
 }
@@ -7985,7 +7995,7 @@ function openRecurringSheet(existingRule = null) {
   if (!isEdit) {
     requestAnimationFrame(() => {
       const amountEl = document.getElementById('tx-amount-input-recurring');
-      if (amountEl) amountEl.focus();
+      focusWithoutScroll(amountEl);
     });
   }
 }
@@ -8621,7 +8631,7 @@ function bindAmountFieldWithCalc(
       setValue('');
       setDisplayValue('');
       syncVisual(false);
-      if (inputEl) inputEl.focus();
+      focusWithoutScroll(inputEl);
     });
   }
 
@@ -8638,7 +8648,7 @@ function bindAmountFieldWithCalc(
       );
       if (inputEl) {
         inputEl.setAttribute('inputmode', nextOpen ? 'decimal' : 'numeric');
-        inputEl.focus();
+        focusWithoutScroll(inputEl);
       }
     });
   }
@@ -8654,7 +8664,7 @@ function bindAmountFieldWithCalc(
           setValue(cur);
           setDisplayValue(cur);
           syncVisual(false);
-          if (inputEl) inputEl.focus();
+          focusWithoutScroll(inputEl);
           return;
         }
 
@@ -8663,7 +8673,7 @@ function bindAmountFieldWithCalc(
           setValue(cur);
           setDisplayValue(cur);
           syncVisual(false);
-          if (inputEl) inputEl.focus();
+          focusWithoutScroll(inputEl);
           return;
         }
 
@@ -8682,13 +8692,13 @@ function bindAmountFieldWithCalc(
           } else {
             syncVisual(true);
           }
-          if (inputEl) inputEl.focus();
+          focusWithoutScroll(inputEl);
           return;
         }
 
         // 演算子（+ - × ÷）
         if (!cur) {
-          if (inputEl) inputEl.focus();
+          focusWithoutScroll(inputEl);
           return;
         }
         if (/[+\-×÷.]$/.test(cur)) {
@@ -8699,7 +8709,7 @@ function bindAmountFieldWithCalc(
         setValue(cur);
         setDisplayValue(cur);
         if (inputEl) {
-          inputEl.focus();
+          focusWithoutScroll(inputEl);
           const len = inputEl.value.length;
           try {
             inputEl.setSelectionRange(len, len);
@@ -8795,7 +8805,7 @@ function openTransactionSheet(existingTx) {
   if (!isEdit) {
     requestAnimationFrame(() => {
       const amountEl = document.getElementById('tx-amount-input-manual');
-      if (amountEl) amountEl.focus();
+      focusWithoutScroll(amountEl);
     });
   }
 }
@@ -8830,7 +8840,7 @@ function openTemplateFormInSheet(existingTemplate = null) {
   renderAddSheetPane('templates', { resetScroll: true });
   requestAnimationFrame(() => {
     const amountEl = document.getElementById('tx-amount-input-tplform');
-    if (amountEl) amountEl.focus();
+    focusWithoutScroll(amountEl);
   });
 }
 
@@ -11792,7 +11802,7 @@ function openResetFlowDialog() {
     });
 
     requestAnimationFrame(() => {
-      inputEl.focus();
+      focusWithoutScroll(inputEl);
     });
   };
 

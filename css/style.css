@@ -3765,9 +3765,10 @@ body.is-cat-reordering {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 38px;
-  padding: 6px 8px;
-  font-size: 0.88rem;
+  padding: 5px 6px;
+  font-size: 1rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .sheet-dock__quick {
