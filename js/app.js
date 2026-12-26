@@ -78,6 +78,8 @@ import {
   daysSinceIso,
   escapeHtml,
   evaluateAmountExpression,
+  formatAmountInputDisplay,
+  formatByteSize,
   formatCurrency,
   formatDateString,
   formatDateTimeLabel,
@@ -112,13 +114,26 @@ import {
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-const APP_VERSION = '2.4.2';
+const APP_VERSION = '2.4.3';
 
 const CHANGELOG_ENTRIES = [
   {
+    version: '2.4.3',
+    date: '2026-12-27',
+    tag: '最新',
+    title: '金額入力コンマ表示・入力欄一括クリア・トースト下フリック消去・データ容量表示を追加',
+    items: [
+      '金額入力画面でも 3 桁区切りのコンマ（例：12,000）をリアルタイム表示するよう対応（簡易電卓式入力中も対応）',
+      '記録画面・フォルダ・年度まとめ・棒グラフ・固定費サマリーの「収支差」表記を「収支」へ統一',
+      '金額・名前・メモ・カテゴリ・GitHub 連携など文字／数値を入力する全ボックスの右端に「×」全消しボタンを追加',
+      '削除・ゴミ箱移動時の「元に戻す」トースト表示時間を 5 秒から 3 秒へ短縮し、下方向へのフリックで時間経過を待たずに消せるよう対応',
+      '設定画面「この端末のデータ」およびバックアップ画面「ローカルデータ情報」に保存データの容量を表示',
+    ],
+  },
+  {
     version: '2.4.2',
     date: '2026-12-26',
-    tag: '最新',
+    tag: '',
     title: '旧世代 iPhone（iPhone XR 等）での保存ボタン反応性・タップ安定性を改善',
     items: [
       '入力シートの保存バーを DOM 差分更新へ改め、日付変更やフラグ切替の直後に「保存する」をタップしても反応を取りこぼさないよう改善',
@@ -331,6 +346,77 @@ const CAT_FAV_ONLY_KEY = 'kakeibo_cat_fav_only';
 const TEMPLATE_SORT_BY_KEY = 'kakeibo_template_sort_by';
 const TEMPLATE_SORT_DIR_KEY = 'kakeibo_template_sort_dir';
 const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
+const UNDO_TOAST_DURATION_MS = 3000;
+
+function getLocalDataByteSize() {
+  try {
+    const jsonText = buildBackupJson(
+      state.allCategories,
+      state.allTransactions,
+      state.allTemplates,
+      state.allRecurringRules
+    );
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(jsonText).length;
+    }
+    return new Blob([jsonText]).size;
+  } catch {
+    return 0;
+  }
+}
+
+function renderClearableInputHtml(inputId, inputHtml, hasValue) {
+  return `
+    <div class="input-clear-wrap">
+      ${inputHtml}
+      <button
+        type="button"
+        class="input-clear-btn"
+        data-clear-input="${escapeHtml(inputId)}"
+        aria-label="入力をクリア"
+        ${hasValue ? '' : 'hidden'}
+      >${renderUiIcon('close', 'input-clear-btn__svg')}</button>
+    </div>
+  `;
+}
+
+function syncInputClearButton(inputEl) {
+  if (!inputEl || !inputEl.id) return;
+  const escapedId =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(inputEl.id)
+      : inputEl.id.replace(/["\\]/g, '\\$&');
+  const btn = document.querySelector(`[data-clear-input="${escapedId}"]`);
+  if (!btn) return;
+  btn.hidden = Boolean(inputEl.disabled || inputEl.readOnly || !inputEl.value);
+}
+
+function setupInputClearButtons() {
+  document.addEventListener('input', (e) => {
+    if (e.target instanceof HTMLInputElement) {
+      syncInputClearButton(e.target);
+    }
+  });
+
+  // バツ押下時にフォーカスが外れてキーボードが閉じるのを抑止
+  document.addEventListener('mousedown', (e) => {
+    if (e.target.closest('[data-clear-input], [data-amount-clear]')) {
+      e.preventDefault();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-clear-input]');
+    if (!btn) return;
+    const targetId = btn.getAttribute('data-clear-input');
+    const inputEl = targetId ? document.getElementById(targetId) : null;
+    if (!inputEl || inputEl.disabled || inputEl.readOnly) return;
+    inputEl.value = '';
+    btn.hidden = true;
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    inputEl.focus();
+  });
+}
 
 function getLastSeenAppVersion() {
   try {
@@ -507,6 +593,7 @@ async function bootstrap() {
   cacheDom();
   setupGlobalErrorBoundary();
   setupStaticInteractions();
+  setupInputClearButtons();
   setupBottomSheetGestures();
   setupReliableSheetSaveTap();
   setupSwipeRowGestures();
@@ -1532,7 +1619,7 @@ function renderMonthView(route) {
       <!-- トップサマリーカード -->
       <section class="card summary-card" aria-label="月別収支サマリー">
         <div class="summary-card__balance-row">
-          <span class="summary-card__label">収支差</span>
+          <span class="summary-card__label">収支</span>
           <span class="summary-card__balance ${summary.balance < 0 ? 'is-negative' : ''} tabular-nums">
             ${formatCurrency(summary.balance)}
           </span>
@@ -2259,7 +2346,7 @@ async function handleSwipeDeleteTransaction(txId) {
   renderCurrentRoute('none');
   window.scrollTo(0, scrollY);
 
-  showToast('明細をゴミ箱へ移動しました', 'info', 5000, {
+  showToast('明細をゴミ箱へ移動しました', 'info', UNDO_TOAST_DURATION_MS, {
     label: '元に戻す',
     onClick: () => handleUndoTrashTransaction(txId),
   });
@@ -2380,7 +2467,7 @@ async function handleDeleteHistoryItem(txId) {
     dom.sheetContent.scrollTop = sheetScrollTop;
   }
 
-  showToast('履歴から削除しました', 'info', 5000, {
+  showToast('履歴から削除しました', 'info', UNDO_TOAST_DURATION_MS, {
     label: '元に戻す',
     onClick: () => handleUndoDeleteHistoryItem(txId),
   });
@@ -2455,7 +2542,7 @@ async function handleSwipeDeleteTemplate(tplId) {
     window.scrollTo(0, pageScrollY);
   }
 
-  showToast('定型をゴミ箱へ移動しました', 'info', 5000, {
+  showToast('定型をゴミ箱へ移動しました', 'info', UNDO_TOAST_DURATION_MS, {
     label: '元に戻す',
     onClick: () => handleUndoTrashTemplate(tplId),
   });
@@ -3195,7 +3282,7 @@ function renderFoldersView() {
               <span class="mini-metric__val is-expense tabular-nums">${formatCurrency(summary.expense)}</span>
             </span>
             <span class="mini-metric">
-              <span class="mini-metric__label">収支差</span>
+              <span class="mini-metric__label">収支</span>
               <span class="mini-metric__val ${summary.balance < 0 ? 'is-negative' : ''} tabular-nums">${formatCurrency(summary.balance)}</span>
             </span>
           </button>
@@ -3255,16 +3342,20 @@ function openAddFiscalYearDialog() {
     <div class="fy-add-box">
       <div class="fy-add-input-row">
         <label class="sr-only" for="fy-add-input">追加する年度</label>
-        <input
-          type="text"
-          id="fy-add-input"
-          class="text-input fy-add-input tabular-nums"
-          inputmode="numeric"
-          maxlength="4"
-          autocomplete="off"
-          placeholder="例: ${today.fiscalYear - 1}"
-          value="${quickCandidates[0] ?? ''}"
-        >
+        ${renderClearableInputHtml(
+          'fy-add-input',
+          `<input
+            type="text"
+            id="fy-add-input"
+            class="text-input fy-add-input tabular-nums"
+            inputmode="numeric"
+            maxlength="4"
+            autocomplete="off"
+            placeholder="例: ${today.fiscalYear - 1}"
+            value="${quickCandidates[0] ?? ''}"
+          >`,
+          Boolean(quickCandidates[0])
+        )}
         <span class="fy-add-suffix">年度</span>
       </div>
       <p id="fy-add-error" class="field-error" role="alert"></p>
@@ -3301,6 +3392,7 @@ function openAddFiscalYearDialog() {
   const validateYearInput = () => {
     const cleaned = normalizeAmountInput(inputEl.value).slice(0, 4);
     if (inputEl.value !== cleaned) inputEl.value = cleaned;
+    syncInputClearButton(inputEl);
     if (!cleaned) {
       errorEl.textContent = '年度を入力してください';
       confirmBtn.disabled = true;
@@ -3596,7 +3688,7 @@ function renderAnnualView(fiscalYear) {
       <!-- 年間サマリー -->
       <section class="card summary-card" aria-label="年間収支サマリー">
         <div class="summary-card__balance-row">
-          <span class="summary-card__label">年間収支差</span>
+          <span class="summary-card__label">年間収支</span>
           <span class="summary-card__balance ${summary.balance < 0 ? 'is-negative' : ''} tabular-nums">
             ${formatCurrency(summary.balance)}
           </span>
@@ -4003,6 +4095,10 @@ function renderSettingsView() {
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">保存済み明細</span>
             <span class="settings-meta-row__val tabular-nums">${state.transactions.length.toLocaleString('ja-JP')}件</span>
+          </div>
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">データ容量</span>
+            <span class="settings-meta-row__val tabular-nums">${escapeHtml(formatByteSize(getLocalDataByteSize()))}</span>
           </div>
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">保存先</span>
@@ -4673,46 +4769,58 @@ function renderBackupView() {
         <form id="github-config-form" class="github-form" novalidate>
           <div class="field-group">
             <label class="field-label" for="gh-repo-input">非公開リポジトリ（ユーザー名/リポジトリ名）</label>
-            <input
-              type="text"
-              id="gh-repo-input"
-              class="text-input"
-              placeholder="例: username/kakeibo-backup"
-              autocomplete="off"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-              value="${escapeHtml(formDraft.repoInput)}"
-            >
+            ${renderClearableInputHtml(
+              'gh-repo-input',
+              `<input
+                type="text"
+                id="gh-repo-input"
+                class="text-input"
+                placeholder="例: username/kakeibo-backup"
+                autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                value="${escapeHtml(formDraft.repoInput)}"
+              >`,
+              Boolean(formDraft.repoInput)
+            )}
           </div>
           <div class="github-form__row">
             <div class="field-group">
               <label class="field-label" for="gh-branch-input">ブランチ</label>
-              <input
-                type="text"
-                id="gh-branch-input"
-                class="text-input"
-                placeholder="main"
-                autocomplete="off"
-                autocapitalize="off"
-                autocorrect="off"
-                spellcheck="false"
-                value="${escapeHtml(formDraft.branch)}"
-              >
+              ${renderClearableInputHtml(
+                'gh-branch-input',
+                `<input
+                  type="text"
+                  id="gh-branch-input"
+                  class="text-input"
+                  placeholder="main"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  autocorrect="off"
+                  spellcheck="false"
+                  value="${escapeHtml(formDraft.branch)}"
+                >`,
+                Boolean(formDraft.branch)
+              )}
             </div>
             <div class="field-group">
               <label class="field-label" for="gh-path-input">ファイル名</label>
-              <input
-                type="text"
-                id="gh-path-input"
-                class="text-input"
-                placeholder="backup.json"
-                autocomplete="off"
-                autocapitalize="off"
-                autocorrect="off"
-                spellcheck="false"
-                value="${escapeHtml(formDraft.path)}"
-              >
+              ${renderClearableInputHtml(
+                'gh-path-input',
+                `<input
+                  type="text"
+                  id="gh-path-input"
+                  class="text-input"
+                  placeholder="backup.json"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  autocorrect="off"
+                  spellcheck="false"
+                  value="${escapeHtml(formDraft.path)}"
+                >`,
+                Boolean(formDraft.path)
+              )}
             </div>
           </div>
           <div class="field-group">
@@ -4729,6 +4837,13 @@ function renderBackupView() {
                 spellcheck="false"
                 value="${escapeHtml(formDraft.token)}"
               >
+              <button
+                type="button"
+                class="input-clear-btn input-clear-btn--before-toggle"
+                data-clear-input="gh-token-input"
+                aria-label="入力をクリア"
+                ${formDraft.token ? '' : 'hidden'}
+              >${renderUiIcon('close', 'input-clear-btn__svg')}</button>
               <button
                 type="button"
                 class="password-toggle-btn"
@@ -4956,6 +5071,10 @@ function renderBackupView() {
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">カテゴリ数</span>
             <span class="settings-meta-row__val tabular-nums">${state.categories.length}件</span>
+          </div>
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">データ容量</span>
+            <span class="settings-meta-row__val tabular-nums">${escapeHtml(formatByteSize(getLocalDataByteSize()))}</span>
           </div>
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">データ保存先</span>
@@ -6727,7 +6846,7 @@ async function handleSwipeDeleteCategory(categoryId) {
     linkedCount > 0
       ? `カテゴリをゴミ箱へ移動しました（${linkedCount}件を未分類へ移動）`
       : 'カテゴリをゴミ箱へ移動しました';
-  showToast(toastMsg, 'info', 5000, {
+  showToast(toastMsg, 'info', UNDO_TOAST_DURATION_MS, {
     label: '元に戻す',
     onClick: () => handleUndoTrashCategory(categoryId),
   });
@@ -7422,7 +7541,7 @@ function renderRecurringView() {
 
       <section class="card summary-card" aria-label="毎月の固定収支サマリー">
         <div class="summary-card__balance-row">
-          <span class="summary-card__label">毎月の固定収支差（有効 ${enabledRules.length}件）</span>
+          <span class="summary-card__label">毎月の固定収支（有効 ${enabledRules.length}件）</span>
           <span class="summary-card__balance ${monthlyBalance < 0 ? 'is-negative' : ''} tabular-nums">
             ${formatCurrency(monthlyBalance)}
           </span>
@@ -7608,14 +7727,18 @@ function renderTemplateSheetContent() {
             <label class="field-label" for="tpl-sheet-name-input">名前（任意）</label>
             <span id="tpl-sheet-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
           </div>
-          <input
-            type="text"
-            id="tpl-sheet-name-input"
-            class="text-input"
-            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
-            placeholder="例：くら寿司、ランチ、定期代など"
-            value="${escapeHtml(form.name)}"
-          >
+          ${renderClearableInputHtml(
+            'tpl-sheet-name-input',
+            `<input
+              type="text"
+              id="tpl-sheet-name-input"
+              class="text-input"
+              maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+              placeholder="例：くら寿司、ランチ、定期代など"
+              value="${escapeHtml(form.name)}"
+            >`,
+            Boolean(form.name)
+          )}
           <p id="tpl-sheet-name-error" class="field-error">${escapeHtml(nv.error)}</p>
         </div>
 
@@ -7624,14 +7747,18 @@ function renderTemplateSheetContent() {
             <label class="field-label" for="tpl-sheet-memo-input">メモ（任意）</label>
             <span id="tpl-sheet-memo-count" class="char-count tabular-nums">${form.memo.length}/${MAX_MEMO_LENGTH}</span>
           </div>
-          <input
-            type="text"
-            id="tpl-sheet-memo-input"
-            class="text-input"
-            maxlength="${MAX_MEMO_LENGTH}"
-            placeholder="例：外食、スーパーなど"
-            value="${escapeHtml(form.memo)}"
-          >
+          ${renderClearableInputHtml(
+            'tpl-sheet-memo-input',
+            `<input
+              type="text"
+              id="tpl-sheet-memo-input"
+              class="text-input"
+              maxlength="${MAX_MEMO_LENGTH}"
+              placeholder="例：外食、スーパーなど"
+              value="${escapeHtml(form.memo)}"
+            >`,
+            Boolean(form.memo)
+          )}
           <p id="tpl-sheet-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
         </div>
       </div>
@@ -7783,7 +7910,7 @@ async function handleSwipeDeleteRecurringRule(ruleId) {
   renderCurrentRoute('none');
   window.scrollTo(0, scrollY);
 
-  showToast('固定費ルールを削除しました', 'info', 5000, {
+  showToast('固定費ルールを削除しました', 'info', UNDO_TOAST_DURATION_MS, {
     label: '元に戻す',
     onClick: () => handleUndoDeleteRecurringRule(target),
   });
@@ -7936,14 +8063,18 @@ function renderRecurringSheetContent() {
             <label class="field-label" for="rec-name-input">名前（任意）</label>
             <span id="rec-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
           </div>
-          <input
-            type="text"
-            id="rec-name-input"
-            class="text-input"
-            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
-            placeholder="例：家賃、Netflix、定期代、給与"
-            value="${escapeHtml(form.name)}"
-          >
+          ${renderClearableInputHtml(
+            'rec-name-input',
+            `<input
+              type="text"
+              id="rec-name-input"
+              class="text-input"
+              maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+              placeholder="例：家賃、Netflix、定期代、給与"
+              value="${escapeHtml(form.name)}"
+            >`,
+            Boolean(form.name)
+          )}
           <p id="rec-name-error" class="field-error">${escapeHtml(nv.error)}</p>
         </div>
 
@@ -7952,14 +8083,18 @@ function renderRecurringSheetContent() {
             <label class="field-label" for="rec-memo-input">メモ（任意）</label>
             <span id="rec-memo-count" class="char-count tabular-nums">${form.memo.length}/${MAX_MEMO_LENGTH}</span>
           </div>
-          <input
-            type="text"
-            id="rec-memo-input"
-            class="text-input"
-            maxlength="${MAX_MEMO_LENGTH}"
-            placeholder="例：自動引き落としなど"
-            value="${escapeHtml(form.memo)}"
-          >
+          ${renderClearableInputHtml(
+            'rec-memo-input',
+            `<input
+              type="text"
+              id="rec-memo-input"
+              class="text-input"
+              maxlength="${MAX_MEMO_LENGTH}"
+              placeholder="例：自動引き落としなど"
+              value="${escapeHtml(form.memo)}"
+            >`,
+            Boolean(form.memo)
+          )}
           <p id="rec-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
         </div>
       </div>
@@ -8328,6 +8463,7 @@ function renderAmountFieldWithCalcHtml({
   showInitialError = false,
 }) {
   const av = validateAmount(amountRaw);
+  const formattedVal = formatAmountInputDisplay(amountRaw);
   const showPreview = av.isExpression && av.valid;
   const inputId = `tx-amount-input-${key}`;
   const errorId = `tx-amount-error-${key}`;
@@ -8345,10 +8481,17 @@ function renderAmountFieldWithCalcHtml({
           inputmode="${calcOpen ? 'decimal' : 'numeric'}"
           autocomplete="off"
           placeholder="0"
-          value="${escapeHtml(amountRaw)}"
+          value="${escapeHtml(formattedVal)}"
           aria-invalid="${!av.valid}"
           aria-describedby="${errorId}"
         >
+        <button
+          type="button"
+          class="input-clear-btn amount-clear-btn"
+          data-amount-clear="${escapeHtml(key)}"
+          aria-label="金額をクリア"
+          ${formattedVal ? '' : 'hidden'}
+        >${renderUiIcon('close', 'input-clear-btn__svg')}</button>
         <button
           type="button"
           class="amount-calc-toggle ${calcOpen ? 'is-active' : ''}"
@@ -8387,12 +8530,46 @@ function bindAmountFieldWithCalc(
   const inputEl = document.getElementById(`tx-amount-input-${key}`);
   const errorEl = document.getElementById(`tx-amount-error-${key}`);
   const previewEl = document.getElementById(`tx-amount-preview-${key}`);
+  const clearBtn = wrapEl.querySelector(`[data-amount-clear="${key}"]`);
   const toggleBtn = wrapEl.querySelector(`[data-calc-toggle="${key}"]`);
   const barEl = wrapEl.querySelector(`[data-calc-bar="${key}"]`);
+
+  const setDisplayValue = (rawExpr, { preserveCaretFrom = null } = {}) => {
+    if (!inputEl) return;
+    const formatted = formatAmountInputDisplay(rawExpr);
+    if (inputEl.value !== formatted) {
+      inputEl.value = formatted;
+    }
+    if (preserveCaretFrom !== null) {
+      let count = 0;
+      let nextPos = formatted.length;
+      if (preserveCaretFrom <= 0) {
+        nextPos = 0;
+      } else {
+        for (let i = 0; i < formatted.length; i += 1) {
+          if (formatted[i] !== ',') {
+            count += 1;
+            if (count === preserveCaretFrom) {
+              nextPos = i + 1;
+              break;
+            }
+          }
+        }
+      }
+      try {
+        inputEl.setSelectionRange(nextPos, nextPos);
+      } catch {
+        // 非対応環境は無視
+      }
+    }
+  };
 
   const syncVisual = (showErrorWhenEmpty = false) => {
     const raw = getValue();
     const av = validateAmount(raw);
+    if (clearBtn) {
+      clearBtn.hidden = !raw;
+    }
     if (previewEl) {
       if (av.isExpression && av.valid) {
         previewEl.textContent = `= ${formatCurrency(av.value)}`;
@@ -8413,9 +8590,15 @@ function bindAmountFieldWithCalc(
 
   if (inputEl) {
     inputEl.addEventListener('input', () => {
-      const cleaned = normalizeAmountExpression(inputEl.value);
-      if (inputEl.value !== cleaned) inputEl.value = cleaned;
+      const prevVal = inputEl.value;
+      const selStart =
+        typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : prevVal.length;
+      const validCharsBeforeCaret = normalizeAmountExpression(
+        prevVal.slice(0, selStart)
+      ).length;
+      const cleaned = normalizeAmountExpression(prevVal);
       setValue(cleaned);
+      setDisplayValue(cleaned, { preserveCaretFrom: validCharsBeforeCaret });
       syncVisual(false);
     });
 
@@ -8426,10 +8609,19 @@ function bindAmountFieldWithCalc(
         if (res.ok && res.value > 0) {
           const next = String(res.value);
           setValue(next);
-          inputEl.value = next;
+          setDisplayValue(next);
         }
         syncVisual(true);
       }
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      setValue('');
+      setDisplayValue('');
+      syncVisual(false);
+      if (inputEl) inputEl.focus();
     });
   }
 
@@ -8460,7 +8652,7 @@ function bindAmountFieldWithCalc(
         if (k === 'clear') {
           cur = '';
           setValue(cur);
-          if (inputEl) inputEl.value = cur;
+          setDisplayValue(cur);
           syncVisual(false);
           if (inputEl) inputEl.focus();
           return;
@@ -8469,7 +8661,7 @@ function bindAmountFieldWithCalc(
         if (k === 'back') {
           cur = cur.slice(0, -1);
           setValue(cur);
-          if (inputEl) inputEl.value = cur;
+          setDisplayValue(cur);
           syncVisual(false);
           if (inputEl) inputEl.focus();
           return;
@@ -8484,7 +8676,7 @@ function bindAmountFieldWithCalc(
             } else {
               cur = String(res.value);
               setValue(cur);
-              if (inputEl) inputEl.value = cur;
+              setDisplayValue(cur);
               syncVisual(true);
             }
           } else {
@@ -8505,8 +8697,8 @@ function bindAmountFieldWithCalc(
           cur += k;
         }
         setValue(cur);
+        setDisplayValue(cur);
         if (inputEl) {
-          inputEl.value = cur;
           inputEl.focus();
           const len = inputEl.value.length;
           try {
@@ -8895,14 +9087,18 @@ function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
           <label class="field-label" for="tx-name-input-${key}">名前（任意）</label>
           <span id="tx-name-count-${key}" class="char-count tabular-nums">${draft.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
         </div>
-        <input
-          type="text"
-          id="tx-name-input-${key}"
-          class="text-input"
-          maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
-          placeholder="例：くら寿司、定期代など"
-          value="${escapeHtml(draft.name)}"
-        >
+        ${renderClearableInputHtml(
+          `tx-name-input-${key}`,
+          `<input
+            type="text"
+            id="tx-name-input-${key}"
+            class="text-input"
+            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+            placeholder="例：くら寿司、定期代など"
+            value="${escapeHtml(draft.name)}"
+          >`,
+          Boolean(draft.name)
+        )}
         <p id="tx-name-error-${key}" class="field-error">${escapeHtml(nameValidation.error)}</p>
       </div>
 
@@ -8911,14 +9107,18 @@ function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
           <label class="field-label" for="tx-memo-input-${key}">メモ（任意）</label>
           <span id="tx-memo-count-${key}" class="char-count tabular-nums">${draft.memo.length}/${MAX_MEMO_LENGTH}</span>
         </div>
-        <input
-          type="text"
-          id="tx-memo-input-${key}"
-          class="text-input"
-          maxlength="${MAX_MEMO_LENGTH}"
-          placeholder="例：ランチ、スーパーなど"
-          value="${escapeHtml(draft.memo)}"
-        >
+        ${renderClearableInputHtml(
+          `tx-memo-input-${key}`,
+          `<input
+            type="text"
+            id="tx-memo-input-${key}"
+            class="text-input"
+            maxlength="${MAX_MEMO_LENGTH}"
+            placeholder="例：ランチ、スーパーなど"
+            value="${escapeHtml(draft.memo)}"
+          >`,
+          Boolean(draft.memo)
+        )}
         <p id="tx-memo-error-${key}" class="field-error">${escapeHtml(memoValidation.error)}</p>
       </div>
       ${
@@ -9091,14 +9291,18 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
               <label class="field-label" for="tpl-name-input">名前（任意・定型に保存）</label>
               <span id="tpl-name-count" class="char-count tabular-nums">${tf.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
             </div>
-            <input
-              type="text"
-              id="tpl-name-input"
-              class="text-input"
-              maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
-              placeholder="例：家賃、定期代、くら寿司など"
-              value="${escapeHtml(tf.name)}"
-            >
+            ${renderClearableInputHtml(
+              'tpl-name-input',
+              `<input
+                type="text"
+                id="tpl-name-input"
+                class="text-input"
+                maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+                placeholder="例：家賃、定期代、くら寿司など"
+                value="${escapeHtml(tf.name)}"
+              >`,
+              Boolean(tf.name)
+            )}
             <p id="tpl-name-error" class="field-error">${escapeHtml(nv.error)}</p>
           </div>
 
@@ -9107,14 +9311,18 @@ function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll = fals
               <label class="field-label" for="tpl-memo-input">メモ（任意・定型に保存）</label>
               <span id="tpl-memo-count" class="char-count tabular-nums">${tf.memo.length}/${MAX_MEMO_LENGTH}</span>
             </div>
-            <input
-              type="text"
-              id="tpl-memo-input"
-              class="text-input"
-              maxlength="${MAX_MEMO_LENGTH}"
-              placeholder="例：家賃、定期代、毎月の給与など"
-              value="${escapeHtml(tf.memo)}"
-            >
+            ${renderClearableInputHtml(
+              'tpl-memo-input',
+              `<input
+                type="text"
+                id="tpl-memo-input"
+                class="text-input"
+                maxlength="${MAX_MEMO_LENGTH}"
+                placeholder="例：家賃、定期代、毎月の給与など"
+                value="${escapeHtml(tf.memo)}"
+              >`,
+              Boolean(tf.memo)
+            )}
             <p id="tpl-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
           </div>
         </div>
@@ -10138,14 +10346,18 @@ function renderEditTransactionSheet(sheet) {
             <label class="field-label" for="tx-name-input">名前（任意）</label>
             <span id="tx-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
           </div>
-          <input
-            type="text"
-            id="tx-name-input"
-            class="text-input"
-            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
-            placeholder="例：くら寿司、定期代など"
-            value="${escapeHtml(form.name)}"
-          >
+          ${renderClearableInputHtml(
+            'tx-name-input',
+            `<input
+              type="text"
+              id="tx-name-input"
+              class="text-input"
+              maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+              placeholder="例：くら寿司、定期代など"
+              value="${escapeHtml(form.name)}"
+            >`,
+            Boolean(form.name)
+          )}
           <p id="tx-name-error" class="field-error">${escapeHtml(nameValidation.error)}</p>
         </div>
         <div class="field-group">
@@ -10164,14 +10376,18 @@ function renderEditTransactionSheet(sheet) {
             <label class="field-label" for="tx-memo-input">メモ（任意）</label>
             <span id="tx-memo-count" class="char-count tabular-nums">${form.memo.length}/${MAX_MEMO_LENGTH}</span>
           </div>
-          <input
-            type="text"
-            id="tx-memo-input"
-            class="text-input"
-            maxlength="${MAX_MEMO_LENGTH}"
-            placeholder="例：ランチ、スーパーなど"
-            value="${escapeHtml(form.memo)}"
-          >
+          ${renderClearableInputHtml(
+            'tx-memo-input',
+            `<input
+              type="text"
+              id="tx-memo-input"
+              class="text-input"
+              maxlength="${MAX_MEMO_LENGTH}"
+              placeholder="例：ランチ、スーパーなど"
+              value="${escapeHtml(form.memo)}"
+            >`,
+            Boolean(form.memo)
+          )}
           <p id="tx-memo-error" class="field-error">${escapeHtml(memoValidation.error)}</p>
         </div>
       </div>
@@ -10459,7 +10675,7 @@ async function handleDeleteTransaction(txId) {
 
   closeBottomSheet();
   renderCurrentRoute('none');
-  showToast('明細をゴミ箱へ移動しました', 'info', 5000, {
+  showToast('明細をゴミ箱へ移動しました', 'info', UNDO_TOAST_DURATION_MS, {
     label: '元に戻す',
     onClick: () => handleUndoTrashTransaction(txId),
   });
@@ -10603,15 +10819,30 @@ function renderCategorySheetContent() {
           <label class="field-label" for="cat-name-input">カテゴリ名</label>
           <span id="cat-name-count" class="char-count tabular-nums">${form.name.trim().length}/${MAX_CATEGORY_NAME_LENGTH}</span>
         </div>
-        <input
-          type="text"
-          id="cat-name-input"
-          class="text-input"
-          maxlength="${MAX_CATEGORY_NAME_LENGTH}"
-          placeholder="例：食費、カフェ、サブスク"
-          value="${escapeHtml(form.name)}"
-          ${form.isSystem ? 'disabled' : ''}
-        >
+        ${
+          form.isSystem
+            ? `<input
+                type="text"
+                id="cat-name-input"
+                class="text-input"
+                maxlength="${MAX_CATEGORY_NAME_LENGTH}"
+                placeholder="例：食費、カフェ、サブスク"
+                value="${escapeHtml(form.name)}"
+                disabled
+              >`
+            : renderClearableInputHtml(
+                'cat-name-input',
+                `<input
+                  type="text"
+                  id="cat-name-input"
+                  class="text-input"
+                  maxlength="${MAX_CATEGORY_NAME_LENGTH}"
+                  placeholder="例：食費、カフェ、サブスク"
+                  value="${escapeHtml(form.name)}"
+                >`,
+                Boolean(form.name)
+              )
+        }
         ${
           form.isSystem
             ? '<p class="field-hint">「未分類」は名称・種別を変更できません。色とアイコンのみ変更できます。</p>'
@@ -10638,17 +10869,21 @@ function renderCategorySheetContent() {
           </label>
           <div class="hex-input-wrap">
             <label class="sr-only" for="cat-hex-input">HEXカラーコード</label>
-            <input
-              type="text"
-              id="cat-hex-input"
-              class="text-input hex-input tabular-nums"
-              value="${escapeHtml(form.hexInput)}"
-              maxlength="7"
-              spellcheck="false"
-              autocomplete="off"
-              placeholder="#3B82F6"
-              aria-invalid="${!hexValid}"
-            >
+            ${renderClearableInputHtml(
+              'cat-hex-input',
+              `<input
+                type="text"
+                id="cat-hex-input"
+                class="text-input hex-input tabular-nums"
+                value="${escapeHtml(form.hexInput)}"
+                maxlength="7"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="#3B82F6"
+                aria-invalid="${!hexValid}"
+              >`,
+              Boolean(form.hexInput)
+            )}
           </div>
         </div>
         <p id="cat-color-error" class="field-error">${
@@ -10693,6 +10928,7 @@ function renderCategorySheetContent() {
   const saveBtn = document.getElementById('cat-save-btn');
 
   const syncCategoryUi = () => {
+    syncInputClearButton(hexInput);
     const nv = form.isSystem
       ? { valid: true, value: form.name, error: '' }
       : validateCategoryName(form.name);
@@ -11108,7 +11344,7 @@ function setupBottomSheetGestures() {
       if (
         !fromHandle &&
         e.target.closest(
-          'input, textarea, select, .swipe-row__actions, [data-drag-handle], .sheet-dock, .sheet-footer'
+          'input, textarea, select, .input-clear-btn, .swipe-row__actions, [data-drag-handle], .sheet-dock, .sheet-footer'
         )
       ) {
         return;
@@ -11461,16 +11697,20 @@ function openResetFlowDialog() {
       </div>
       <div class="reset-input-wrap">
         <label class="sr-only" for="reset-confirm-input">確認用アルファベット列</label>
-        <input
-          type="text"
-          id="reset-confirm-input"
-          class="text-input reset-confirm-input"
-          placeholder="上の文字列を入力"
-          autocomplete="off"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-        >
+        ${renderClearableInputHtml(
+          'reset-confirm-input',
+          `<input
+            type="text"
+            id="reset-confirm-input"
+            class="text-input reset-confirm-input"
+            placeholder="上の文字列を入力"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          >`,
+          false
+        )}
         <p id="reset-input-error" class="field-error" role="alert"></p>
       </div>
     `;
@@ -11563,6 +11803,27 @@ function openResetFlowDialog() {
   });
 }
 
+function dismissToast({ animate = false } = {}) {
+  if (state.toastTimer) {
+    clearTimeout(state.toastTimer);
+    state.toastTimer = null;
+  }
+  const toastEl = dom.toastRegion.querySelector('.toast');
+  if (!toastEl || !animate || prefersReducedMotion()) {
+    dom.toastRegion.innerHTML = '';
+    return;
+  }
+  toastEl.classList.remove('is-dragging');
+  toastEl.classList.add('is-dismissing');
+  toastEl.style.transform = 'translate3d(0, 68px, 0)';
+  toastEl.style.opacity = '0';
+  window.setTimeout(() => {
+    if (toastEl.isConnected) {
+      dom.toastRegion.innerHTML = '';
+    }
+  }, 170);
+}
+
 function showToast(message, variant = 'info', durationMs = 3000, action = null) {
   if (state.toastTimer) {
     clearTimeout(state.toastTimer);
@@ -11586,18 +11847,110 @@ function showToast(message, variant = 'info', durationMs = 3000, action = null) 
     </div>
   `;
 
+  const toastEl = dom.toastRegion.querySelector('.toast');
+  let suppressActionClickUntil = 0;
+
+  if (toastEl) {
+    let startX = 0;
+    let startY = 0;
+    let currentDy = 0;
+    let startTime = 0;
+    let tracking = false;
+    let dragging = false;
+
+    const begin = (x, y) => {
+      tracking = true;
+      dragging = false;
+      startX = x;
+      startY = y;
+      currentDy = 0;
+      startTime = performance.now();
+    };
+
+    const move = (x, y, ev) => {
+      if (!tracking) return;
+      const dx = x - startX;
+      const dy = y - startY;
+      if (!dragging) {
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        if (dy <= 0 || dy <= Math.abs(dx) * 1.1) {
+          tracking = false;
+          return;
+        }
+        dragging = true;
+        toastEl.classList.add('is-dragging');
+      }
+      if (ev && ev.cancelable) ev.preventDefault();
+      currentDy = Math.max(0, dy);
+      toastEl.style.transform = `translate3d(0, ${currentDy}px, 0)`;
+      toastEl.style.opacity = String(Math.max(0.2, 1 - currentDy / 90));
+    };
+
+    const finish = (cancelled) => {
+      if (!tracking) return;
+      const wasDragging = dragging;
+      tracking = false;
+      dragging = false;
+      if (!wasDragging) return;
+
+      suppressActionClickUntil = performance.now() + 350;
+      const elapsed = Math.max(1, performance.now() - startTime);
+      const velocity = currentDy / elapsed;
+      if (!cancelled && (currentDy >= 24 || (currentDy >= 10 && velocity >= 0.25))) {
+        dismissToast({ animate: true });
+      } else {
+        toastEl.classList.remove('is-dragging');
+        toastEl.style.transform = '';
+        toastEl.style.opacity = '';
+      }
+    };
+
+    toastEl.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length !== 1) return;
+        begin(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+    toastEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!tracking || e.touches.length !== 1) return;
+        move(e.touches[0].clientX, e.touches[0].clientY, e);
+      },
+      { passive: false }
+    );
+    toastEl.addEventListener('touchend', () => finish(false), { passive: true });
+    toastEl.addEventListener('touchcancel', () => finish(true), { passive: true });
+
+    // PC ブラウザでも下ドラッグで消せるようマウス操作にも対応
+    toastEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      begin(e.clientX, e.clientY);
+      const onMouseMove = (me) => move(me.clientX, me.clientY, me);
+      const onMouseUp = () => {
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        finish(false);
+      };
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', onMouseUp);
+    });
+  }
+
   if (hasAction) {
     let clicked = false;
     const actionBtn = document.getElementById('toast-action-btn');
     if (actionBtn) {
-      actionBtn.addEventListener('click', () => {
+      actionBtn.addEventListener('click', (e) => {
+        if (performance.now() < suppressActionClickUntil) {
+          e.preventDefault();
+          return;
+        }
         if (clicked) return;
         clicked = true;
-        if (state.toastTimer) {
-          clearTimeout(state.toastTimer);
-          state.toastTimer = null;
-        }
-        dom.toastRegion.innerHTML = '';
+        dismissToast({ animate: false });
         action.onClick();
       });
     }

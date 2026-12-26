@@ -326,7 +326,7 @@ export function renderAnnualBarChart(container, options) {
         }
       }
 
-      const ariaDesc = `${m.year}年${m.month}月 収入${formatCurrency(m.income)} 支出${formatCurrency(m.expense)} 収支差${formatCurrency(m.balance)}`;
+      const ariaDesc = `${m.year}年${m.month}月 収入${formatCurrency(m.income)} 支出${formatCurrency(m.expense)} 収支${formatCurrency(m.balance)}`;
 
       return `
         <g
@@ -399,7 +399,7 @@ export function renderAnnualBarChart(container, options) {
             <span class="bar-inspector__val is-expense tabular-nums">${formatCurrency(activeMonth.expense)}</span>
           </div>
           <div class="bar-inspector__cell">
-            <span class="bar-inspector__label">収支差</span>
+            <span class="bar-inspector__label">収支</span>
             <span class="bar-inspector__val ${activeMonth.balance < 0 ? 'is-negative' : ''} tabular-nums">${formatCurrency(activeMonth.balance)}</span>
           </div>
         </div>
@@ -407,7 +407,7 @@ export function renderAnnualBarChart(container, options) {
     `
     : `
       <div class="bar-inspector bar-inspector--hint">
-        各月の棒をタップすると収入・支出・収支差を表示します
+        各月の棒をタップすると収入・支出・収支を表示します
       </div>
     `;
 

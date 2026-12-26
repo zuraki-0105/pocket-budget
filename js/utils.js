@@ -256,6 +256,16 @@ export function formatPercent(part, total) {
 }
 
 /**
+ * バイト数を読みやすい単位（B / KB / MB）へ整形する
+ */
+export function formatByteSize(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
  * 年度まとめ「月平均額」の分母と注記を仕様ルール通りに算出
  * - 過去年度: 12ヶ月固定
  * - 現在年度: 4月〜現在月の経過月数（1〜12）
@@ -292,7 +302,7 @@ export function normalizeAmountInput(raw) {
 }
 
 /**
- * 金額の簡易電卓入力を正規化する（数字・四則演算子 + - × ÷・小数点のみ許可）
+ * 金額の簡易電卓入力を正規化する（数字・四則演算子 + - × ÷・小数点のみ許可／コンマ等は除去）
  */
 export function normalizeAmountExpression(raw) {
   if (typeof raw !== 'string') return '';
@@ -305,6 +315,22 @@ export function normalizeAmountExpression(raw) {
     .replace(/[．。]/g, '.')
     .replace(/\s+/g, '');
   return converted.replace(/[^0-9+\-×÷.]/g, '');
+}
+
+/**
+ * 金額入力欄の表示用に、数値（または電卓式中の各数値の整数部）へ 3 桁区切りコンマを付与する
+ * 例: "12000" -> "12,000", "12000+3500×2" -> "12,000+3,500×2"
+ */
+export function formatAmountInputDisplay(raw) {
+  const expr = normalizeAmountExpression(String(raw ?? ''));
+  if (!expr) return '';
+  return expr.replace(/[0-9]+(?:\.[0-9]*)?/g, (token) => {
+    const dotIdx = token.indexOf('.');
+    const intPart = dotIdx >= 0 ? token.slice(0, dotIdx) : token;
+    const decPart = dotIdx >= 0 ? token.slice(dotIdx) : '';
+    const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return `${withCommas}${decPart}`;
+  });
 }
 
 /**
