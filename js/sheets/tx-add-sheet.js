@@ -1,0 +1,821 @@
+/**
+ * 収支追加シート本体（シェル・タブ切替・フッター・スワイプページャー・定型保存）
+ */
+
+import { SYSTEM_CATEGORY_IDS, isQuotaExceededError, putTemplate } from '../db.js';
+import { renderUiIcon } from '../icons.js';
+import {
+  escapeHtml,
+  formatDateString,
+  generateId,
+  getTodayParts,
+  getTodayString,
+  parseDateString,
+  validateAmount,
+  validateMemo,
+  validateTransactionName,
+} from '../utils.js';
+import { closeBottomSheet, openBottomSheet } from '../core/bottom-sheet.js';
+import { SWIPE_LOCK_SLOP_PX, rubberBand } from '../core/page-transition.js';
+import { renderCurrentRoute } from '../core/router.js';
+import {
+  dom,
+  getNextTemplateTopOrder,
+  state,
+  syncDerivedLists,
+} from '../core/state.js';
+import { closeOpenSwipeRow, swipeRowState } from '../core/swipe-row.js';
+import { focusWithoutScroll, showQuotaErrorToast, showToast } from '../core/ui-feedback.js';
+import { renderAddSheetPane } from './tx-add-panes.js';
+import { handleSaveTransaction, renderEditTransactionSheet } from './tx-edit-sheet.js';
+import {
+  ADD_SHEET_TABS,
+  createEmptyAddDraft,
+  getActiveAddDraft,
+  getDisplayCategoriesForPicker,
+  getOffsetLocalDateString,
+  sheetPagerState,
+} from './tx-form-helpers.js';
+import {
+  abortCategoryReorder,
+  cancelCategoryReorderPending,
+  categoryReorderState,
+} from '../views/categories.js';
+
+export function openTransactionSheet(existingTx) {
+  closeOpenSwipeRow({ immediate: true });
+  const isEdit = Boolean(existingTx);
+  const today = getTodayParts();
+
+  // 新規作成時のデフォルト日付：カレンダーで選択中の日付があれば優先、なければ今月は今日／他月は1日
+  let defaultDate = today.dateStr;
+  if (isEdit) {
+    defaultDate = existingTx.date;
+  } else if (state.route?.view === 'month') {
+    if (
+      state.monthMainTab === 'calendar' &&
+      state.monthSelectedDate &&
+      state.monthSelectedDate.startsWith(state.route.yearMonth)
+    ) {
+      defaultDate = state.monthSelectedDate;
+    } else if (state.route.yearMonth === today.yearMonth) {
+      defaultDate = today.dateStr;
+    } else {
+      defaultDate = formatDateString(state.route.year, state.route.month, 1);
+    }
+  }
+
+  const targetFiscalYear =
+    state.route?.view === 'month'
+      ? state.route.fiscalYear
+      : state.route?.view === 'annual'
+        ? state.route.fiscalYear
+        : today.fiscalYear;
+
+  if (isEdit) {
+    const initialType = existingTx.type;
+    const form = {
+      isEdit: true,
+      id: existingTx.id,
+      createdAt: existingTx.createdAt,
+      historyDeletedAt: existingTx.historyDeletedAt,
+      recurringId: existingTx.recurringId,
+      recurringYearMonth: existingTx.recurringYearMonth,
+      type: initialType,
+      amountRaw: String(existingTx.amount),
+      calcOpen: false,
+      categoryId: existingTx.categoryId,
+      date: defaultDate,
+      name: existingTx.name || '',
+      memo: existingTx.memo || '',
+      flagged: Boolean(existingTx.flagged),
+      saveAsTemplate: false,
+    };
+    state.sheet = { mode: 'transaction', isEdit: true, form };
+  } else {
+    state.sheet = {
+      mode: 'transaction',
+      isEdit: false,
+      tab: 'manual',           // 'manual' | 'templates' | 'history'
+      historySortDir: 'desc',  // 'desc' (新しい順) | 'asc' (古い順)
+      targetFiscalYear,
+      defaultDate,
+      date: defaultDate,       // 3タブ共通の日付（定型・履歴選択でも上書きしない）
+      flagged: false,
+      manualForm: createEmptyAddDraft('expense'),
+      templateMode: 'list',    // 'list' | 'pick' | 'create' | 'edit'
+      templatePick: null,
+      templateForm: null,
+      historyPick: null,
+    };
+  }
+
+  renderTransactionSheetContent();
+  openBottomSheet();
+
+  // 新規作成時は入力タブの金額入力へ素早くフォーカス
+  if (!isEdit) {
+    requestAnimationFrame(() => {
+      const amountEl = document.getElementById('tx-amount-input-manual');
+      focusWithoutScroll(amountEl);
+    });
+  }
+}
+
+export function openTemplateFormInSheet(existingTemplate = null) {
+  if (!state.sheet || state.sheet.mode !== 'transaction' || state.sheet.isEdit) return;
+  closeOpenSwipeRow({ immediate: true });
+  const isEdit = Boolean(existingTemplate);
+  const type = isEdit ? existingTemplate.type : 'expense';
+  const cats = getDisplayCategoriesForPicker(type);
+  const validCat =
+    isEdit && state.categories.some((c) => c.id === existingTemplate.categoryId && c.type === type)
+      ? existingTemplate.categoryId
+      : cats[0]?.id || SYSTEM_CATEGORY_IDS[type];
+
+  state.sheet.tab = 'templates';
+  state.sheet.templateMode = isEdit ? 'edit' : 'create';
+  state.sheet.templateForm = {
+    isEdit,
+    id: isEdit ? existingTemplate.id : null,
+    createdAt: isEdit ? existingTemplate.createdAt : null,
+    order: isEdit ? existingTemplate.order : undefined,
+    type,
+    amountRaw: isEdit ? String(existingTemplate.amount) : '',
+    calcOpen: false,
+    categoryId: validCat,
+    name: isEdit ? existingTemplate.name || '' : '',
+    memo: isEdit ? existingTemplate.memo || '' : '',
+  };
+
+  setAddSheetTab('templates', { animate: true });
+  renderAddSheetPane('templates', { resetScroll: true });
+  requestAnimationFrame(() => {
+    const amountEl = document.getElementById('tx-amount-input-tplform');
+    focusWithoutScroll(amountEl);
+  });
+}
+
+export function renderTransactionSheetContent() {
+  if (!state.sheet || state.sheet.mode !== 'transaction') return;
+  closeOpenSwipeRow({ immediate: true });
+  const sheet = state.sheet;
+
+  if (sheet.isEdit) {
+    renderEditTransactionSheet(sheet);
+    return;
+  }
+
+  // 既に3タブシェルが構築済みなら各ペインとフッターのみ差分更新（スワイプ位置・スクロール維持）
+  if (dom.sheetContent.querySelector('.sheet-add-shell')) {
+    updateAddSheetTabCounts();
+    ADD_SHEET_TABS.forEach((tabKey) => {
+      renderAddSheetPane(tabKey, { preserveScroll: true });
+    });
+    setAddSheetTab(sheet.tab, { animate: false });
+    syncAddSheetFooter();
+    return;
+  }
+
+  renderAddTransactionShell(sheet);
+}
+
+/* --- 新規追加シート骨格（ヘッダー＋タブ＋統一高さ3ペインページャー＋共通日付＆保存バー） --- */
+function renderAddTransactionShell(sheet) {
+  const activeIdx = Math.max(0, ADD_SHEET_TABS.indexOf(sheet.tab));
+
+  dom.sheetContent.innerHTML = `
+    <div class="sheet-add-shell">
+      <div class="sheet-add-top">
+        <div class="sheet-header">
+          <h2 id="sheet-title" class="sheet-title">収支を追加</h2>
+          <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="閉じる">
+            ${renderUiIcon('close', 'sheet-close-btn__svg')}
+          </button>
+        </div>
+
+        <div class="segmented segmented--full sheet-mode-tabs" role="tablist" aria-label="収支追加の方法">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${sheet.tab === 'manual'}"
+            class="segmented__btn ${sheet.tab === 'manual' ? 'is-active' : ''}"
+            data-add-tab="manual"
+          >入力</button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${sheet.tab === 'templates'}"
+            class="segmented__btn ${sheet.tab === 'templates' ? 'is-active' : ''}"
+            data-add-tab="templates"
+          >定型${state.templates.length > 0 ? ` (${state.templates.length})` : ''}</button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${sheet.tab === 'history'}"
+            class="segmented__btn ${sheet.tab === 'history' ? 'is-active' : ''}"
+            data-add-tab="history"
+          >履歴</button>
+        </div>
+      </div>
+
+      <div class="sheet-pager" id="sheet-pager">
+        <div
+          class="sheet-pager__track"
+          id="sheet-pager-track"
+          style="transform: translate3d(${-activeIdx * 100}%, 0, 0)"
+        >
+          <div class="sheet-pager__pane ${sheet.tab === 'manual' ? 'is-active' : ''}" data-pager-pane="manual"></div>
+          <div class="sheet-pager__pane ${sheet.tab === 'templates' ? 'is-active' : ''}" data-pager-pane="templates"></div>
+          <div class="sheet-pager__pane ${sheet.tab === 'history' ? 'is-active' : ''}" data-pager-pane="history"></div>
+        </div>
+      </div>
+
+      <div class="sheet-dock" id="sheet-dock"></div>
+    </div>
+  `;
+
+  const catBackBtn = document.getElementById('cat-sheet-back-btn');
+  if (catBackBtn) {
+    catBackBtn.addEventListener('click', () => {
+      closeBottomSheet();
+    });
+  }
+  document.getElementById('sheet-close-btn').addEventListener('click', () => {
+    closeBottomSheet();
+  });
+
+  dom.sheetContent.querySelectorAll('[data-add-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTab = btn.getAttribute('data-add-tab');
+      setAddSheetTab(nextTab, { animate: true });
+    });
+  });
+
+  ADD_SHEET_TABS.forEach((tabKey) => {
+    renderAddSheetPane(tabKey, { resetScroll: true });
+  });
+  syncAddSheetFooter();
+}
+
+function updateAddSheetTabCounts() {
+  const tplTabBtn = dom.sheetContent.querySelector('[data-add-tab="templates"]');
+  if (tplTabBtn) {
+    tplTabBtn.textContent =
+      state.templates.length > 0 ? `定型 (${state.templates.length})` : '定型';
+  }
+}
+
+function setAddSheetTab(nextTab, { animate = true } = {}) {
+  const sheet = state.sheet;
+  if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
+  const idx = ADD_SHEET_TABS.indexOf(nextTab);
+  if (idx < 0) return;
+
+  closeOpenSwipeRow({ immediate: true });
+  abortCategoryReorder();
+  sheet.tab = nextTab;
+
+  const track = document.getElementById('sheet-pager-track');
+  if (track) {
+    if (!animate) track.classList.add('is-dragging');
+    else track.classList.remove('is-dragging');
+    track.style.transform = `translate3d(${-idx * 100}%, 0, 0)`;
+    if (!animate) {
+      void track.offsetWidth;
+      track.classList.remove('is-dragging');
+    }
+  }
+
+  dom.sheetContent.querySelectorAll('[data-add-tab]').forEach((btn) => {
+    const active = btn.getAttribute('data-add-tab') === nextTab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  dom.sheetContent.querySelectorAll('[data-pager-pane]').forEach((pane) => {
+    pane.classList.toggle('is-active', pane.getAttribute('data-pager-pane') === nextTab);
+  });
+
+  syncAddSheetFooter();
+}
+
+/* --- 同一画面下部：共通の日付入力・フラグ・保存バー（定型登録中は定型保存バー） --- */
+export function syncAddSheetSaveButtonState() {
+  const sheet = state.sheet;
+  if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
+
+  if (
+    sheet.tab === 'templates' &&
+    (sheet.templateMode === 'create' || sheet.templateMode === 'edit')
+  ) {
+    const tf = sheet.templateForm;
+    const btn = document.getElementById('tpl-save-btn');
+    if (btn && tf) {
+      btn.disabled = !(
+        validateAmount(tf.amountRaw).valid &&
+        validateTransactionName(tf.name).valid &&
+        validateMemo(tf.memo).valid
+      );
+    }
+    return;
+  }
+
+  const saveBtn = document.getElementById('tx-save-btn');
+  if (!saveBtn) return;
+  const draft = getActiveAddDraft(sheet);
+  if (!draft) {
+    saveBtn.disabled = true;
+    return;
+  }
+  const canSave =
+    validateAmount(draft.amountRaw).valid &&
+    validateTransactionName(draft.name).valid &&
+    validateMemo(draft.memo).valid &&
+    Boolean(parseDateString(sheet.date));
+  saveBtn.disabled = !canSave;
+}
+
+export function syncAddSheetFooter() {
+  const sheet = state.sheet;
+  if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
+  const dock = document.getElementById('sheet-dock');
+  if (!dock) return;
+
+  // 定型の新規登録／編集中は日付欄を出さず定型保存バーを表示（DOMはモード切替時のみ構築）
+  if (
+    sheet.tab === 'templates' &&
+    (sheet.templateMode === 'create' || sheet.templateMode === 'edit') &&
+    sheet.templateForm
+  ) {
+    const tf = sheet.templateForm;
+    const canSaveTpl =
+      validateAmount(tf.amountRaw).valid &&
+      validateTransactionName(tf.name).valid &&
+      validateMemo(tf.memo).valid;
+    const tplSaveLabel = tf.isEdit ? '定型を更新' : '定型を登録';
+
+    if (dock.getAttribute('data-dock-mode') !== 'tpl') {
+      dock.setAttribute('data-dock-mode', 'tpl');
+      dock.innerHTML = `
+        <div class="sheet-dock__tpl-actions">
+          <button type="button" class="btn btn--secondary" id="tpl-cancel-btn">キャンセル</button>
+          <button type="button" class="btn btn--primary btn--grow" id="tpl-save-btn"></button>
+        </div>
+      `;
+      document.getElementById('tpl-cancel-btn').addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+        cur.templateMode = 'list';
+        cur.templateForm = null;
+        renderAddSheetPane('templates', { resetScroll: true });
+        syncAddSheetFooter();
+      });
+      document.getElementById('tpl-save-btn').addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || cur.isEdit || !cur.templateForm) return;
+        handleSaveTemplate(cur.templateForm);
+      });
+    }
+
+    const tplSaveBtn = document.getElementById('tpl-save-btn');
+    if (tplSaveBtn) {
+      tplSaveBtn.textContent = tplSaveLabel;
+      tplSaveBtn.disabled = !canSaveTpl;
+    }
+    return;
+  }
+
+  const draft = getActiveAddDraft(sheet);
+  const dateParsed = parseDateString(sheet.date);
+  const todayStr = getTodayString();
+  const yesterdayStr = getOffsetLocalDateString(-1);
+
+  let hintText = '';
+  let hintIsError = false;
+  if (!dateParsed) {
+    hintText = '有効な日付を選択してください';
+    hintIsError = true;
+  } else if (state.route?.view === 'month') {
+    const targetYM = sheet.date.slice(0, 7);
+    if (targetYM !== state.route.yearMonth) {
+      hintText = `${dateParsed.year}年${dateParsed.month}月として保存されます`;
+    }
+  }
+
+  const canSave =
+    Boolean(draft) &&
+    validateAmount(draft.amountRaw).valid &&
+    validateTransactionName(draft.name).valid &&
+    validateMemo(draft.memo).valid &&
+    Boolean(dateParsed);
+
+  const saveLabel = draft
+    ? draft.saveAsTemplate
+      ? '保存して定型にも追加'
+      : '保存する'
+    : sheet.tab === 'templates'
+      ? '定型を選択してください'
+      : '履歴を選択してください';
+
+  // 初回のみ DOM を構築し、以降は既存ボタン要素を破棄せず差分更新（タップ空振り防止）
+  if (dock.getAttribute('data-dock-mode') !== 'tx') {
+    dock.setAttribute('data-dock-mode', 'tx');
+    dock.innerHTML = `
+      <div class="sheet-dock__date-row">
+        <div class="sheet-dock__date-wrap">
+          <label class="sheet-dock__date-label" for="tx-date-input">日付</label>
+          <input
+            type="date"
+            id="tx-date-input"
+            class="text-input sheet-dock__date-input tabular-nums"
+            required
+          >
+        </div>
+        <div class="sheet-dock__quick">
+          <button
+            type="button"
+            class="dock-chip"
+            id="dock-date-today-btn"
+            data-dock-date="${escapeHtml(todayStr)}"
+          >今日</button>
+          <button
+            type="button"
+            class="dock-chip"
+            id="dock-date-yesterday-btn"
+            data-dock-date="${escapeHtml(yesterdayStr)}"
+          >昨日</button>
+        </div>
+        <button
+          type="button"
+          class="dock-flag-btn"
+          id="tx-flag-toggle-btn"
+          aria-pressed="false"
+          aria-label="フラグを切り替え"
+          title="フラグ"
+        ></button>
+      </div>
+      <p id="tx-dock-hint" class="field-hint sheet-dock__hint" hidden></p>
+      <button
+        type="button"
+        class="btn btn--primary btn--full"
+        id="tx-save-btn"
+      ></button>
+    `;
+
+    const handleDateUpdate = (e) => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+      cur.date = e.target.value;
+      syncAddSheetFooter();
+    };
+    const dateEl = document.getElementById('tx-date-input');
+    dateEl.addEventListener('change', handleDateUpdate);
+    dateEl.addEventListener('input', handleDateUpdate);
+
+    dock.querySelectorAll('[data-dock-date]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+        cur.date = btn.getAttribute('data-dock-date');
+        syncAddSheetFooter();
+      });
+    });
+
+    document.getElementById('tx-flag-toggle-btn').addEventListener('click', () => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+      cur.flagged = !cur.flagged;
+      syncAddSheetFooter();
+    });
+
+    document.getElementById('tx-save-btn').addEventListener('click', () => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+      const activeDraft = getActiveAddDraft(cur);
+      if (!activeDraft) return;
+      handleSaveTransaction({
+        isEdit: false,
+        type: activeDraft.type,
+        amountRaw: activeDraft.amountRaw,
+        categoryId: activeDraft.categoryId,
+        name: activeDraft.name,
+        memo: activeDraft.memo,
+        date: cur.date,
+        flagged: cur.flagged,
+        saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
+      });
+    });
+  }
+
+  const dateInput = document.getElementById('tx-date-input');
+  if (dateInput && dateInput.value !== sheet.date) {
+    dateInput.value = sheet.date;
+  }
+
+  const todayBtn = document.getElementById('dock-date-today-btn');
+  if (todayBtn) {
+    todayBtn.setAttribute('data-dock-date', todayStr);
+    todayBtn.classList.toggle('is-active', sheet.date === todayStr);
+  }
+  const yesterdayBtn = document.getElementById('dock-date-yesterday-btn');
+  if (yesterdayBtn) {
+    yesterdayBtn.setAttribute('data-dock-date', yesterdayStr);
+    yesterdayBtn.classList.toggle('is-active', sheet.date === yesterdayStr);
+  }
+
+  const flagBtn = document.getElementById('tx-flag-toggle-btn');
+  if (flagBtn) {
+    const flagStr = String(Boolean(sheet.flagged));
+    flagBtn.classList.toggle('is-active', Boolean(sheet.flagged));
+    flagBtn.setAttribute('aria-pressed', flagStr);
+    if (flagBtn.getAttribute('data-flag-rendered') !== flagStr) {
+      flagBtn.setAttribute('data-flag-rendered', flagStr);
+      flagBtn.innerHTML = renderUiIcon(
+        sheet.flagged ? 'flagFilled' : 'flag',
+        'dock-flag-btn__svg'
+      );
+    }
+  }
+
+  const hintEl = document.getElementById('tx-dock-hint');
+  if (hintEl) {
+    if (hintText) {
+      hintEl.hidden = false;
+      hintEl.className = `${hintIsError ? 'field-error' : 'field-hint'} sheet-dock__hint`;
+      hintEl.textContent = hintText;
+    } else {
+      hintEl.hidden = true;
+      hintEl.textContent = '';
+    }
+  }
+
+  const saveBtn = document.getElementById('tx-save-btn');
+  if (saveBtn) {
+    saveBtn.textContent = saveLabel;
+    saveBtn.disabled = !canSave;
+  }
+}
+
+/* --- 新規追加シート：入力 / 定型 / 履歴 タブ間の左右スワイプページャー --- */
+export function setupSheetPagerGestures() {
+  const startPager = (target, clientX, clientY, isMouse) => {
+    if (categoryReorderState.dragging) return;
+    const sheet = state.sheet;
+    if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
+    if (!target.closest('.sheet-pager, .sheet-mode-tabs')) return;
+    if (target.closest('.swipe-row__actions')) return;
+    const track = document.getElementById('sheet-pager-track');
+    const pager = document.getElementById('sheet-pager');
+    if (!track || !pager) return;
+
+    const startIndex = Math.max(0, ADD_SHEET_TABS.indexOf(sheet.tab));
+    sheetPagerState.active = {
+      track,
+      width: pager.clientWidth || 360,
+      startIndex,
+      startX: clientX,
+      startY: clientY,
+      dx: 0,
+      target,
+      mode: 'pending',
+      samples: [{ x: clientX, t: performance.now() }],
+      isMouse,
+    };
+  };
+
+  const movePager = (clientX, clientY, ev) => {
+    if (categoryReorderState.dragging) {
+      sheetPagerState.active = null;
+      return;
+    }
+    const a = sheetPagerState.active;
+    if (!a || a.mode === 'ignored') return;
+    const dx = clientX - a.startX;
+    const dy = clientY - a.startY;
+
+    if (a.mode === 'pending') {
+      if (Math.abs(dx) < SWIPE_LOCK_SLOP_PX && Math.abs(dy) < SWIPE_LOCK_SLOP_PX) return;
+      if (Math.abs(dx) <= Math.abs(dy) * 1.15) {
+        a.mode = 'ignored';
+        return;
+      }
+      // スワイプ行上の左スワイプ／開いている行の右スワイプは個別行スワイプを優先
+      const rowEl = a.target?.closest?.('.swipe-row');
+      if (
+        swipeRowState.active?.mode === 'dragging' ||
+        (rowEl && (dx < 0 || rowEl.classList.contains('is-open')))
+      ) {
+        a.mode = 'ignored';
+        return;
+      }
+      cancelCategoryReorderPending();
+      closeOpenSwipeRow({ immediate: true });
+      if (document.activeElement && dom.sheetContent.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      a.mode = 'dragging';
+      a.track.classList.add('is-dragging');
+    }
+
+    if (ev && ev.cancelable) ev.preventDefault();
+    a.dx = dx;
+
+    const now = performance.now();
+    a.samples.push({ x: clientX, t: now });
+    while (a.samples.length > 2 && now - a.samples[0].t > 100) a.samples.shift();
+
+    const base = -a.startIndex * a.width;
+    let delta = dx;
+    if ((a.startIndex === 0 && dx > 0) || (a.startIndex === ADD_SHEET_TABS.length - 1 && dx < 0)) {
+      delta = rubberBand(dx, a.width) * 0.45;
+    } else {
+      delta = Math.max(-a.width, Math.min(a.width, dx));
+    }
+    a.track.style.transform = `translate3d(${base + delta}px, 0, 0)`;
+  };
+
+  const endPager = ({ cancelled = false } = {}) => {
+    const a = sheetPagerState.active;
+    sheetPagerState.active = null;
+    if (!a || a.mode !== 'dragging') return;
+
+    sheetPagerState.suppressClickTarget = a.target;
+    sheetPagerState.suppressClickUntil = performance.now() + 400;
+    a.track.classList.remove('is-dragging');
+
+    let velocity = 0;
+    const s = a.samples;
+    if (s.length >= 2 && performance.now() - s[s.length - 1].t <= 100) {
+      const dt = s[s.length - 1].t - s[0].t;
+      if (dt > 0) velocity = (s[s.length - 1].x - s[0].x) / dt;
+    }
+
+    let nextIndex = a.startIndex;
+    if (!cancelled) {
+      const commitDist = a.width * 0.25;
+      const fast = Math.abs(velocity) >= 0.35;
+      if ((a.dx <= -commitDist || (fast && velocity < 0 && a.dx < -16)) && a.startIndex < ADD_SHEET_TABS.length - 1) {
+        nextIndex = a.startIndex + 1;
+      } else if ((a.dx >= commitDist || (fast && velocity > 0 && a.dx > 16)) && a.startIndex > 0) {
+        nextIndex = a.startIndex - 1;
+      }
+    }
+    setAddSheetTab(ADD_SHEET_TABS[nextIndex], { animate: true });
+  };
+
+  dom.sheetContent.addEventListener(
+    'touchstart',
+    (e) => {
+      sheetPagerState.lastTouchTime = Date.now();
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      startPager(e.target, t.clientX, t.clientY, false);
+    },
+    { passive: true }
+  );
+
+  dom.sheetContent.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!sheetPagerState.active || sheetPagerState.active.isMouse) return;
+      if (e.touches.length !== 1) {
+        endPager({ cancelled: true });
+        return;
+      }
+      const t = e.touches[0];
+      movePager(t.clientX, t.clientY, e);
+    },
+    { passive: false }
+  );
+
+  dom.sheetContent.addEventListener(
+    'touchend',
+    () => {
+      sheetPagerState.lastTouchTime = Date.now();
+      if (sheetPagerState.active && !sheetPagerState.active.isMouse) {
+        endPager({ cancelled: false });
+      }
+    },
+    { passive: true }
+  );
+
+  dom.sheetContent.addEventListener(
+    'touchcancel',
+    () => {
+      if (sheetPagerState.active && !sheetPagerState.active.isMouse) {
+        endPager({ cancelled: true });
+      }
+    },
+    { passive: true }
+  );
+
+  dom.sheetContent.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (Date.now() - sheetPagerState.lastTouchTime < 600) return;
+    if (e.target.closest('input, textarea, select')) return;
+    startPager(e.target, e.clientX, e.clientY, true);
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!sheetPagerState.active || !sheetPagerState.active.isMouse) return;
+    movePager(e.clientX, e.clientY, e);
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (sheetPagerState.active && sheetPagerState.active.isMouse) {
+      endPager({ cancelled: false });
+    }
+  });
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      const t = sheetPagerState.suppressClickTarget;
+      if (
+        t &&
+        performance.now() < sheetPagerState.suppressClickUntil &&
+        (e.target === t || t.contains?.(e.target))
+      ) {
+        sheetPagerState.suppressClickTarget = null;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      sheetPagerState.suppressClickTarget = null;
+    },
+    true
+  );
+}
+
+export async function handleSaveTemplate(tf) {
+  const av = validateAmount(tf.amountRaw);
+  const nv = validateTransactionName(tf.name);
+  const mv = validateMemo(tf.memo);
+  if (!av.valid || !nv.valid || !mv.valid) return;
+
+  const now = Date.now();
+  const validCat = state.categories.find(
+    (c) => c.id === tf.categoryId && c.type === tf.type
+  );
+  const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tf.type];
+
+  // 日付は保存しない（種別・金額・カテゴリ・名前・メモ・並び順）
+  const record = {
+    id: tf.isEdit ? tf.id : generateId('tpl'),
+    type: tf.type,
+    amount: av.value,
+    categoryId,
+    name: nv.value,
+    memo: mv.value,
+    order:
+      tf.isEdit && typeof tf.order === 'number' && Number.isFinite(tf.order)
+        ? tf.order
+        : getNextTemplateTopOrder(),
+    createdAt: tf.isEdit && tf.createdAt ? tf.createdAt : now,
+    updatedAt: now,
+  };
+
+  const snapshot = state.allTemplates;
+  if (tf.isEdit) {
+    state.allTemplates = state.allTemplates.map((t) =>
+      t.id === record.id ? record : t
+    );
+  } else {
+    state.allTemplates = [record, ...state.allTemplates];
+  }
+  syncDerivedLists();
+
+  const fromStandaloneSheet = state.sheet?.mode === 'template';
+  if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
+    state.sheet.templateMode = 'list';
+    state.sheet.templateForm = null;
+    updateAddSheetTabCounts();
+    renderAddSheetPane('templates', { resetScroll: true });
+    syncAddSheetFooter();
+  } else if (fromStandaloneSheet) {
+    closeBottomSheet();
+    renderCurrentRoute('none');
+  }
+  showToast(tf.isEdit ? '定型を更新しました' : '定型を登録しました', 'success');
+
+  try {
+    await putTemplate(record);
+  } catch (err) {
+    console.error(err);
+    state.allTemplates = snapshot;
+    syncDerivedLists();
+    if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
+      updateAddSheetTabCounts();
+      renderAddSheetPane('templates', { preserveScroll: true });
+      syncAddSheetFooter();
+    } else if (fromStandaloneSheet) {
+      renderCurrentRoute('none');
+    }
+    if (isQuotaExceededError(err)) {
+      showQuotaErrorToast();
+    } else {
+      showToast('定型の保存に失敗しました。', 'error');
+    }
+  }
+}

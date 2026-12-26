@@ -76,11 +76,15 @@ PC のローカル IP アドレスを `ipconfig` で確認し、スマホのブ�
 ├── css/
 │   └── style.css       # スタイルシート
 ├── js/
-│   ├── app.js          # メインコントローラ・画面描画・イベント制御
-│   ├── db.js           # IndexedDB データアクセス層
+│   ├── app.js          # エントリーポイント（初期化・イベント結線・起動）
+│   ├── db.js           # IndexedDB 互換バレル
+│   ├── db/             # IndexedDB 層（connection / records / trash）
+│   ├── core/           # アプリ基盤（constants / state / router / page-transition / swipe-row / bottom-sheet / pwa / ui-feedback / github-sync-controller / recurring-engine）
+│   ├── views/          # 各画面ビュー（month / folders / annual / settings / backup / guide / changelog / trash / categories / recurring）
+│   ├── sheets/         # 入力・編集ボトムシート（tx-form-helpers / tx-add-panes / tx-add-sheet / tx-edit-sheet / category-sheet / recurring-sheet）
 │   ├── charts.js       # 自前 SVG グラフ（円グラフ・棒グラフ）
 │   ├── export.js       # JSON バックアップ/復元・BOM 付き CSV 出力
-│   ├── github-sync.js  # GitHub 非公開リポジトリ自動バックアップ・復元
+│   ├── github-sync.js  # GitHub 非公開リポジトリ通信（Contents/Blob API）
 │   ├── icons.js        # 内蔵 SVG アイコン定義
 │   └── utils.js        # 日付・年度計算・電卓式評価・バリデーション
 ├── icons/              # PWA アプリアイコン

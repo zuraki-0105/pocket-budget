@@ -1,0 +1,772 @@
+/**
+ * 収支フォーム共通パーツ（カテゴリピッカー・簡易電卓・インラインエディタ）
+ */
+
+import { SYSTEM_CATEGORY_IDS } from '../db.js';
+import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import {
+  MAX_MEMO_LENGTH,
+  MAX_TRANSACTION_NAME_LENGTH,
+  escapeHtml,
+  evaluateAmountExpression,
+  formatAmountInputDisplay,
+  formatCurrency,
+  formatDateString,
+  getContrastIconColor,
+  hasAmountOperator,
+  hexToRgba,
+  normalizeAmountExpression,
+  validateAmount,
+  validateMemo,
+  validateTransactionName,
+} from '../utils.js';
+import { CAT_FAV_ONLY_KEY, CAT_FAV_PIN_TOP_KEY, CAT_PICKER_HOLD_MS } from '../core/constants.js';
+import {
+  getCategoriesByType,
+  getCategoryMap,
+  saveBoolPref,
+  state,
+} from '../core/state.js';
+import { focusWithoutScroll, renderClearableInputHtml } from '../core/ui-feedback.js';
+import { openCategorySheet } from './category-sheet.js';
+import { syncAddSheetFooter, syncAddSheetSaveButtonState } from './tx-add-sheet.js';
+
+export const ADD_SHEET_TABS = ['manual', 'templates', 'history'];
+
+export const sheetPagerState = {
+  active: null,
+  suppressClickTarget: null,
+  suppressClickUntil: 0,
+  lastTouchTime: 0,
+};
+
+export function getOffsetLocalDateString(daysOffset) {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysOffset);
+  return formatDateString(d.getFullYear(), d.getMonth() + 1, d.getDate());
+}
+
+/**
+ * 収支入力・編集のカテゴリ選択向けに表示リストを生成（お気に入り優先／絞り込み対応）
+ */
+export function getDisplayCategoriesForPicker(type, selectedCategoryId = null, { preserveSelected = false } = {}) {
+  const all = getCategoriesByType(type);
+  const favs = all.filter((c) => c.favorite);
+  if (favs.length === 0) return all;
+
+  if (state.favCatOnly) {
+    if (
+      preserveSelected &&
+      selectedCategoryId &&
+      !favs.some((c) => c.id === selectedCategoryId)
+    ) {
+      const selCat = all.find((c) => c.id === selectedCategoryId);
+      return selCat ? [selCat, ...favs] : favs;
+    }
+    return favs;
+  }
+
+  if (state.favCatPinTop) {
+    const others = all.filter((c) => !c.favorite);
+    return [...favs, ...others];
+  }
+
+  return all;
+}
+
+export function renderCategoryPickerSectionHtml({
+  key,
+  type,
+  selectedCategoryId,
+  attrName,
+  preserveSelected = false,
+}) {
+  const all = getCategoriesByType(type);
+  const favCount = all.filter((c) => c.favorite).length;
+  const visibleCats = getDisplayCategoriesForPicker(type, selectedCategoryId, {
+    preserveSelected,
+  });
+
+  const favControlsHtml =
+    favCount > 0
+      ? `
+        <div class="cat-fav-controls" role="group" aria-label="お気に入りカテゴリ表示切替">
+          <button
+            type="button"
+            class="cat-fav-chip ${state.favCatPinTop && !state.favCatOnly ? 'is-active' : ''}"
+            data-cat-fav-pin="${escapeHtml(key)}"
+            aria-pressed="${state.favCatPinTop && !state.favCatOnly}"
+          >${renderUiIcon('starFilled', 'cat-fav-chip__svg')}<span>先頭</span></button>
+          <button
+            type="button"
+            class="cat-fav-chip ${state.favCatOnly ? 'is-active' : ''}"
+            data-cat-fav-only="${escapeHtml(key)}"
+            aria-pressed="${state.favCatOnly}"
+          >${renderUiIcon('starFilled', 'cat-fav-chip__svg')}<span>のみ (${favCount})</span></button>
+        </div>
+      `
+      : '';
+
+  return `
+    <div class="sheet-section" data-cat-picker-section="${escapeHtml(key)}">
+      <div class="field-label-row cat-picker-head">
+        <span class="field-label-group">
+          <span class="field-label">カテゴリ</span>
+          <span class="cat-picker-hint">長押しで編集</span>
+        </span>
+        ${favControlsHtml}
+      </div>
+      <div class="cat-grid" role="radiogroup" aria-label="カテゴリ選択（長押しで編集）">
+        ${renderCategoryGridButtons(visibleCats, selectedCategoryId, attrName)}
+      </div>
+    </div>
+  `;
+}
+
+export function bindCategoryPickerSection(
+  scopeEl,
+  { key, type, attrName, preserveSelected = false, getSelectedId, onSelectId, onRerender }
+) {
+  const sectionEl =
+    scopeEl.querySelector(`[data-cat-picker-section="${key}"]`) || scopeEl;
+
+  bindCategoryGridSelection(sectionEl, attrName, onSelectId);
+
+  const pinBtn = sectionEl.querySelector(`[data-cat-fav-pin="${key}"]`);
+  if (pinBtn) {
+    pinBtn.addEventListener('click', () => {
+      if (state.favCatOnly) {
+        state.favCatOnly = false;
+        state.favCatPinTop = true;
+      } else {
+        state.favCatPinTop = !state.favCatPinTop;
+      }
+      saveBoolPref(CAT_FAV_PIN_TOP_KEY, state.favCatPinTop);
+      saveBoolPref(CAT_FAV_ONLY_KEY, state.favCatOnly);
+      onRerender();
+    });
+  }
+
+  const onlyBtn = sectionEl.querySelector(`[data-cat-fav-only="${key}"]`);
+  if (onlyBtn) {
+    onlyBtn.addEventListener('click', () => {
+      state.favCatOnly = !state.favCatOnly;
+      saveBoolPref(CAT_FAV_ONLY_KEY, state.favCatOnly);
+      if (state.favCatOnly && !preserveSelected) {
+        const visible = getDisplayCategoriesForPicker(type, getSelectedId(), {
+          preserveSelected: false,
+        });
+        if (visible.length > 0 && !visible.some((c) => c.id === getSelectedId())) {
+          onSelectId(visible[0].id);
+        }
+      }
+      onRerender();
+    });
+  }
+}
+
+/**
+ * 簡易電卓付き金額入力フィールド（全フォーム共通コンポーネント）
+ */
+export function renderAmountFieldWithCalcHtml({
+  key,
+  type,
+  amountRaw,
+  calcOpen = false,
+  showInitialError = false,
+}) {
+  const av = validateAmount(amountRaw);
+  const formattedVal = formatAmountInputDisplay(amountRaw);
+  const showPreview = av.isExpression && av.valid;
+  const inputId = `tx-amount-input-${key}`;
+  const errorId = `tx-amount-error-${key}`;
+  const previewId = `tx-amount-preview-${key}`;
+
+  return `
+    <div class="amount-field-wrap" data-amount-wrap="${escapeHtml(key)}">
+      <div class="amount-box ${type === 'income' ? 'is-income' : 'is-expense'}">
+        <label class="sr-only" for="${inputId}">金額（円）</label>
+        <span class="amount-box__yen" aria-hidden="true">¥</span>
+        <input
+          type="text"
+          id="${inputId}"
+          class="amount-box__input tabular-nums"
+          inputmode="${calcOpen ? 'decimal' : 'numeric'}"
+          autocomplete="off"
+          placeholder="0"
+          value="${escapeHtml(formattedVal)}"
+          aria-invalid="${!av.valid}"
+          aria-describedby="${errorId}"
+        >
+        <button
+          type="button"
+          class="input-clear-btn amount-clear-btn"
+          data-amount-clear="${escapeHtml(key)}"
+          aria-label="金額をクリア"
+          ${formattedVal ? '' : 'hidden'}
+        >${renderUiIcon('close', 'input-clear-btn__svg')}</button>
+        <button
+          type="button"
+          class="amount-calc-toggle ${calcOpen ? 'is-active' : ''}"
+          data-calc-toggle="${escapeHtml(key)}"
+          aria-expanded="${calcOpen}"
+          aria-label="${calcOpen ? '簡易電卓を閉じる' : '簡易電卓を開く'}"
+          title="簡易電卓（足し算・引き算・割り勘）"
+        >
+          ${renderUiIcon('calculator', 'amount-calc-toggle__svg')}
+        </button>
+      </div>
+      <div class="amount-calc-preview tabular-nums" id="${previewId}" ${showPreview ? '' : 'hidden'}>
+        ${showPreview ? `= ${formatCurrency(av.value)}` : ''}
+      </div>
+      <div class="amount-calc-bar" data-calc-bar="${escapeHtml(key)}" ${calcOpen ? '' : 'hidden'}>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="+" aria-label="足す">＋</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="-" aria-label="引く">−</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="×" aria-label="掛ける">×</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="÷" aria-label="割る">÷</button>
+        <button type="button" class="calc-key calc-key--eq" data-calc-key="=" aria-label="計算を確定">＝</button>
+        <button type="button" class="calc-key calc-key--util" data-calc-key="back" aria-label="1文字消す">${renderUiIcon('backspace', 'calc-key__svg')}</button>
+        <button type="button" class="calc-key calc-key--util" data-calc-key="clear" aria-label="クリア">C</button>
+      </div>
+      <p id="${errorId}" class="field-error amount-field-error" role="alert">${escapeHtml(showInitialError ? av.error : '')}</p>
+    </div>
+  `;
+}
+
+export function bindAmountFieldWithCalc(
+  scopeEl,
+  { key, getValue, setValue, getCalcOpen, setCalcOpen, onChange }
+) {
+  const wrapEl = scopeEl.querySelector(`[data-amount-wrap="${key}"]`);
+  if (!wrapEl) return;
+
+  const inputEl = document.getElementById(`tx-amount-input-${key}`);
+  const errorEl = document.getElementById(`tx-amount-error-${key}`);
+  const previewEl = document.getElementById(`tx-amount-preview-${key}`);
+  const clearBtn = wrapEl.querySelector(`[data-amount-clear="${key}"]`);
+  const toggleBtn = wrapEl.querySelector(`[data-calc-toggle="${key}"]`);
+  const barEl = wrapEl.querySelector(`[data-calc-bar="${key}"]`);
+
+  const setDisplayValue = (rawExpr, { preserveCaretFrom = null } = {}) => {
+    if (!inputEl) return;
+    const formatted = formatAmountInputDisplay(rawExpr);
+    if (inputEl.value !== formatted) {
+      inputEl.value = formatted;
+    }
+    if (preserveCaretFrom !== null) {
+      let count = 0;
+      let nextPos = formatted.length;
+      if (preserveCaretFrom <= 0) {
+        nextPos = 0;
+      } else {
+        for (let i = 0; i < formatted.length; i += 1) {
+          if (formatted[i] !== ',') {
+            count += 1;
+            if (count === preserveCaretFrom) {
+              nextPos = i + 1;
+              break;
+            }
+          }
+        }
+      }
+      try {
+        inputEl.setSelectionRange(nextPos, nextPos);
+      } catch {
+        // 非対応環境は無視
+      }
+    }
+  };
+
+  const syncVisual = (showErrorWhenEmpty = false) => {
+    const raw = getValue();
+    const av = validateAmount(raw);
+    if (clearBtn) {
+      clearBtn.hidden = !raw;
+    }
+    if (previewEl) {
+      if (av.isExpression && av.valid) {
+        previewEl.textContent = `= ${formatCurrency(av.value)}`;
+        previewEl.hidden = false;
+      } else {
+        previewEl.textContent = '';
+        previewEl.hidden = true;
+      }
+    }
+    if (errorEl) {
+      errorEl.textContent = raw || showErrorWhenEmpty ? av.error : '';
+    }
+    if (inputEl) {
+      inputEl.setAttribute('aria-invalid', String(!av.valid));
+    }
+    if (onChange) onChange();
+  };
+
+  if (inputEl) {
+    inputEl.addEventListener('input', () => {
+      const prevVal = inputEl.value;
+      const selStart =
+        typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : prevVal.length;
+      const validCharsBeforeCaret = normalizeAmountExpression(
+        prevVal.slice(0, selStart)
+      ).length;
+      const cleaned = normalizeAmountExpression(prevVal);
+      setValue(cleaned);
+      setDisplayValue(cleaned, { preserveCaretFrom: validCharsBeforeCaret });
+      syncVisual(false);
+    });
+
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && hasAmountOperator(getValue())) {
+        e.preventDefault();
+        const res = evaluateAmountExpression(getValue());
+        if (res.ok && res.value > 0) {
+          const next = String(res.value);
+          setValue(next);
+          setDisplayValue(next);
+        }
+        syncVisual(true);
+      }
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      setValue('');
+      setDisplayValue('');
+      syncVisual(false);
+      focusWithoutScroll(inputEl);
+    });
+  }
+
+  if (toggleBtn && barEl) {
+    toggleBtn.addEventListener('click', () => {
+      const nextOpen = !getCalcOpen();
+      setCalcOpen(nextOpen);
+      barEl.hidden = !nextOpen;
+      toggleBtn.classList.toggle('is-active', nextOpen);
+      toggleBtn.setAttribute('aria-expanded', String(nextOpen));
+      toggleBtn.setAttribute(
+        'aria-label',
+        nextOpen ? '簡易電卓を閉じる' : '簡易電卓を開く'
+      );
+      if (inputEl) {
+        inputEl.setAttribute('inputmode', nextOpen ? 'decimal' : 'numeric');
+        focusWithoutScroll(inputEl);
+      }
+    });
+  }
+
+  if (barEl) {
+    barEl.querySelectorAll('[data-calc-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.getAttribute('data-calc-key');
+        let cur = normalizeAmountExpression(getValue());
+
+        if (k === 'clear') {
+          cur = '';
+          setValue(cur);
+          setDisplayValue(cur);
+          syncVisual(false);
+          focusWithoutScroll(inputEl);
+          return;
+        }
+
+        if (k === 'back') {
+          cur = cur.slice(0, -1);
+          setValue(cur);
+          setDisplayValue(cur);
+          syncVisual(false);
+          focusWithoutScroll(inputEl);
+          return;
+        }
+
+        if (k === '=') {
+          if (!cur) return;
+          const res = evaluateAmountExpression(cur);
+          if (res.ok) {
+            if (res.value < 1) {
+              if (errorEl) errorEl.textContent = '1円以上の金額になるように計算してください';
+            } else {
+              cur = String(res.value);
+              setValue(cur);
+              setDisplayValue(cur);
+              syncVisual(true);
+            }
+          } else {
+            syncVisual(true);
+          }
+          focusWithoutScroll(inputEl);
+          return;
+        }
+
+        // 演算子（+ - × ÷）
+        if (!cur) {
+          focusWithoutScroll(inputEl);
+          return;
+        }
+        if (/[+\-×÷.]$/.test(cur)) {
+          cur = cur.slice(0, -1) + k;
+        } else {
+          cur += k;
+        }
+        setValue(cur);
+        setDisplayValue(cur);
+        if (inputEl) {
+          focusWithoutScroll(inputEl);
+          const len = inputEl.value.length;
+          try {
+            inputEl.setSelectionRange(len, len);
+          } catch {
+            // 非対応環境は無視
+          }
+        }
+        syncVisual(false);
+      });
+    });
+  }
+}
+
+export function createEmptyAddDraft(type = 'expense') {
+  const cats = getDisplayCategoriesForPicker(type);
+  return {
+    type,
+    amountRaw: '',
+    calcOpen: false,
+    categoryId: cats[0]?.id || SYSTEM_CATEGORY_IDS[type],
+    name: '',
+    memo: '',
+    saveAsTemplate: false,
+  };
+}
+
+export function getActiveAddDraft(sheet) {
+  if (sheet.tab === 'manual') return sheet.manualForm;
+  if (sheet.tab === 'templates') {
+    return sheet.templateMode === 'pick' ? sheet.templatePick : null;
+  }
+  if (sheet.tab === 'history') return sheet.historyPick;
+  return null;
+}
+
+function renderCategoryGridButtons(cats, selectedCategoryId, attrName) {
+  return cats
+    .map((cat) => {
+      const selected = cat.id === selectedCategoryId;
+      const iconColor = selected ? getContrastIconColor(cat.color) : cat.color;
+      const bgStyle = selected
+        ? `background:${escapeHtml(cat.color)}; color:${iconColor}; border-color:${escapeHtml(cat.color)}`
+        : `background:${hexToRgba(cat.color, 0.12)}; color:${escapeHtml(cat.color)}; border-color:transparent`;
+      return `
+        <button
+          type="button"
+          role="radio"
+          aria-checked="${selected}"
+          class="cat-grid__item ${selected ? 'is-selected' : ''}"
+          ${attrName}="${escapeHtml(cat.id)}"
+        >
+          ${
+            cat.favorite
+              ? `<span class="cat-grid__star" aria-label="お気に入り">${renderUiIcon('starFilled', 'cat-grid__star-svg')}</span>`
+              : ''
+          }
+          <span class="cat-grid__icon" style="${bgStyle}">
+            ${renderCategoryIcon(cat.iconId, 'cat-grid__svg')}
+          </span>
+          <span class="cat-grid__name">${escapeHtml(cat.name)}</span>
+        </button>
+      `;
+    })
+    .join('');
+}
+
+function bindCategoryGridSelection(scopeEl, attrName, onSelectId) {
+  scopeEl.querySelectorAll(`[${attrName}]`).forEach((btn) => {
+    let holdTimer = null;
+    let holdStartX = 0;
+    let holdStartY = 0;
+    let holdTriggered = false;
+    let lastTouchAt = 0;
+
+    const clearHold = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      btn.classList.remove('is-holding');
+    };
+
+    const startHold = (x, y) => {
+      clearHold();
+      holdTriggered = false;
+      holdStartX = x;
+      holdStartY = y;
+      btn.classList.add('is-holding');
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        btn.classList.remove('is-holding');
+        if (!btn.isConnected) return;
+        const catId = btn.getAttribute(attrName);
+        const cat = state.categories.find((c) => c.id === catId);
+        if (!cat || !state.sheet) return;
+        holdTriggered = true;
+        sheetPagerState.active = null;
+        if (typeof navigator.vibrate === 'function') {
+          try { navigator.vibrate(14); } catch { /* ignore */ }
+        }
+        openCategorySheet(cat, cat.type, { returnSheet: state.sheet });
+      }, CAT_PICKER_HOLD_MS);
+    };
+
+    const checkMove = (x, y) => {
+      if (!holdTimer) return;
+      if (Math.hypot(x - holdStartX, y - holdStartY) > 10) {
+        clearHold();
+      }
+    };
+
+    btn.addEventListener(
+      'touchstart',
+      (e) => {
+        lastTouchAt = Date.now();
+        if (e.touches.length !== 1) {
+          clearHold();
+          return;
+        }
+        startHold(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+    btn.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!holdTimer || e.touches.length !== 1) return;
+        checkMove(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+    btn.addEventListener('touchend', clearHold, { passive: true });
+    btn.addEventListener('touchcancel', clearHold, { passive: true });
+
+    btn.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || Date.now() - lastTouchAt < 600) return;
+      startHold(e.clientX, e.clientY);
+    });
+    btn.addEventListener('mousemove', (e) => checkMove(e.clientX, e.clientY));
+    btn.addEventListener('mouseup', clearHold);
+    btn.addEventListener('mouseleave', clearHold);
+    btn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+
+    btn.addEventListener('click', (e) => {
+      if (holdTriggered) {
+        holdTriggered = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const nextCatId = btn.getAttribute(attrName);
+      onSelectId(nextCatId);
+      const catMap = getCategoryMap();
+      scopeEl.querySelectorAll(`[${attrName}]`).forEach((el) => {
+        const id = el.getAttribute(attrName);
+        const sel = id === nextCatId;
+        el.classList.toggle('is-selected', sel);
+        el.setAttribute('aria-checked', String(sel));
+        const cat = catMap.get(id);
+        const iconBox = el.querySelector('.cat-grid__icon');
+        if (cat && iconBox) {
+          if (sel) {
+            iconBox.style.background = cat.color;
+            iconBox.style.color = getContrastIconColor(cat.color);
+            iconBox.style.borderColor = cat.color;
+          } else {
+            iconBox.style.background = hexToRgba(cat.color, 0.12);
+            iconBox.style.color = cat.color;
+            iconBox.style.borderColor = 'transparent';
+          }
+        }
+      });
+    });
+  });
+}
+
+/* --- 共通：金額・種別・カテゴリ・名前・メモの編集フォーム（入力／定型選択後／履歴選択後で共用） --- */
+export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
+  const nameValidation = validateTransactionName(draft.name);
+  const memoValidation = validateMemo(draft.memo);
+
+  return `
+    <div class="sheet-form sheet-form--pane" data-inline-editor="${key}">
+      ${topBannerHtml}
+      <div class="segmented segmented--full" role="tablist" aria-label="収支種別">
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${draft.type === 'expense'}"
+          class="segmented__btn segmented__btn--expense ${draft.type === 'expense' ? 'is-active' : ''}"
+          data-editor-type="${key}:expense"
+        >支出</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${draft.type === 'income'}"
+          class="segmented__btn segmented__btn--income ${draft.type === 'income' ? 'is-active' : ''}"
+          data-editor-type="${key}:income"
+        >収入</button>
+      </div>
+
+      ${renderAmountFieldWithCalcHtml({
+        key,
+        type: draft.type,
+        amountRaw: draft.amountRaw,
+        calcOpen: Boolean(draft.calcOpen),
+        showInitialError: Boolean(draft.amountRaw),
+      })}
+
+      ${renderCategoryPickerSectionHtml({
+        key,
+        type: draft.type,
+        selectedCategoryId: draft.categoryId,
+        attrName: `data-editor-cat-${key}`,
+        preserveSelected: key !== 'manual',
+      })}
+
+      <div class="field-group">
+        <div class="field-label-row">
+          <label class="field-label" for="tx-name-input-${key}">名前（任意）</label>
+          <span id="tx-name-count-${key}" class="char-count tabular-nums">${draft.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
+        </div>
+        ${renderClearableInputHtml(
+          `tx-name-input-${key}`,
+          `<input
+            type="text"
+            id="tx-name-input-${key}"
+            class="text-input"
+            maxlength="${MAX_TRANSACTION_NAME_LENGTH}"
+            placeholder="例：くら寿司、定期代など"
+            value="${escapeHtml(draft.name)}"
+          >`,
+          Boolean(draft.name)
+        )}
+        <p id="tx-name-error-${key}" class="field-error">${escapeHtml(nameValidation.error)}</p>
+      </div>
+
+      <div class="field-group">
+        <div class="field-label-row">
+          <label class="field-label" for="tx-memo-input-${key}">メモ（任意）</label>
+          <span id="tx-memo-count-${key}" class="char-count tabular-nums">${draft.memo.length}/${MAX_MEMO_LENGTH}</span>
+        </div>
+        ${renderClearableInputHtml(
+          `tx-memo-input-${key}`,
+          `<input
+            type="text"
+            id="tx-memo-input-${key}"
+            class="text-input"
+            maxlength="${MAX_MEMO_LENGTH}"
+            placeholder="例：ランチ、スーパーなど"
+            value="${escapeHtml(draft.memo)}"
+          >`,
+          Boolean(draft.memo)
+        )}
+        <p id="tx-memo-error-${key}" class="field-error">${escapeHtml(memoValidation.error)}</p>
+      </div>
+      ${
+        key === 'manual' || key === 'history'
+          ? `
+            <button
+              type="button"
+              class="template-toggle-row ${draft.saveAsTemplate ? 'is-active' : ''}"
+              id="tx-save-tpl-btn-${key}"
+              aria-pressed="${Boolean(draft.saveAsTemplate)}"
+            >
+              <span class="template-toggle-row__icon">
+                ${renderUiIcon('bookmarkPlus', 'template-toggle-row__svg')}
+              </span>
+              <span class="template-toggle-row__label">今回の入力を定型にも追加</span>
+              <span class="template-toggle-row__state">${draft.saveAsTemplate ? 'ON' : 'OFF'}</span>
+            </button>
+          `
+          : ''
+      }
+    </div>
+  `;
+}
+
+export function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
+  paneEl.querySelectorAll(`[data-editor-type^="${key}:"]`).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextType = btn.getAttribute('data-editor-type').split(':')[1];
+      if (nextType === draft.type) return;
+      draft.type = nextType;
+      const nextCats = getDisplayCategoriesForPicker(nextType);
+      draft.categoryId = nextCats[0]?.id || SYSTEM_CATEGORY_IDS[nextType];
+      onTypeChange();
+    });
+  });
+
+  bindAmountFieldWithCalc(paneEl, {
+    key,
+    getValue: () => draft.amountRaw,
+    setValue: (val) => {
+      draft.amountRaw = val;
+    },
+    getCalcOpen: () => Boolean(draft.calcOpen),
+    setCalcOpen: (open) => {
+      draft.calcOpen = open;
+    },
+    onChange: () => syncAddSheetSaveButtonState(),
+  });
+
+  bindCategoryPickerSection(paneEl, {
+    key,
+    type: draft.type,
+    attrName: `data-editor-cat-${key}`,
+    preserveSelected: key !== 'manual',
+    getSelectedId: () => draft.categoryId,
+    onSelectId: (nextCatId) => {
+      draft.categoryId = nextCatId;
+      syncAddSheetSaveButtonState();
+    },
+    onRerender: () => onTypeChange(),
+  });
+
+  const nameInput = document.getElementById(`tx-name-input-${key}`);
+  const nameCount = document.getElementById(`tx-name-count-${key}`);
+  const nameErrEl = document.getElementById(`tx-name-error-${key}`);
+  const memoInput = document.getElementById(`tx-memo-input-${key}`);
+  const memoCount = document.getElementById(`tx-memo-count-${key}`);
+  const memoErrEl = document.getElementById(`tx-memo-error-${key}`);
+  const saveTplBtn = document.getElementById(`tx-save-tpl-btn-${key}`);
+
+  if (nameInput) {
+    nameInput.addEventListener('input', () => {
+      draft.name = nameInput.value;
+      nameCount.textContent = `${draft.name.length}/${MAX_TRANSACTION_NAME_LENGTH}`;
+      const nv = validateTransactionName(draft.name);
+      nameErrEl.textContent = nv.error;
+      syncAddSheetSaveButtonState();
+    });
+  }
+
+  if (memoInput) {
+    memoInput.addEventListener('input', () => {
+      draft.memo = memoInput.value;
+      memoCount.textContent = `${draft.memo.length}/${MAX_MEMO_LENGTH}`;
+      const mv = validateMemo(draft.memo);
+      memoErrEl.textContent = mv.error;
+      syncAddSheetSaveButtonState();
+    });
+  }
+
+  if (saveTplBtn) {
+    saveTplBtn.addEventListener('click', () => {
+      draft.saveAsTemplate = !draft.saveAsTemplate;
+      saveTplBtn.classList.toggle('is-active', draft.saveAsTemplate);
+      saveTplBtn.setAttribute('aria-pressed', String(draft.saveAsTemplate));
+      const stateEl = saveTplBtn.querySelector('.template-toggle-row__state');
+      if (stateEl) stateEl.textContent = draft.saveAsTemplate ? 'ON' : 'OFF';
+      syncAddSheetFooter();
+    });
+  }
+}

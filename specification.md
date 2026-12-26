@@ -281,13 +281,46 @@
 ├── css/
 │   └── style.css
 └── js/
-    ├── app.js           # ルーティング・初期化・画面描画・イベント制御
-    ├── db.js            # IndexedDBラッパー・CRUD・一括移行・バックアップ復元
-    ├── icons.js         # 内蔵SVGアイコン定義集（25〜30種）
-    ├── charts.js        # 自前SVG/Canvasグラフ描画（円グラフ・棒グラフ・インタラクション）
-    ├── export.js        # JSONバリデーション/復元・BOM付きCSVエクスポート
-    ├── github-sync.js   # GitHub 非公開リポジトリ自動バックアップ・復元（Contents/Blob API）
-    └── utils.js         # 年度計算・日付処理・通貨フォーマット・カラー検証
+    ├── app.js                  # エントリーポイント（初期化・イベント結線・起動）
+    ├── db.js                   # IndexedDB 互換バレル（js/db/* を再エクスポート）
+    ├── db/                     # IndexedDB データアクセス層（機能別）
+    │   ├── connection.js       # 接続・マイグレーション・初期シード・トランザクション基盤
+    │   ├── records.js          # 明細・カテゴリ・定型・固定費の基本 CRUD
+    │   └── trash.js            # ゴミ箱管理・期限自動削除・一括復元・初期化
+    ├── core/                   # アプリ基盤モジュール
+    │   ├── constants.js        # バージョン情報・履歴・定数・カラーパレット
+    │   ├── state.js            # 共有状態・DOMキャッシュ・設定永続化・集計ヘルパー
+    │   ├── ui-feedback.js      # ダイアログ・トースト・クリアボタン・クリップボード
+    │   ├── pwa.js              # エラー境界・永続ストレージ・SW更新制御
+    │   ├── github-sync-controller.js # GitHub自動バックアップ・未取得通知・復元制御
+    │   ├── recurring-engine.js # 固定費・定期収支の毎月自動登録エンジン
+    │   ├── page-transition.js  # iOS風スライド遷移・横スワイプ切替エンジン
+    │   ├── router.js           # ハッシュルーティング・画面描画ディスパッチ・ボトムナビ
+    │   ├── swipe-row.js        # 個別行左スワイプ操作・アクションハンドラ
+    │   └── bottom-sheet.js     # ボトムシート開閉・下スワイプ閉じ・確実保存タップ
+    ├── views/                  # 各画面ビュー（1画面 = 1モジュール）
+    │   ├── month.js            # 月別ページ（サマリー・カレンダー・グラフ・明細一覧）
+    │   ├── folders.js          # フォルダ画面（年度一覧・月一覧）
+    │   ├── annual.js           # 年度まとめページ
+    │   ├── settings.js         # 設定ハブ・表示設定・初期化フロー
+    │   ├── backup.js           # バックアップ・出力画面（JSON/CSV/GitHub UI）
+    │   ├── guide.js            # 使い方ガイド（操作方法・バックアップ 2タブ）
+    │   ├── changelog.js        # バージョン履歴画面
+    │   ├── trash.js            # ゴミ箱画面・30日自動削除
+    │   ├── categories.js       # カテゴリ管理・長押しドラッグ並び替え
+    │   └── recurring.js        # 固定費・定型管理画面
+    ├── sheets/                 # 入力・編集ボトムシート群
+    │   ├── tx-form-helpers.js  # カテゴリピッカー・簡易電卓・インラインエディタ
+    │   ├── tx-add-panes.js     # 収支追加シートの各タブ（入力/定型/履歴）描画
+    │   ├── tx-add-sheet.js     # 収支追加シート本体・フッター・スワイプページャー
+    │   ├── tx-edit-sheet.js    # 明細編集・保存・削除
+    │   ├── category-sheet.js   # カテゴリ作成・編集シート
+    │   └── recurring-sheet.js  # 定型明細・固定費ルール作成/編集シート
+    ├── icons.js                # 内蔵SVGアイコン定義集（100種）
+    ├── charts.js               # 自前SVGグラフ描画（円グラフ・棒グラフ）
+    ├── export.js               # JSONバリデーション/復元・BOM付きCSVエクスポート
+    ├── github-sync.js          # GitHub 非公開リポジトリ通信（Contents/Blob API）
+    └── utils.js                # 年度計算・日付処理・通貨フォーマット・電卓評価・検証
 ```
 
 ## 8. UI/UXデザイン指針（iPhoneネイティブ水準の直感的操作感）
