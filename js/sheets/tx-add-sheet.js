@@ -16,6 +16,7 @@ import {
   validateTransactionName,
 } from '../utils.js';
 import { closeBottomSheet, openBottomSheet } from '../core/bottom-sheet.js';
+import { HISTORY_PAGE_SIZE } from '../core/constants.js';
 import { SWIPE_LOCK_SLOP_PX, rubberBand } from '../core/page-transition.js';
 import { renderCurrentRoute } from '../core/router.js';
 import {
@@ -79,6 +80,7 @@ export function openTransactionSheet(existingTx) {
       id: existingTx.id,
       createdAt: existingTx.createdAt,
       historyDeletedAt: existingTx.historyDeletedAt,
+      previousCategoryId: existingTx.previousCategoryId,
       recurringId: existingTx.recurringId,
       recurringYearMonth: existingTx.recurringYearMonth,
       type: initialType,
@@ -97,7 +99,8 @@ export function openTransactionSheet(existingTx) {
       mode: 'transaction',
       isEdit: false,
       tab: 'manual',           // 'manual' | 'templates' | 'history'
-      historySortDir: 'desc',  // 'desc' (新しい順) | 'asc' (古い順)
+      renderedPanes: new Set(),
+      historyLimit: HISTORY_PAGE_SIZE,
       targetFiscalYear,
       defaultDate,
       date: defaultDate,       // 3タブ共通の日付（定型・履歴選択でも上書きしない）
@@ -140,6 +143,7 @@ export function openTemplateFormInSheet(existingTemplate = null) {
     id: isEdit ? existingTemplate.id : null,
     createdAt: isEdit ? existingTemplate.createdAt : null,
     order: isEdit ? existingTemplate.order : undefined,
+    previousCategoryId: isEdit ? existingTemplate.previousCategoryId : undefined,
     type,
     amountRaw: isEdit ? String(existingTemplate.amount) : '',
     calcOpen: false,
@@ -166,18 +170,29 @@ export function renderTransactionSheetContent() {
     return;
   }
 
-  // 既に3タブシェルが構築済みなら各ペインとフッターのみ差分更新（スワイプ位置・スクロール維持）
+  // 既に3タブシェルが構築済みなら描画済みペインとフッターのみ差分更新（未開ペインは遅延維持）
   if (dom.sheetContent.querySelector('.sheet-add-shell')) {
     updateAddSheetTabCounts();
-    ADD_SHEET_TABS.forEach((tabKey) => {
+    if (!sheet.renderedPanes) sheet.renderedPanes = new Set();
+    sheet.renderedPanes.add(sheet.tab);
+    for (const tabKey of sheet.renderedPanes) {
       renderAddSheetPane(tabKey, { preserveScroll: true });
-    });
+    }
     setAddSheetTab(sheet.tab, { animate: false });
     syncAddSheetFooter();
     return;
   }
 
   renderAddTransactionShell(sheet);
+}
+
+function ensureAddSheetPaneRendered(tabKey) {
+  const sheet = state.sheet;
+  if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
+  if (!sheet.renderedPanes) sheet.renderedPanes = new Set();
+  if (sheet.renderedPanes.has(tabKey)) return;
+  sheet.renderedPanes.add(tabKey);
+  renderAddSheetPane(tabKey, { resetScroll: true });
 }
 
 /* --- 新規追加シート骨格（ヘッダー＋タブ＋統一高さ3ペインページャー＋共通日付＆保存バー） --- */
@@ -225,9 +240,9 @@ function renderAddTransactionShell(sheet) {
           id="sheet-pager-track"
           style="transform: translate3d(${-activeIdx * 100}%, 0, 0)"
         >
-          <div class="sheet-pager__pane ${sheet.tab === 'manual' ? 'is-active' : ''}" data-pager-pane="manual"></div>
-          <div class="sheet-pager__pane ${sheet.tab === 'templates' ? 'is-active' : ''}" data-pager-pane="templates"></div>
-          <div class="sheet-pager__pane ${sheet.tab === 'history' ? 'is-active' : ''}" data-pager-pane="history"></div>
+          <div class="sheet-pager__pane ${sheet.tab === 'manual' ? 'is-active' : ''}" data-pager-pane="manual" ${sheet.tab === 'manual' ? '' : 'inert'}></div>
+          <div class="sheet-pager__pane ${sheet.tab === 'templates' ? 'is-active' : ''}" data-pager-pane="templates" ${sheet.tab === 'templates' ? '' : 'inert'}></div>
+          <div class="sheet-pager__pane ${sheet.tab === 'history' ? 'is-active' : ''}" data-pager-pane="history" ${sheet.tab === 'history' ? '' : 'inert'}></div>
         </div>
       </div>
 
@@ -235,12 +250,6 @@ function renderAddTransactionShell(sheet) {
     </div>
   `;
 
-  const catBackBtn = document.getElementById('cat-sheet-back-btn');
-  if (catBackBtn) {
-    catBackBtn.addEventListener('click', () => {
-      closeBottomSheet();
-    });
-  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -252,9 +261,9 @@ function renderAddTransactionShell(sheet) {
     });
   });
 
-  ADD_SHEET_TABS.forEach((tabKey) => {
-    renderAddSheetPane(tabKey, { resetScroll: true });
-  });
+  // 初回表示はアクティブタブのみ同期描画し、定型・履歴は切替またはスワイプ時に遅延描画する
+  sheet.renderedPanes = new Set([sheet.tab]);
+  renderAddSheetPane(sheet.tab, { resetScroll: true });
   syncAddSheetFooter();
 }
 
@@ -275,6 +284,7 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
   closeOpenSwipeRow({ immediate: true });
   abortCategoryReorder();
   sheet.tab = nextTab;
+  ensureAddSheetPaneRendered(nextTab);
 
   const track = document.getElementById('sheet-pager-track');
   if (track) {
@@ -294,7 +304,10 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
   });
 
   dom.sheetContent.querySelectorAll('[data-pager-pane]').forEach((pane) => {
-    pane.classList.toggle('is-active', pane.getAttribute('data-pager-pane') === nextTab);
+    const isActive = pane.getAttribute('data-pager-pane') === nextTab;
+    pane.classList.toggle('is-active', isActive);
+    if (isActive) pane.removeAttribute('inert');
+    else pane.setAttribute('inert', '');
   });
 
   syncAddSheetFooter();
@@ -616,10 +629,20 @@ export function setupSheetPagerGestures() {
       }
       a.mode = 'dragging';
       a.track.classList.add('is-dragging');
+      // スワイプ方向に見えてくる隣接ペインをオンデマンド描画
+      const targetNeighborIdx = dx < 0 ? a.startIndex + 1 : a.startIndex - 1;
+      if (targetNeighborIdx >= 0 && targetNeighborIdx < ADD_SHEET_TABS.length) {
+        ensureAddSheetPaneRendered(ADD_SHEET_TABS[targetNeighborIdx]);
+      }
     }
 
     if (ev && ev.cancelable) ev.preventDefault();
     a.dx = dx;
+    // ドラッグ途中で反転した場合も反対側の隣接ペインを描画保証
+    const dynamicNeighborIdx = dx < 0 ? a.startIndex + 1 : dx > 0 ? a.startIndex - 1 : -1;
+    if (dynamicNeighborIdx >= 0 && dynamicNeighborIdx < ADD_SHEET_TABS.length) {
+      ensureAddSheetPaneRendered(ADD_SHEET_TABS[dynamicNeighborIdx]);
+    }
 
     const now = performance.now();
     a.samples.push({ x: clientX, t: now });
@@ -775,6 +798,13 @@ export async function handleSaveTemplate(tf) {
     createdAt: tf.isEdit && tf.createdAt ? tf.createdAt : now,
     updatedAt: now,
   };
+  if (
+    tf.isEdit &&
+    tf.previousCategoryId !== undefined &&
+    categoryId === SYSTEM_CATEGORY_IDS[tf.type]
+  ) {
+    record.previousCategoryId = tf.previousCategoryId;
+  }
 
   const snapshot = state.allTemplates;
   if (tf.isEdit) {

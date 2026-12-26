@@ -45,10 +45,28 @@ const SWIPE_ROW_LOCK_PX = 8;
 export const swipeRowState = {
   openRow: null,
   active: null,
+  deleteTimers: new Set(),
+  pendingTrashOps: new Map(),
   suppressClickTarget: null,
   suppressClickUntil: 0,
+  suppressAnyClickUntil: 0,
   lastTouchTime: 0,
 };
+
+export function cancelPendingSwipeRowDeletes() {
+  for (const timerId of swipeRowState.deleteTimers) {
+    clearTimeout(timerId);
+  }
+  swipeRowState.deleteTimers.clear();
+}
+
+function setSwipeActionsInteractive(parts, interactive) {
+  if (!parts.actions) return;
+  parts.actions.setAttribute('aria-hidden', interactive ? 'false' : 'true');
+  const tabIdx = interactive ? '0' : '-1';
+  if (parts.secondaryBtn) parts.secondaryBtn.setAttribute('tabindex', tabIdx);
+  if (parts.primaryBtn) parts.primaryBtn.setAttribute('tabindex', tabIdx);
+}
 
 function getSwipeRowParts(row) {
   return {
@@ -103,7 +121,7 @@ function closeSwipeRow(row, { immediate = false } = {}) {
   if (immediate) row.classList.add('is-dragging');
   else row.classList.remove('is-dragging');
   row.classList.remove('is-open', 'is-full-swipe');
-  if (parts.actions) parts.actions.setAttribute('aria-hidden', 'true');
+  setSwipeActionsInteractive(parts, false);
   if (parts.content && parts.secondaryBtn) {
     applySwipeRowVisual(parts, 0, false);
   }
@@ -130,16 +148,18 @@ function openSwipeRowSnap(row) {
   const revealWidth = parts.primaryBtn ? SWIPE_ROW_REVEAL_W : SWIPE_ROW_ACTION_W;
   row.classList.remove('is-dragging', 'is-full-swipe');
   row.classList.add('is-open');
-  if (parts.actions) parts.actions.setAttribute('aria-hidden', 'false');
+  setSwipeActionsInteractive(parts, true);
   applySwipeRowVisual(parts, -revealWidth, false);
   swipeRowState.openRow = row;
 }
 
 function triggerSwipeRowDeleteAnimation(row, scope, id) {
+  if (!row || row.classList.contains('is-deleting')) return;
   const parts = getSwipeRowParts(row);
   const rowWidth = row.offsetWidth || 360;
   row.classList.remove('is-dragging', 'is-open');
   row.classList.add('is-full-swipe', 'is-deleting');
+  setSwipeActionsInteractive(parts, false);
   if (swipeRowState.openRow === row) swipeRowState.openRow = null;
 
   const h = row.offsetHeight;
@@ -151,9 +171,12 @@ function triggerSwipeRowDeleteAnimation(row, scope, id) {
   row.style.opacity = '0';
 
   const delay = prefersReducedMotion() ? 0 : 190;
-  window.setTimeout(() => {
+  const timerId = window.setTimeout(() => {
+    swipeRowState.deleteTimers.delete(timerId);
+    if (!row.isConnected) return;
     handleSwipeRowAction(scope, id, 'primary');
   }, delay);
+  swipeRowState.deleteTimers.add(timerId);
 }
 
 export function setupSwipeRowGestures() {
@@ -161,6 +184,8 @@ export function setupSwipeRowGestures() {
     if (categoryReorderState.dragging) return;
     if (swipeRowState.openRow && swipeRowState.openRow !== row) {
       closeSwipeRow(swipeRowState.openRow);
+      // 行Aを開いた状態で別行Bをタップした際に、行Bの編集画面へ貫通するのを防止
+      swipeRowState.suppressAnyClickUntil = performance.now() + 400;
     }
     const parts = getSwipeRowParts(row);
     if (!parts.content || !parts.secondaryBtn) return;
@@ -213,7 +238,7 @@ export function setupSwipeRowGestures() {
       cancelCategoryReorderPending();
       a.mode = 'dragging';
       a.row.classList.add('is-dragging');
-      if (a.parts.actions) a.parts.actions.setAttribute('aria-hidden', 'false');
+      setSwipeActionsInteractive(a.parts, true);
     }
 
     if (ev && ev.cancelable) ev.preventDefault();
@@ -362,7 +387,7 @@ export function setupSwipeRowGestures() {
       const btn = e.target.closest('[data-swipe-action]');
       if (!btn) return;
       const row = btn.closest('.swipe-row');
-      if (!row) return;
+      if (!row || row.classList.contains('is-deleting')) return;
       e.preventDefault();
       e.stopPropagation();
       const scope = row.getAttribute('data-swipe-scope');
@@ -406,6 +431,15 @@ export function setupSwipeRowGestures() {
         return;
       }
       swipeRowState.suppressClickTarget = null;
+
+      if (performance.now() < swipeRowState.suppressAnyClickUntil) {
+        swipeRowState.suppressAnyClickUntil = 0;
+        if (!e.target.closest('.swipe-row__actions')) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
 
       const openRow = swipeRowState.openRow;
       if (openRow && !e.target.closest('.swipe-row__actions')) {
@@ -527,16 +561,25 @@ async function handleSwipeDeleteTransaction(txId) {
     onClick: () => handleUndoTrashTransaction(txId),
   });
 
-  try {
-    await moveTransactionToTrash(txId);
-  } catch (err) {
-    console.error(err);
-    state.allTransactions = snapshot;
-    syncDerivedLists();
-    renderCurrentRoute('none');
-    window.scrollTo(0, scrollY);
-    showToast('ゴミ箱への移動に失敗しました。', 'error');
-  }
+  const opKey = `tx:${txId}`;
+  const pendingOp = (async () => {
+    try {
+      await moveTransactionToTrash(txId);
+    } catch (err) {
+      console.error(err);
+      state.allTransactions = snapshot;
+      syncDerivedLists();
+      renderCurrentRoute('none');
+      window.scrollTo(0, scrollY);
+      showToast('ゴミ箱への移動に失敗しました。', 'error');
+    } finally {
+      if (swipeRowState.pendingTrashOps.get(opKey) === pendingOp) {
+        swipeRowState.pendingTrashOps.delete(opKey);
+      }
+    }
+  })();
+  swipeRowState.pendingTrashOps.set(opKey, pendingOp);
+  await pendingOp;
 }
 
 export async function handleUndoTrashTransaction(txId) {
@@ -560,6 +603,11 @@ export async function handleUndoTrashTransaction(txId) {
     window.scrollTo(0, scrollY);
   }
   showToast('明細を元に戻しました', 'success', 2000);
+
+  const pendingTrash = swipeRowState.pendingTrashOps.get(`tx:${txId}`);
+  if (pendingTrash) {
+    await pendingTrash.catch(() => {});
+  }
 
   try {
     await restoreTransactionFromTrash(txId);
@@ -723,21 +771,30 @@ export async function handleSwipeDeleteTemplate(tplId) {
     onClick: () => handleUndoTrashTemplate(tplId),
   });
 
-  try {
-    await moveTemplateToTrash(tplId);
-  } catch (err) {
-    console.error(err);
-    state.allTemplates = snapshot;
-    syncDerivedLists();
-    if (state.sheet?.mode === 'transaction') {
-      renderTransactionSheetContent();
-      dom.sheetContent.scrollTop = sheetScrollTop;
-    } else if (state.route?.view === 'recurring') {
-      renderRecurringView();
-      window.scrollTo(0, pageScrollY);
+  const opKey = `tpl:${tplId}`;
+  const pendingOp = (async () => {
+    try {
+      await moveTemplateToTrash(tplId);
+    } catch (err) {
+      console.error(err);
+      state.allTemplates = snapshot;
+      syncDerivedLists();
+      if (state.sheet?.mode === 'transaction') {
+        renderTransactionSheetContent();
+        dom.sheetContent.scrollTop = sheetScrollTop;
+      } else if (state.route?.view === 'recurring') {
+        renderRecurringView();
+        window.scrollTo(0, pageScrollY);
+      }
+      showToast('ゴミ箱への移動に失敗しました。', 'error');
+    } finally {
+      if (swipeRowState.pendingTrashOps.get(opKey) === pendingOp) {
+        swipeRowState.pendingTrashOps.delete(opKey);
+      }
     }
-    showToast('ゴミ箱への移動に失敗しました。', 'error');
-  }
+  })();
+  swipeRowState.pendingTrashOps.set(opKey, pendingOp);
+  await pendingOp;
 }
 
 async function handleUndoTrashTemplate(tplId) {
@@ -772,6 +829,11 @@ async function handleUndoTrashTemplate(tplId) {
     rerenderAfterTemplateRestore();
   }
   showToast('定型を元に戻しました', 'success', 2000);
+
+  const pendingTrash = swipeRowState.pendingTrashOps.get(`tpl:${tplId}`);
+  if (pendingTrash) {
+    await pendingTrash.catch(() => {});
+  }
 
   try {
     await restoreTemplateFromTrash(tplId);

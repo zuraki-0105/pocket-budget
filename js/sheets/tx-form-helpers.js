@@ -480,113 +480,129 @@ function renderCategoryGridButtons(cats, selectedCategoryId, attrName) {
 }
 
 function bindCategoryGridSelection(scopeEl, attrName, onSelectId) {
-  scopeEl.querySelectorAll(`[${attrName}]`).forEach((btn) => {
-    let holdTimer = null;
-    let holdStartX = 0;
-    let holdStartY = 0;
-    let holdTriggered = false;
-    let lastTouchAt = 0;
+  const gridEl = scopeEl.querySelector(`[${attrName}]`)?.closest('.cat-grid');
+  if (!gridEl) return;
 
-    const clearHold = () => {
-      if (holdTimer) {
-        clearTimeout(holdTimer);
-        holdTimer = null;
+  let holdTimer = null;
+  let holdBtn = null;
+  let holdStartX = 0;
+  let holdStartY = 0;
+  let holdTriggeredBtn = null;
+  let lastTouchAt = 0;
+
+  const clearHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (holdBtn) {
+      holdBtn.classList.remove('is-holding');
+      holdBtn = null;
+    }
+  };
+
+  const startHold = (btn, x, y) => {
+    clearHold();
+    holdTriggeredBtn = null;
+    holdBtn = btn;
+    holdStartX = x;
+    holdStartY = y;
+    btn.classList.add('is-holding');
+    holdTimer = window.setTimeout(() => {
+      holdTimer = null;
+      const activeBtn = holdBtn;
+      holdBtn = null;
+      if (activeBtn) activeBtn.classList.remove('is-holding');
+      if (!activeBtn || !activeBtn.isConnected) return;
+      const catId = activeBtn.getAttribute(attrName);
+      const cat = state.categories.find((c) => c.id === catId);
+      if (!cat || !state.sheet) return;
+      holdTriggeredBtn = activeBtn;
+      sheetPagerState.active = null;
+      if (typeof navigator.vibrate === 'function') {
+        try { navigator.vibrate(14); } catch { /* ignore */ }
       }
-      btn.classList.remove('is-holding');
-    };
+      openCategorySheet(cat, cat.type, { returnSheet: state.sheet });
+    }, CAT_PICKER_HOLD_MS);
+  };
 
-    const startHold = (x, y) => {
+  const checkMove = (x, y) => {
+    if (!holdTimer) return;
+    if (Math.hypot(x - holdStartX, y - holdStartY) > 10) {
       clearHold();
-      holdTriggered = false;
-      holdStartX = x;
-      holdStartY = y;
-      btn.classList.add('is-holding');
-      holdTimer = window.setTimeout(() => {
-        holdTimer = null;
-        btn.classList.remove('is-holding');
-        if (!btn.isConnected) return;
-        const catId = btn.getAttribute(attrName);
-        const cat = state.categories.find((c) => c.id === catId);
-        if (!cat || !state.sheet) return;
-        holdTriggered = true;
-        sheetPagerState.active = null;
-        if (typeof navigator.vibrate === 'function') {
-          try { navigator.vibrate(14); } catch { /* ignore */ }
-        }
-        openCategorySheet(cat, cat.type, { returnSheet: state.sheet });
-      }, CAT_PICKER_HOLD_MS);
-    };
+    }
+  };
 
-    const checkMove = (x, y) => {
-      if (!holdTimer) return;
-      if (Math.hypot(x - holdStartX, y - holdStartY) > 10) {
+  gridEl.addEventListener(
+    'touchstart',
+    (e) => {
+      lastTouchAt = Date.now();
+      if (e.touches.length !== 1) {
         clearHold();
-      }
-    };
-
-    btn.addEventListener(
-      'touchstart',
-      (e) => {
-        lastTouchAt = Date.now();
-        if (e.touches.length !== 1) {
-          clearHold();
-          return;
-        }
-        startHold(e.touches[0].clientX, e.touches[0].clientY);
-      },
-      { passive: true }
-    );
-    btn.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!holdTimer || e.touches.length !== 1) return;
-        checkMove(e.touches[0].clientX, e.touches[0].clientY);
-      },
-      { passive: true }
-    );
-    btn.addEventListener('touchend', clearHold, { passive: true });
-    btn.addEventListener('touchcancel', clearHold, { passive: true });
-
-    btn.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || Date.now() - lastTouchAt < 600) return;
-      startHold(e.clientX, e.clientY);
-    });
-    btn.addEventListener('mousemove', (e) => checkMove(e.clientX, e.clientY));
-    btn.addEventListener('mouseup', clearHold);
-    btn.addEventListener('mouseleave', clearHold);
-    btn.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-    });
-
-    btn.addEventListener('click', (e) => {
-      if (holdTriggered) {
-        holdTriggered = false;
-        e.preventDefault();
-        e.stopPropagation();
         return;
       }
-      const nextCatId = btn.getAttribute(attrName);
-      onSelectId(nextCatId);
-      const catMap = getCategoryMap();
-      scopeEl.querySelectorAll(`[${attrName}]`).forEach((el) => {
-        const id = el.getAttribute(attrName);
-        const sel = id === nextCatId;
-        el.classList.toggle('is-selected', sel);
-        el.setAttribute('aria-checked', String(sel));
-        const cat = catMap.get(id);
-        const iconBox = el.querySelector('.cat-grid__icon');
-        if (cat && iconBox) {
-          if (sel) {
-            iconBox.style.background = cat.color;
-            iconBox.style.color = getContrastIconColor(cat.color);
-            iconBox.style.borderColor = cat.color;
-          } else {
-            iconBox.style.background = hexToRgba(cat.color, 0.12);
-            iconBox.style.color = cat.color;
-            iconBox.style.borderColor = 'transparent';
-          }
+      const btn = e.target.closest(`[${attrName}]`);
+      if (!btn) return;
+      startHold(btn, e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: true }
+  );
+  gridEl.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!holdTimer || e.touches.length !== 1) return;
+      checkMove(e.touches[0].clientX, e.touches[0].clientY);
+    },
+    { passive: true }
+  );
+  gridEl.addEventListener('touchend', clearHold, { passive: true });
+  gridEl.addEventListener('touchcancel', clearHold, { passive: true });
+
+  gridEl.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || Date.now() - lastTouchAt < 600) return;
+    const btn = e.target.closest(`[${attrName}]`);
+    if (!btn) return;
+    startHold(btn, e.clientX, e.clientY);
+  });
+  gridEl.addEventListener('mousemove', (e) => checkMove(e.clientX, e.clientY));
+  gridEl.addEventListener('mouseup', clearHold);
+  gridEl.addEventListener('mouseleave', clearHold);
+  gridEl.addEventListener('contextmenu', (e) => {
+    if (e.target.closest(`[${attrName}]`)) {
+      e.preventDefault();
+    }
+  });
+
+  gridEl.addEventListener('click', (e) => {
+    const btn = e.target.closest(`[${attrName}]`);
+    if (!btn) return;
+    if (holdTriggeredBtn === btn) {
+      holdTriggeredBtn = null;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const nextCatId = btn.getAttribute(attrName);
+    onSelectId(nextCatId);
+    const catMap = getCategoryMap();
+    gridEl.querySelectorAll(`[${attrName}]`).forEach((el) => {
+      const id = el.getAttribute(attrName);
+      const sel = id === nextCatId;
+      el.classList.toggle('is-selected', sel);
+      el.setAttribute('aria-checked', String(sel));
+      const cat = catMap.get(id);
+      const iconBox = el.querySelector('.cat-grid__icon');
+      if (cat && iconBox) {
+        if (sel) {
+          iconBox.style.background = cat.color;
+          iconBox.style.color = getContrastIconColor(cat.color);
+          iconBox.style.borderColor = cat.color;
+        } else {
+          iconBox.style.background = hexToRgba(cat.color, 0.12);
+          iconBox.style.color = cat.color;
+          iconBox.style.borderColor = 'transparent';
         }
-      });
+      }
     });
   });
 }

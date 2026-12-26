@@ -22,16 +22,19 @@ import {
   uploadBackupToGithub,
 } from '../github-sync.js';
 import { formatDateTimeLabel } from '../utils.js';
+import { processDueRecurringRules } from './recurring-engine.js';
 import { navigateTo, renderBottomNav, renderCurrentRoute } from './router.js';
-import { dom, reloadMemoryState, state } from './state.js';
+import { dom, reloadMemoryState, resetTransientViewFilters, state } from './state.js';
 import {
   showAlertDialog,
+  showChoiceDialog,
   showConfirmDialog,
   showQuotaErrorToast,
   showToast,
 } from './ui-feedback.js';
 import { renderBackupView } from '../views/backup.js';
 import { renderSettingsView } from '../views/settings.js';
+import { purgeExpiredTrashIfNeeded } from '../views/trash.js';
 
 const GITHUB_AUTO_SYNC_DEBOUNCE_MS = 2500;
 
@@ -45,6 +48,7 @@ export const githubSyncRuntime = {
   lastRemoteCheckAt: 0,
   promptedRemoteSha: null,
   remotePromptOpen: false,
+  autoSyncPausedByAuthError: false,
 };
 
 export function cancelGithubAutoSyncTimer() {
@@ -106,6 +110,7 @@ async function promptGithubRemoteUpdate(pending) {
 
   githubSyncRuntime.remotePromptOpen = true;
   githubSyncRuntime.promptedRemoteSha = pending.sha;
+  let confirmed = false;
   try {
     const ghState = getGithubSyncState();
     const lines = [
@@ -121,18 +126,19 @@ async function promptGithubRemoteUpdate(pending) {
     }
     lines.push('\n今すぐダウンロードして反映しますか？');
 
-    const confirmed = await showConfirmDialog({
+    confirmed = await showConfirmDialog({
       title: 'GitHub に新しいデータがあります',
       message: lines.join('\n'),
       confirmLabel: 'ダウンロードする',
       cancelLabel: 'あとで',
       destructive: false,
     });
-    if (confirmed) {
-      await handleGithubRestore({ skipConfirm: true });
-    }
   } finally {
     githubSyncRuntime.remotePromptOpen = false;
+  }
+
+  if (confirmed) {
+    await handleGithubRestore({ skipConfirm: true });
   }
 }
 
@@ -196,8 +202,10 @@ export async function checkGithubRemoteUpdate({ trigger = 'launch', force = fals
 }
 
 export function flushPendingGithubBackupIfNeeded() {
+  if (githubSyncRuntime.inFlight) return;
   const config = getGithubSyncConfig();
   if (!config || !config.autoSync) return;
+  if (state.githubPendingRemoteUpdate || githubSyncRuntime.autoSyncPausedByAuthError) return;
   const syncState = getGithubSyncState();
   if (!syncState.dirty || !navigator.onLine) return;
   scheduleGithubAutoBackup({ immediate: true });
@@ -205,12 +213,25 @@ export function flushPendingGithubBackupIfNeeded() {
 
 export function scheduleGithubAutoBackup({ immediate = false } = {}) {
   const config = getGithubSyncConfig();
-  if (!config || !config.autoSync) return;
+  if (!config) return;
 
+  // 自動同期 OFF 中の変更も未同期フラグを残しておき、あとで ON にした際に送信できるようにする
   updateGithubSyncState({ dirty: true });
   cancelGithubAutoSyncTimer();
 
-  if (!navigator.onLine || githubSyncRuntime.remotePromptOpen || githubSyncRuntime.checkingRemote) {
+  if (!config.autoSync) {
+    refreshGithubUiIfVisible();
+    return;
+  }
+
+  // 未取得のリモート更新がある間・認証エラー停止中は自動上書きをブロック
+  if (
+    !navigator.onLine ||
+    githubSyncRuntime.remotePromptOpen ||
+    githubSyncRuntime.checkingRemote ||
+    state.githubPendingRemoteUpdate ||
+    githubSyncRuntime.autoSyncPausedByAuthError
+  ) {
     refreshGithubUiIfVisible();
     return;
   }
@@ -227,10 +248,16 @@ export function scheduleGithubAutoBackup({ immediate = false } = {}) {
   }, delay);
 }
 
-export async function runGithubBackup({ manual = false, forceEmpty = false } = {}) {
+export async function runGithubBackup({ manual = false, forceOverwrite = false } = {}) {
   const config = getGithubSyncConfig();
   if (!config) return false;
-  if (!manual && (githubSyncRuntime.remotePromptOpen || githubSyncRuntime.checkingRemote)) {
+  if (
+    !manual &&
+    (githubSyncRuntime.remotePromptOpen ||
+      githubSyncRuntime.checkingRemote ||
+      state.githubPendingRemoteUpdate ||
+      githubSyncRuntime.autoSyncPausedByAuthError)
+  ) {
     return false;
   }
 
@@ -254,9 +281,20 @@ export async function runGithubBackup({ manual = false, forceEmpty = false } = {
 
   cancelGithubAutoSyncTimer();
 
-  // 手動実行時：ローカル明細0件で GitHub 側に既存バックアップがある場合は誤上書きを確認
-  if (manual && !forceEmpty && state.transactions.length === 0) {
-    try {
+  // 手動確認ダイアログや通信開始前からロックを取り、競合割り込みを防ぐ
+  githubSyncRuntime.inFlight = true;
+  githubSyncRuntime.pendingRerun = false;
+  state.githubSyncBusy = true;
+  refreshGithubUiIfVisible();
+
+  let shouldForceOverwrite = Boolean(forceOverwrite);
+  let cancelledByUser = false;
+  let conflictToHandle = null;
+  let succeeded = false;
+
+  try {
+    // 手動実行時：ローカル明細0件で GitHub 側に既存バックアップがある場合は誤上書きを確認
+    if (manual && !shouldForceOverwrite && state.transactions.length === 0) {
       const check = await testGithubConnection(config);
       if (check.fileExists) {
         const confirmed = await showConfirmDialog({
@@ -265,52 +303,64 @@ export async function runGithubBackup({ manual = false, forceEmpty = false } = {
           confirmLabel: '上書きする',
           destructive: true,
         });
-        if (!confirmed) return false;
+        if (!confirmed) {
+          cancelledByUser = true;
+        } else {
+          shouldForceOverwrite = true;
+        }
       }
-    } catch (err) {
-      updateGithubSyncState({ lastError: err.message || '接続確認に失敗しました。' });
-      refreshGithubUiIfVisible();
-      await showAlertDialog('GitHub バックアップ失敗', err.message || '接続確認に失敗しました。');
-      return false;
     }
-  }
 
-  githubSyncRuntime.inFlight = true;
-  githubSyncRuntime.pendingRerun = false;
-  state.githubSyncBusy = true;
-  refreshGithubUiIfVisible();
+    if (!cancelledByUser) {
+      const ghStateBefore = getGithubSyncState();
+      const [categories, transactions, templates, recurring] = await Promise.all([
+        getAllCategories(),
+        getAllTransactions(),
+        getAllTemplates(),
+        getAllRecurringRules(),
+      ]);
+      const jsonText = buildBackupJson(categories, transactions, templates, recurring);
+      const res = await uploadBackupToGithub(config, jsonText, {
+        expectedSha: ghStateBefore.lastSyncedSha,
+        forceOverwrite: shouldForceOverwrite,
+      });
 
-  try {
-    const [categories, transactions, templates, recurring] = await Promise.all([
-      getAllCategories(),
-      getAllTransactions(),
-      getAllTemplates(),
-      getAllRecurringRules(),
-    ]);
-    const jsonText = buildBackupJson(categories, transactions, templates, recurring);
-    const res = await uploadBackupToGithub(config, jsonText);
+      setLastBackupAt(res.syncedAt);
+      state.githubPendingRemoteUpdate = null;
+      githubSyncRuntime.promptedRemoteSha = null;
+      githubSyncRuntime.autoSyncPausedByAuthError = false;
+      updateGithubSyncState({
+        lastSyncedAt: res.syncedAt,
+        lastSyncedSha: res.sha || ghStateBefore.lastSyncedSha,
+        dirty: githubSyncRuntime.pendingRerun,
+        lastError: '',
+      });
 
-    setLastBackupAt(res.syncedAt);
-    state.githubPendingRemoteUpdate = null;
-    githubSyncRuntime.promptedRemoteSha = null;
-    updateGithubSyncState({
-      lastSyncedAt: res.syncedAt,
-      lastSyncedSha: res.sha || getGithubSyncState().lastSyncedSha,
-      dirty: githubSyncRuntime.pendingRerun,
-      lastError: '',
-    });
-
-    if (manual) {
-      showToast('GitHub にバックアップを上書き保存しました', 'success');
+      if (manual) {
+        showToast('GitHub にバックアップを上書き保存しました', 'success');
+      }
+      succeeded = true;
     }
-    return true;
   } catch (err) {
     console.error('[GitHubSync]', err);
-    if (err && err.isNetworkError && !manual) {
+
+    if (err && err.isConflict) {
+      const pending = {
+        sha: err.remoteSha || 'remote-conflict',
+        updatedAt: err.remoteUpdatedAt || null,
+        size: err.remoteSize || 0,
+      };
+      state.githubPendingRemoteUpdate = pending;
+      updateGithubSyncState({ dirty: true, lastError: '' });
+      conflictToHandle = pending;
+    } else if (err && err.isNetworkError && !manual) {
       // 自動バックアップ時のオフライン・一時的切断はサイレントで次回再試行
       updateGithubSyncState({ dirty: true });
     } else {
       const msg = err?.message || 'GitHub への保存に失敗しました。';
+      if (err && err.isAuthError) {
+        githubSyncRuntime.autoSyncPausedByAuthError = true;
+      }
       updateGithubSyncState({ dirty: true, lastError: msg });
       if (manual) {
         await showAlertDialog('GitHub バックアップ失敗', msg);
@@ -318,17 +368,46 @@ export async function runGithubBackup({ manual = false, forceEmpty = false } = {
         showToast(`GitHub自動バックアップ失敗: ${msg}`, 'error', 5000);
       }
     }
-    return false;
   } finally {
     githubSyncRuntime.inFlight = false;
     state.githubSyncBusy = false;
-    const shouldRerun = githubSyncRuntime.pendingRerun;
+    const shouldRerun =
+      githubSyncRuntime.pendingRerun &&
+      !conflictToHandle &&
+      !state.githubPendingRemoteUpdate &&
+      !githubSyncRuntime.autoSyncPausedByAuthError;
     githubSyncRuntime.pendingRerun = false;
     refreshGithubUiIfVisible();
     if (shouldRerun) {
       scheduleGithubAutoBackup({ immediate: true });
     }
   }
+
+  if (conflictToHandle) {
+    if (manual) {
+      const timeHint = conflictToHandle.updatedAt
+        ? `\nGitHub 最終更新: ${formatDateTimeLabel(conflictToHandle.updatedAt)}`
+        : '';
+      const choice = await showChoiceDialog({
+        title: 'GitHub 上のデータが更新されています',
+        message: `別の端末などから GitHub（${config.owner}/${config.repo}）が更新されているため、上書きを中止しました。${timeHint}\n\nどのように処理しますか？`,
+        choices: [
+          { value: 'download', label: 'GitHub の最新を取り込む', variant: 'primary' },
+          { value: 'overwrite', label: 'この端末のデータで上書きする', variant: 'danger' },
+        ],
+        cancelLabel: 'キャンセル',
+      });
+      if (choice === 'download') {
+        await handleGithubRestore({ skipConfirm: true });
+      } else if (choice === 'overwrite') {
+        return runGithubBackup({ manual: true, forceOverwrite: true });
+      }
+    } else {
+      void promptGithubRemoteUpdate(conflictToHandle);
+    }
+  }
+
+  return succeeded;
 }
 
 export async function handleGithubRestore({ skipConfirm = false } = {}) {
@@ -343,91 +422,100 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
     return;
   }
 
+  cancelGithubAutoSyncTimer();
   githubSyncRuntime.inFlight = true;
   state.githubSyncBusy = true;
   refreshGithubUiIfVisible();
 
-  let downloaded;
+  let restoredSuccessfully = false;
   try {
-    downloaded = await downloadBackupFromGithub(config);
-  } catch (err) {
-    console.error('[GitHubRestore]', err);
-    const msg = err?.message || 'GitHub からの読み込みに失敗しました。';
-    updateGithubSyncState({ lastError: msg });
+    let downloaded;
+    try {
+      downloaded = await downloadBackupFromGithub(config);
+    } catch (err) {
+      console.error('[GitHubRestore]', err);
+      const msg = err?.message || 'GitHub からの読み込みに失敗しました。';
+      updateGithubSyncState({ lastError: msg });
+      await showAlertDialog('GitHub 復元エラー', msg);
+      return;
+    }
+
+    const result = validateBackupJson(downloaded.jsonText);
+    if (!result.ok) {
+      await showAlertDialog(
+        '復元できません',
+        `GitHub 上のファイル形式が不正です。\n${result.error}\n\n現在のデータは変更されていません。`
+      );
+      return;
+    }
+
+    const tplCount = result.templates ? result.templates.length : 0;
+    const recCount = result.recurring ? result.recurring.length : 0;
+    const extraMsg = [
+      tplCount > 0 ? `定型 ${tplCount} 件` : '',
+      recCount > 0 ? `固定費 ${recCount} 件` : '',
+    ]
+      .filter(Boolean)
+      .join('、');
+    const tplMsg = extraMsg ? `、${extraMsg}` : '';
+
+    if (!skipConfirm) {
+      const confirmed = await showConfirmDialog({
+        title: 'GitHub から復元',
+        message: `GitHub（${config.owner}/${config.repo}）のバックアップで現在のデータをすべて上書きします（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）。実行しますか？`,
+        confirmLabel: '上書きして復元',
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
+
+    try {
+      cancelGithubAutoSyncTimer();
+      await restoreAllData(
+        result.categories,
+        result.transactions,
+        result.templates || [],
+        result.recurring || []
+      );
+      await reloadMemoryState();
+      resetTransientViewFilters();
+      const nowIso = new Date().toISOString();
+      setLastBackupAt(nowIso);
+      state.githubPendingRemoteUpdate = null;
+      githubSyncRuntime.promptedRemoteSha = null;
+      githubSyncRuntime.autoSyncPausedByAuthError = false;
+      updateGithubSyncState({
+        lastSyncedAt: nowIso,
+        lastSyncedSha: downloaded.sha || null,
+        dirty: false,
+        lastError: '',
+      });
+      restoredSuccessfully = true;
+      renderBottomNav();
+      showToast(
+        `GitHub から復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）`,
+        'success'
+      );
+      renderCurrentRoute('none');
+    } catch (err) {
+      console.error(err);
+      if (isQuotaExceededError(err)) {
+        showQuotaErrorToast();
+      } else {
+        await showAlertDialog(
+          '復元に失敗しました',
+          'データベースへの書き込み中にエラーが発生しました。既存データはロールバックにより保護されています。'
+        );
+      }
+    }
+  } finally {
     githubSyncRuntime.inFlight = false;
     state.githubSyncBusy = false;
     refreshGithubUiIfVisible();
-    await showAlertDialog('GitHub 復元エラー', msg);
-    return;
   }
 
-  githubSyncRuntime.inFlight = false;
-  state.githubSyncBusy = false;
-  refreshGithubUiIfVisible();
-
-  const result = validateBackupJson(downloaded.jsonText);
-  if (!result.ok) {
-    await showAlertDialog(
-      '復元できません',
-      `GitHub 上のファイル形式が不正です。\n${result.error}\n\n現在のデータは変更されていません。`
-    );
-    return;
-  }
-
-  const tplCount = result.templates ? result.templates.length : 0;
-  const recCount = result.recurring ? result.recurring.length : 0;
-  const extraMsg = [
-    tplCount > 0 ? `定型 ${tplCount} 件` : '',
-    recCount > 0 ? `固定費 ${recCount} 件` : '',
-  ]
-    .filter(Boolean)
-    .join('、');
-  const tplMsg = extraMsg ? `、${extraMsg}` : '';
-
-  if (!skipConfirm) {
-    const confirmed = await showConfirmDialog({
-      title: 'GitHub から復元',
-      message: `GitHub（${config.owner}/${config.repo}）のバックアップで現在のデータをすべて上書きします（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）。実行しますか？`,
-      confirmLabel: '上書きして復元',
-      destructive: true,
-    });
-    if (!confirmed) return;
-  }
-
-  try {
-    cancelGithubAutoSyncTimer();
-    await restoreAllData(
-      result.categories,
-      result.transactions,
-      result.templates || [],
-      result.recurring || []
-    );
-    await reloadMemoryState();
-    const nowIso = new Date().toISOString();
-    setLastBackupAt(nowIso);
-    state.githubPendingRemoteUpdate = null;
-    githubSyncRuntime.promptedRemoteSha = null;
-    updateGithubSyncState({
-      lastSyncedAt: nowIso,
-      lastSyncedSha: downloaded.sha || null,
-      dirty: false,
-      lastError: '',
-    });
-    renderBottomNav();
-    showToast(
-      `GitHub から復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）`,
-      'success'
-    );
-    renderCurrentRoute('none');
-  } catch (err) {
-    console.error(err);
-    if (isQuotaExceededError(err)) {
-      showQuotaErrorToast();
-    } else {
-      await showAlertDialog(
-        '復元に失敗しました',
-        'データベースへの書き込み中にエラーが発生しました。既存データはロールバックにより保護されています。'
-      );
-    }
+  if (restoredSuccessfully) {
+    await purgeExpiredTrashIfNeeded();
+    await processDueRecurringRules({ showNotification: true });
   }
 }

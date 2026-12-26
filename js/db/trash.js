@@ -439,11 +439,16 @@ export async function purgeExpiredTrashItems(
       txStore.delete(item.id);
       purgedTransactions += 1;
     } else if (
-      item.previousCategoryId &&
-      expiredCatIds.has(item.previousCategoryId)
+      expiredCatIds.has(item.categoryId) ||
+      (item.previousCategoryId && expiredCatIds.has(item.previousCategoryId))
     ) {
       const cleaned = { ...item, updatedAt: now };
-      delete cleaned.previousCategoryId;
+      if (expiredCatIds.has(cleaned.categoryId)) {
+        cleaned.categoryId = SYSTEM_CATEGORY_IDS[cleaned.type];
+      }
+      if (cleaned.previousCategoryId && expiredCatIds.has(cleaned.previousCategoryId)) {
+        delete cleaned.previousCategoryId;
+      }
       txStore.put(cleaned);
     }
   }
@@ -453,11 +458,16 @@ export async function purgeExpiredTrashItems(
       tplStore.delete(tpl.id);
       purgedTemplates += 1;
     } else if (
-      tpl.previousCategoryId &&
-      expiredCatIds.has(tpl.previousCategoryId)
+      expiredCatIds.has(tpl.categoryId) ||
+      (tpl.previousCategoryId && expiredCatIds.has(tpl.previousCategoryId))
     ) {
       const cleaned = { ...tpl, updatedAt: now };
-      delete cleaned.previousCategoryId;
+      if (expiredCatIds.has(cleaned.categoryId)) {
+        cleaned.categoryId = SYSTEM_CATEGORY_IDS[cleaned.type];
+      }
+      if (cleaned.previousCategoryId && expiredCatIds.has(cleaned.previousCategoryId)) {
+        delete cleaned.previousCategoryId;
+      }
       tplStore.put(cleaned);
     }
   }
@@ -465,11 +475,16 @@ export async function purgeExpiredTrashItems(
   if (expiredCatIds.size > 0) {
     for (const rec of allRecs) {
       if (
-        rec.previousCategoryId &&
-        expiredCatIds.has(rec.previousCategoryId)
+        expiredCatIds.has(rec.categoryId) ||
+        (rec.previousCategoryId && expiredCatIds.has(rec.previousCategoryId))
       ) {
         const cleaned = { ...rec, updatedAt: now };
-        delete cleaned.previousCategoryId;
+        if (expiredCatIds.has(cleaned.categoryId)) {
+          cleaned.categoryId = SYSTEM_CATEGORY_IDS[cleaned.type];
+        }
+        if (cleaned.previousCategoryId && expiredCatIds.has(cleaned.previousCategoryId)) {
+          delete cleaned.previousCategoryId;
+        }
         recStore.put(cleaned);
       }
     }
@@ -509,11 +524,13 @@ export async function emptyTrashAll() {
     requestToPromise(recStore.getAll()),
   ]);
 
+  let mutated = false;
   const trashedCatIds = new Set();
   for (const c of allCats) {
     if (c.deletedAt && !c.isSystem) {
       trashedCatIds.add(c.id);
       catStore.delete(c.id);
+      mutated = true;
     }
   }
 
@@ -521,42 +538,64 @@ export async function emptyTrashAll() {
   for (const item of allTxs) {
     if (item.deletedAt) {
       txStore.delete(item.id);
+      mutated = true;
     } else if (
-      item.previousCategoryId &&
-      trashedCatIds.has(item.previousCategoryId)
+      trashedCatIds.has(item.categoryId) ||
+      (item.previousCategoryId && trashedCatIds.has(item.previousCategoryId))
     ) {
       const cleaned = { ...item, updatedAt: now };
-      delete cleaned.previousCategoryId;
+      if (trashedCatIds.has(cleaned.categoryId)) {
+        cleaned.categoryId = SYSTEM_CATEGORY_IDS[cleaned.type];
+      }
+      if (cleaned.previousCategoryId && trashedCatIds.has(cleaned.previousCategoryId)) {
+        delete cleaned.previousCategoryId;
+      }
       txStore.put(cleaned);
+      mutated = true;
     }
   }
 
   for (const tpl of allTpls) {
     if (tpl.deletedAt) {
       tplStore.delete(tpl.id);
+      mutated = true;
     } else if (
-      tpl.previousCategoryId &&
-      trashedCatIds.has(tpl.previousCategoryId)
+      trashedCatIds.has(tpl.categoryId) ||
+      (tpl.previousCategoryId && trashedCatIds.has(tpl.previousCategoryId))
     ) {
       const cleaned = { ...tpl, updatedAt: now };
-      delete cleaned.previousCategoryId;
+      if (trashedCatIds.has(cleaned.categoryId)) {
+        cleaned.categoryId = SYSTEM_CATEGORY_IDS[cleaned.type];
+      }
+      if (cleaned.previousCategoryId && trashedCatIds.has(cleaned.previousCategoryId)) {
+        delete cleaned.previousCategoryId;
+      }
       tplStore.put(cleaned);
+      mutated = true;
     }
   }
 
   for (const rec of allRecs) {
     if (
-      rec.previousCategoryId &&
-      trashedCatIds.has(rec.previousCategoryId)
+      trashedCatIds.has(rec.categoryId) ||
+      (rec.previousCategoryId && trashedCatIds.has(rec.previousCategoryId))
     ) {
       const cleaned = { ...rec, updatedAt: now };
-      delete cleaned.previousCategoryId;
+      if (trashedCatIds.has(cleaned.categoryId)) {
+        cleaned.categoryId = SYSTEM_CATEGORY_IDS[cleaned.type];
+      }
+      if (cleaned.previousCategoryId && trashedCatIds.has(cleaned.previousCategoryId)) {
+        delete cleaned.previousCategoryId;
+      }
       recStore.put(cleaned);
+      mutated = true;
     }
   }
 
   await transactionToPromise(tx);
-  notifyDataMutated();
+  if (mutated) {
+    notifyDataMutated();
+  }
 }
 
 /**

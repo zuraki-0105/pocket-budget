@@ -202,8 +202,35 @@ export async function initDatabase() {
         }
       };
 
-      openRequest.onsuccess = () => resolve(openRequest.result);
+      let settled = false;
+      openRequest.onsuccess = () => {
+        const database = openRequest.result;
+        if (settled) {
+          try {
+            database.close();
+          } catch {
+            // 既にクローズ済みなら無視
+          }
+          return;
+        }
+        settled = true;
+        // iOS PWA のバックグラウンド復帰等で OS 側が接続を閉じた場合に自動再接続できるようキャッシュを破棄
+        database.onclose = () => {
+          dbPromise = null;
+        };
+        database.onversionchange = () => {
+          try {
+            database.close();
+          } catch {
+            // 無視
+          }
+          dbPromise = null;
+        };
+        resolve(database);
+      };
       openRequest.onerror = () => {
+        if (settled) return;
+        settled = true;
         reject(
           new DbUnavailableError(
             'ローカルデータベースを開けませんでした。プライベートブラウジング等の制限を確認してください。',
@@ -212,6 +239,8 @@ export async function initDatabase() {
         );
       };
       openRequest.onblocked = () => {
+        if (settled) return;
+        settled = true;
         reject(
           new DbUnavailableError(
             '別のタブでデータベースが使用中のため更新できませんでした。他のタブを閉じて再読み込みしてください。'

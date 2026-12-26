@@ -5,13 +5,29 @@
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-export const APP_VERSION = '2.5.0';
+export const APP_VERSION = '2.5.1';
 
 export const CHANGELOG_ENTRIES = [
   {
-    version: '2.5.0',
+    version: '2.5.1',
     date: '2026-12-27',
     tag: '最新',
+    title: '同期・固定費の安全性強化、高速化、ダークモード・アクセシビリティ対応',
+    items: [
+      'GitHub自動バックアップに競合検知（楽観的ロック）を追加し、別端末更新の誤上書きを防止',
+      'GitHub送信前の非公開リポジトリ再検証、通信タイムアウト、認証エラー時の自動リトライ抑止を追加',
+      '固定費の一時停止→再開時の過去分選択、新規登録時の3択キャンセル対応、開始月チェックを修正',
+      'IndexedDBの接続断自動リカバリ、ゴミ箱削除時のカテゴリ整合性、CSV数式インジェクション対策を追加',
+      '収支追加シートの定型・履歴ペイン遅延描画と履歴50件ページングで＋ボタン起動を高速化',
+      '月別画面の検索デバウンス・全期間100件ページング・部分更新・データ容量計算のキャッシュを導入',
+      '設定の表示設定に外観テーマ（ライト／ダーク／端末に合わせる）を追加',
+      'ピンチズーム許可、モーダルのフォーカストラップ、キーボード操作表示、コントラスト比・大画面幅揃えを改善',
+    ],
+  },
+  {
+    version: '2.5.0',
+    date: '2026-12-27',
+    tag: '',
     title: 'カレンダー表示・明細検索・ゴミ箱自動削除などを追加',
     items: [
       '月別ページにカレンダー表示を追加（グラフとタブ切替）',
@@ -258,7 +274,13 @@ export const HISTORY_SORT_DIR_KEY = 'kakeibo_history_sort_dir';
 
 export const MONTH_DEFAULT_VIEW_KEY = 'kakeibo_month_default_view';
 
+export const THEME_MODE_KEY = 'kakeibo_theme_mode';
+
 export const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
+
+export const HISTORY_PAGE_SIZE = 50;
+
+export const MONTH_ALL_SCOPE_PAGE_SIZE = 100;
 
 export const UNDO_TOAST_DURATION_MS = 3000;
 

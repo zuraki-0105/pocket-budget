@@ -90,7 +90,7 @@ export async function applyRecurringTransactionsBatch(newTransactions, updatedRu
   }
 
   await transactionToPromise(tx);
-  if (newTransactions.length > 0) {
+  if (newTransactions.length > 0 || updatedRules.length > 0) {
     notifyDataMutated();
   }
 }

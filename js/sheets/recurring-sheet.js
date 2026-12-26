@@ -13,6 +13,7 @@ import {
   MAX_TRANSACTION_NAME_LENGTH,
   escapeHtml,
   generateId,
+  getNextYearMonth,
   getTodayParts,
   resolveRecurringDateInMonth,
   validateAmount,
@@ -27,6 +28,7 @@ import { closeOpenSwipeRow, handleSwipeDeleteTemplate } from '../core/swipe-row.
 import {
   focusWithoutScroll,
   renderClearableInputHtml,
+  showChoiceDialog,
   showConfirmDialog,
   showQuotaErrorToast,
   showToast,
@@ -39,7 +41,10 @@ import {
   renderAmountFieldWithCalcHtml,
   renderCategoryPickerSectionHtml,
 } from './tx-form-helpers.js';
-import { handleSwipeDeleteRecurringRule } from '../views/recurring.js';
+import {
+  handleSwipeDeleteRecurringRule,
+  resolveRecurringResumeChoice,
+} from '../views/recurring.js';
 
 /* --- 定型明細の新規追加・編集ボトムシート（設定の固定費・定型管理から起動） --- */
 export function openTemplateSheet(existingTemplate = null) {
@@ -58,6 +63,7 @@ export function openTemplateSheet(existingTemplate = null) {
     id: isEdit ? existingTemplate.id : null,
     createdAt: isEdit ? existingTemplate.createdAt : null,
     order: isEdit ? existingTemplate.order : undefined,
+    previousCategoryId: isEdit ? existingTemplate.previousCategoryId : undefined,
     type,
     amountRaw: isEdit ? String(existingTemplate.amount) : '',
     calcOpen: false,
@@ -183,12 +189,6 @@ export function renderTemplateSheetContent() {
     </form>
   `;
 
-  const catBackBtn = document.getElementById('cat-sheet-back-btn');
-  if (catBackBtn) {
-    catBackBtn.addEventListener('click', () => {
-      closeBottomSheet();
-    });
-  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -296,6 +296,7 @@ export function openRecurringSheet(existingRule = null) {
     createdAt: isEdit ? existingRule.createdAt : null,
     startYearMonth: isEdit ? existingRule.startYearMonth : today.yearMonth,
     lastGeneratedYearMonth: isEdit ? existingRule.lastGeneratedYearMonth ?? null : null,
+    previousCategoryId: isEdit ? existingRule.previousCategoryId : undefined,
     type,
     amountRaw: isEdit ? String(existingRule.amount) : '',
     calcOpen: false,
@@ -304,6 +305,7 @@ export function openRecurringSheet(existingRule = null) {
     memo: isEdit ? existingRule.memo || '' : '',
     dayOfMonth: isEdit ? existingRule.dayOfMonth : Math.min(today.day, 28),
     enabled: isEdit ? Boolean(existingRule.enabled) : true,
+    initialEnabled: isEdit ? Boolean(existingRule.enabled) : false,
   };
 
   state.sheet = { mode: 'recurring', form };
@@ -456,12 +458,6 @@ export function renderRecurringSheetContent() {
     </form>
   `;
 
-  const catBackBtn = document.getElementById('cat-sheet-back-btn');
-  if (catBackBtn) {
-    catBackBtn.addEventListener('click', () => {
-      closeBottomSheet();
-    });
-  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -559,91 +555,138 @@ export function renderRecurringSheetContent() {
   });
 }
 
+let recurringSaving = false;
+
 async function handleSaveRecurringRule(form) {
+  if (recurringSaving) return;
   const av = validateAmount(form.amountRaw);
   const nv = validateTransactionName(form.name);
   const mv = validateMemo(form.memo);
   if (!av.valid || !nv.valid || !mv.valid) return;
 
-  const today = getTodayParts();
-  const now = Date.now();
-  const validCat = state.categories.find(
-    (c) => c.id === form.categoryId && c.type === form.type
-  );
-  const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[form.type];
-  const dayOfMonth = Math.max(1, Math.min(31, Number(form.dayOfMonth) || 1));
-
-  let lastGeneratedYearMonth = form.isEdit ? form.lastGeneratedYearMonth : null;
-  let shouldGenerateCurrentMonthNow = false;
-
-  if (!form.isEdit && form.enabled) {
-    const thisMonthDateStr = resolveRecurringDateInMonth(
-      today.year,
-      today.month,
-      dayOfMonth
-    );
-    const actualDay = Number(thisMonthDateStr.slice(8, 10));
-    if (today.day >= actualDay) {
-      const registerNow = await showConfirmDialog({
-        title: `${today.month}月分の登録`,
-        message: `今月の計上日（${today.month}月${actualDay}日）はすでに到来しています。\n今月分も今すぐ明細に登録しますか？\n（「来月から」を選ぶと翌月から自動登録されます）`,
-        confirmLabel: '今月分も登録',
-        cancelLabel: '来月から',
-      });
-      if (registerNow) {
-        shouldGenerateCurrentMonthNow = true;
-      } else {
-        lastGeneratedYearMonth = today.yearMonth;
-      }
-    }
-  }
-
-  const record = {
-    id: form.isEdit ? form.id : generateId('rec'),
-    type: form.type,
-    amount: av.value,
-    categoryId,
-    name: nv.value,
-    memo: mv.value,
-    dayOfMonth,
-    enabled: Boolean(form.enabled),
-    startYearMonth: form.isEdit ? form.startYearMonth : today.yearMonth,
-    lastGeneratedYearMonth,
-    createdAt: form.isEdit && form.createdAt ? form.createdAt : now,
-    updatedAt: now,
-  };
-
-  const snapshot = state.allRecurringRules;
-  if (form.isEdit) {
-    state.allRecurringRules = state.allRecurringRules.map((r) =>
-      r.id === record.id ? record : r
-    );
-  } else {
-    state.allRecurringRules = [record, ...state.allRecurringRules];
-  }
-  syncDerivedLists();
-
-  closeBottomSheet();
-  renderCurrentRoute('none');
-  showToast(
-    form.isEdit ? '固定費を更新しました' : '固定費を登録しました',
-    'success'
-  );
+  const saveBtn = document.getElementById('rec-save-btn');
+  recurringSaving = true;
+  if (saveBtn) saveBtn.disabled = true;
 
   try {
-    await putRecurringRule(record);
-    if (shouldGenerateCurrentMonthNow) {
-      await processDueRecurringRules({ showNotification: true });
+    const today = getTodayParts();
+    const now = Date.now();
+    const validCat = state.categories.find(
+      (c) => c.id === form.categoryId && c.type === form.type
+    );
+    const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[form.type];
+    const dayOfMonth = Math.max(1, Math.min(31, Number(form.dayOfMonth) || 1));
+
+    let startYearMonth = form.isEdit ? form.startYearMonth : today.yearMonth;
+    let lastGeneratedYearMonth = form.isEdit ? form.lastGeneratedYearMonth : null;
+    let shouldCheckDueAfterSave = false;
+
+    if (!form.isEdit && form.enabled) {
+      const thisMonthDateStr = resolveRecurringDateInMonth(
+        today.year,
+        today.month,
+        dayOfMonth
+      );
+      const actualDay = Number(thisMonthDateStr.slice(8, 10));
+      if (today.day >= actualDay) {
+        const choice = await showChoiceDialog({
+          title: `${today.month}月分の登録`,
+          message: `今月の計上日（${today.month}月${actualDay}日）はすでに到来しています。\n今月分も今すぐ明細に登録しますか？`,
+          choices: [
+            { value: 'now', label: '今月分も登録する', variant: 'primary' },
+            { value: 'next', label: '来月から開始する', variant: 'secondary' },
+          ],
+          cancelLabel: 'キャンセル',
+        });
+        if (choice === null) {
+          return;
+        }
+        if (choice === 'now') {
+          shouldCheckDueAfterSave = true;
+        } else {
+          startYearMonth = getNextYearMonth(today.year, today.month).yearMonth;
+          lastGeneratedYearMonth = null;
+        }
+      }
+    } else if (form.isEdit && !form.initialEnabled && form.enabled) {
+      // 編集画面から一時停止→再開したときも一覧スイッチと同様に停止期間の過去分扱いを確認
+      const resume = await resolveRecurringResumeChoice(
+        {
+          id: form.id,
+          dayOfMonth,
+          startYearMonth,
+          lastGeneratedYearMonth,
+        },
+        today
+      );
+      if (resume.cancelled) {
+        return;
+      }
+      lastGeneratedYearMonth = resume.lastGeneratedYearMonth;
+      shouldCheckDueAfterSave = resume.shouldRunEngine;
+    } else if (form.isEdit && form.enabled) {
+      shouldCheckDueAfterSave = true;
     }
-  } catch (err) {
-    console.error(err);
-    state.allRecurringRules = snapshot;
-    syncDerivedLists();
-    renderCurrentRoute('none');
-    if (isQuotaExceededError(err)) {
-      showQuotaErrorToast();
+
+    const record = {
+      id: form.isEdit ? form.id : generateId('rec'),
+      type: form.type,
+      amount: av.value,
+      categoryId,
+      name: nv.value,
+      memo: mv.value,
+      dayOfMonth,
+      enabled: Boolean(form.enabled),
+      startYearMonth,
+      lastGeneratedYearMonth,
+      createdAt: form.isEdit && form.createdAt ? form.createdAt : now,
+      updatedAt: now,
+    };
+    if (
+      form.isEdit &&
+      form.previousCategoryId !== undefined &&
+      categoryId === SYSTEM_CATEGORY_IDS[form.type]
+    ) {
+      record.previousCategoryId = form.previousCategoryId;
+    }
+
+    const snapshot = state.allRecurringRules;
+    if (form.isEdit) {
+      state.allRecurringRules = state.allRecurringRules.map((r) =>
+        r.id === record.id ? record : r
+      );
     } else {
-      showToast('固定費の保存に失敗しました。', 'error');
+      state.allRecurringRules = [record, ...state.allRecurringRules];
+    }
+    syncDerivedLists();
+
+    closeBottomSheet();
+    renderCurrentRoute('none');
+    showToast(
+      form.isEdit ? '固定費を更新しました' : '固定費を登録しました',
+      'success'
+    );
+
+    try {
+      await putRecurringRule(record);
+      if (shouldCheckDueAfterSave) {
+        await processDueRecurringRules({ showNotification: true });
+      }
+    } catch (err) {
+      console.error(err);
+      state.allRecurringRules = snapshot;
+      syncDerivedLists();
+      renderCurrentRoute('none');
+      if (isQuotaExceededError(err)) {
+        showQuotaErrorToast();
+      } else {
+        showToast('固定費の保存に失敗しました。', 'error');
+      }
+    }
+  } finally {
+    recurringSaving = false;
+    if (saveBtn && saveBtn.isConnected) {
+      saveBtn.disabled = false;
     }
   }
 }

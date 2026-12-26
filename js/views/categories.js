@@ -35,6 +35,7 @@ const CATEGORY_REORDER_MOVE_TOLERANCE_PX = 10;
 export const categoryReorderState = {
   pending: null,
   dragging: null,
+  dropTimer: null,
   suppressClickTarget: null,
   suppressClickUntil: 0,
   lastTouchTime: 0,
@@ -49,6 +50,10 @@ export function cancelCategoryReorderPending() {
 
 export function abortCategoryReorder() {
   cancelCategoryReorderPending();
+  if (categoryReorderState.dropTimer) {
+    clearTimeout(categoryReorderState.dropTimer);
+    categoryReorderState.dropTimer = null;
+  }
   const d = categoryReorderState.dragging;
   if (!d) return;
   categoryReorderState.dragging = null;
@@ -179,6 +184,7 @@ export function setupCategoryDragReorder() {
 
     const d = {
       scope,
+      categoryType: scope === 'category' ? state.categoryManageType : null,
       listEl: pending.listEl,
       scrollEl,
       items,
@@ -231,20 +237,25 @@ export function setupCategoryDragReorder() {
     draggedItem.el.style.transform = `translate3d(0, ${finalOffsetY}px, 0) scale(1)`;
 
     const delay = prefersReducedMotion() ? 0 : 165;
-    window.setTimeout(() => {
-      if (d.listEl.isConnected) d.listEl.classList.remove('is-reordering');
+    if (categoryReorderState.dropTimer) {
+      clearTimeout(categoryReorderState.dropTimer);
+    }
+    categoryReorderState.dropTimer = window.setTimeout(() => {
+      categoryReorderState.dropTimer = null;
+      const stillConnected = d.listEl.isConnected;
+      if (stillConnected) d.listEl.classList.remove('is-reordering');
       d.items.forEach((item) => {
         if (!item.el.isConnected) return;
         item.el.classList.remove('is-reordering-item', 'is-dropping');
         item.el.style.transform = '';
       });
 
-      if (moved) {
+      if (moved && stillConnected) {
         const orderedIds = d.items.map((it) => it.id);
         const [movedId] = orderedIds.splice(d.draggedIdx, 1);
         orderedIds.splice(d.targetIdx, 0, movedId);
         if (d.scope === 'category') {
-          handleReorderCategories(orderedIds);
+          handleReorderCategories(orderedIds, d.categoryType);
         } else if (d.scope === 'template') {
           handleReorderTemplates(orderedIds);
         }
@@ -416,9 +427,15 @@ export function renderCategoriesView() {
     openCategorySheet(null, activeType);
   });
 
+  // 1パスでカテゴリ別件数を集計（O(N)）
+  const catTxCountMap = new Map();
+  for (const t of state.transactions) {
+    catTxCountMap.set(t.categoryId, (catTxCountMap.get(t.categoryId) || 0) + 1);
+  }
+
   const rowsHtml = list
     .map((cat) => {
-      const txCount = state.transactions.filter((t) => t.categoryId === cat.id).length;
+      const txCount = catTxCountMap.get(cat.id) || 0;
       const isFav = Boolean(cat.favorite);
 
       return `
@@ -432,6 +449,7 @@ export function renderCategoriesView() {
               type="button"
               class="swipe-row__btn swipe-row__btn--star"
               data-swipe-action="secondary"
+              tabindex="-1"
               aria-label="${isFav ? 'お気に入りを解除' : 'お気に入りに登録'}"
             >
               ${renderUiIcon(isFav ? 'starFilled' : 'star', 'swipe-row__icon')}
@@ -444,6 +462,7 @@ export function renderCategoriesView() {
                     type="button"
                     class="swipe-row__btn swipe-row__btn--trash"
                     data-swipe-action="primary"
+                    tabindex="-1"
                     aria-label="ゴミ箱へ移動"
                   >
                     ${renderUiIcon('trash', 'swipe-row__icon')}
@@ -547,8 +566,9 @@ export function renderCategoriesView() {
   });
 }
 
-async function handleReorderCategories(orderedIds) {
-  const list = getCategoriesByType(state.categoryManageType);
+async function handleReorderCategories(orderedIds, targetType = state.categoryManageType) {
+  const effectiveType = targetType || state.categoryManageType;
+  const list = getCategoriesByType(effectiveType);
   const byId = new Map(list.map((c) => [c.id, c]));
   const updatedSameType = [];
 

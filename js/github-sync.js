@@ -12,6 +12,7 @@ const GITHUB_API_VERSION = '2022-11-28';
 
 const DEFAULT_BRANCH = 'main';
 const DEFAULT_PATH = 'backup.json';
+const GITHUB_FETCH_TIMEOUT_MS = 20000;
 
 /**
  * 保存済みの GitHub 連携設定を読み込む
@@ -114,6 +115,7 @@ export function parseRepoInput(raw) {
     return { ok: false, error: 'リポジトリを「ユーザー名/リポジトリ名」形式で入力してください。' };
   }
   str = str
+    .replace(/[?#].*$/, '')
     .replace(/^https?:\/\/github\.com\//i, '')
     .replace(/^github\.com\//i, '')
     .replace(/\.git$/i, '')
@@ -138,6 +140,7 @@ export function normalizeRepoFilePath(raw) {
   const cleaned = String(raw ?? '')
     .trim()
     .replace(/\\/g, '/')
+    .replace(/\/{2,}/g, '/')
     .replace(/^\/+|\/+$/g, '');
   return cleaned || DEFAULT_PATH;
 }
@@ -201,53 +204,147 @@ function buildHeaders(token, hasJsonBody = false) {
   return headers;
 }
 
-async function parseErrorMessage(res) {
+async function createGithubApiError(res) {
   let apiMsg = '';
+  let apiErrors = [];
   try {
     const body = await res.json();
     if (body && typeof body.message === 'string') {
       apiMsg = body.message;
     }
+    if (body && Array.isArray(body.errors)) {
+      apiErrors = body.errors;
+    }
   } catch {
     // JSON解析不可時はステータスのみで判定
   }
 
+  const isTooLarge =
+    apiErrors.some((e) => e?.code === 'too_large') || /too large/i.test(apiMsg);
+  const isRateLimit = res.status === 429 || /rate limit/i.test(apiMsg);
+
+  let message;
   if (res.status === 401) {
-    return 'トークンが無効または有効期限切れです。GitHub で新しいトークンを発行してください。';
-  }
-  if (res.status === 403) {
-    if (/rate limit/i.test(apiMsg)) {
-      return 'GitHub API の一時的な回数制限に達しました。少し時間をおいて再試行してください。';
+    message = 'トークンが無効または有効期限切れです。GitHub で新しいトークンを発行してください。';
+  } else if (res.status === 429) {
+    const retryAfter = res.headers?.get?.('Retry-After');
+    const waitHint = retryAfter ? `（約${retryAfter}秒後）` : '';
+    message = `GitHub API の回数制限に達しました${waitHint}。少し時間をおいて再試行してください。`;
+  } else if (res.status === 403) {
+    if (isTooLarge) {
+      message = 'バックアップファイルが GitHub API のサイズ上限を超えています。';
+    } else if (isRateLimit) {
+      message = 'GitHub API の一時的な回数制限に達しました。少し時間をおいて再試行してください。';
+    } else {
+      message = 'リポジトリへのアクセス権限がありません。トークンに「Contents: Read and write」権限があるか確認してください。';
     }
-    return 'リポジトリへのアクセス権限がありません。トークンに「Contents: Read and write」権限があるか確認してください。';
+  } else if (res.status === 404) {
+    message = 'リポジトリ、ブランチ、またはファイルが見つかりません。入力内容とトークンの対象リポジトリを確認してください。';
+  } else if (res.status === 409) {
+    message = '別の更新と競合しました。最新データを確認してください。';
+  } else if (res.status === 422) {
+    message = `保存リクエストが拒否されました（${apiMsg || 'ブランチ名やパスを確認してください'}）。`;
+  } else {
+    message = apiMsg
+      ? `GitHub API エラー（HTTP ${res.status}）: ${apiMsg}`
+      : `GitHub との通信に失敗しました（HTTP ${res.status}）。`;
   }
-  if (res.status === 404) {
-    return 'リポジトリ、ブランチ、またはファイルが見つかりません。入力内容とトークンの対象リポジトリを確認してください。';
+
+  const err = new Error(message);
+  err.status = res.status;
+  if (res.status === 401 || (res.status === 403 && !isRateLimit && !isTooLarge)) {
+    err.isAuthError = true;
   }
-  if (res.status === 409) {
-    return '別の更新と競合しました。もう一度お試しください。';
-  }
-  if (res.status === 422) {
-    return `保存リクエストが拒否されました（${apiMsg || 'ブランチ名やパスを確認してください'}）。`;
-  }
-  return apiMsg
-    ? `GitHub API エラー（HTTP ${res.status}）: ${apiMsg}`
-    : `GitHub との通信に失敗しました（HTTP ${res.status}）。`;
+  return err;
 }
 
 async function githubFetch(url, options = {}) {
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => controller.abort(), GITHUB_FETCH_TIMEOUT_MS)
+    : null;
   let res;
   try {
     res = await fetch(url, {
       ...options,
       cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
     });
-  } catch {
-    const err = new Error('ネットワークに接続できませんでした。通信状況を確認してください。');
+  } catch (cause) {
+    const isTimeout = Boolean(cause && cause.name === 'AbortError');
+    const err = new Error(
+      isTimeout
+        ? 'GitHub との通信がタイムアウトしました。通信環境を確認して再試行してください。'
+        : 'ネットワークに接続できませんでした。通信状況を確認してください。'
+    );
     err.isNetworkError = true;
+    err.isTimeout = isTimeout;
     throw err;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
   }
   return res;
+}
+
+/**
+ * リポジトリ情報を検証（Private 必須チェック・書き込み権限チェック）
+ */
+async function verifyPrivateRepository(config) {
+  const repoUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}`;
+  const repoRes = await githubFetch(repoUrl, {
+    method: 'GET',
+    headers: buildHeaders(config.token),
+  });
+
+  if (!repoRes.ok) {
+    throw await createGithubApiError(repoRes);
+  }
+
+  const repoInfo = await repoRes.json();
+
+  // 家計簿データの誤公開を防ぐため、Public リポジトリは明確に拒否
+  if (repoInfo.private !== true) {
+    const err = new Error(
+      'このリポジトリは公開（Public）設定になっています。家計簿データの流出を防ぐため、必ず非公開（Private）リポジトリを指定してください。'
+    );
+    err.isPublicRepoError = true;
+    err.isAuthError = true;
+    throw err;
+  }
+
+  if (repoInfo.permissions && repoInfo.permissions.push === false) {
+    const err = new Error(
+      'このトークンにはリポジトリへの書き込み権限がありません。「Contents: Read and write」権限を付与してください。'
+    );
+    err.isAuthError = true;
+    throw err;
+  }
+
+  return repoInfo;
+}
+
+/**
+ * 指定ブランチの存在を確認（未作成ブランチでの接続成功誤認を防止）
+ */
+async function verifyBranchExists(config, branch, defaultBranch) {
+  const branchUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/branches/${encodeURIComponent(branch)}`;
+  const res = await githubFetch(branchUrl, {
+    method: 'GET',
+    headers: buildHeaders(config.token),
+  });
+  if (res.ok) return;
+  if (res.status === 404) {
+    // 初期コミット前の空リポジトリでデフォルトブランチ名のみ一致する場合は案内付きエラー
+    const hint =
+      defaultBranch && branch !== defaultBranch
+        ? `（このリポジトリの既定ブランチは「${defaultBranch}」です）`
+        : '（リポジトリ作成時に README を追加するか、初回コミットを作成してください）';
+    const err = new Error(`ブランチ「${branch}」が見つかりません。${hint}`);
+    err.status = 404;
+    throw err;
+  }
+  throw await createGithubApiError(res);
 }
 
 /**
@@ -265,9 +362,7 @@ async function fetchRemoteFileMeta(config) {
     return { exists: false, sha: null, content: null, size: 0 };
   }
   if (!res.ok) {
-    const err = new Error(await parseErrorMessage(res));
-    err.status = res.status;
-    throw err;
+    throw await createGithubApiError(res);
   }
   const data = await res.json();
   if (Array.isArray(data) || data.type !== 'file') {
@@ -286,40 +381,18 @@ async function fetchRemoteFileMeta(config) {
  * GitHub 接続テスト（リポジトリ存在確認・Private必須チェック・既存ファイル確認）
  */
 export async function testGithubConnection(config) {
-  const repoUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}`;
-  const repoRes = await githubFetch(repoUrl, {
-    method: 'GET',
-    headers: buildHeaders(config.token),
-  });
+  const repoInfo = await verifyPrivateRepository(config);
+  const defaultBranch = repoInfo.default_branch || DEFAULT_BRANCH;
+  const resolvedBranch = String(config.branch || '').trim() || defaultBranch;
 
-  if (!repoRes.ok) {
-    const err = new Error(await parseErrorMessage(repoRes));
-    err.status = repoRes.status;
-    throw err;
-  }
+  await verifyBranchExists(config, resolvedBranch, defaultBranch);
 
-  const repoInfo = await repoRes.json();
-
-  // 家計簿データの誤公開を防ぐため、Public リポジトリは明確に拒否
-  if (repoInfo.private !== true) {
-    throw new Error(
-      'このリポジトリは公開（Public）設定になっています。家計簿データの流出を防ぐため、必ず非公開（Private）リポジトリを指定してください。'
-    );
-  }
-
-  if (repoInfo.permissions && repoInfo.permissions.push === false) {
-    throw new Error(
-      'このトークンにはリポジトリへの書き込み権限がありません。「Contents: Read and write」権限を付与してください。'
-    );
-  }
-
-  const resolvedBranch = config.branch || repoInfo.default_branch || DEFAULT_BRANCH;
   const checkConfig = { ...config, branch: resolvedBranch };
   const fileMeta = await fetchRemoteFileMeta(checkConfig);
 
   return {
     fullName: repoInfo.full_name || `${config.owner}/${config.repo}`,
-    defaultBranch: repoInfo.default_branch || DEFAULT_BRANCH,
+    defaultBranch,
     branch: resolvedBranch,
     fileExists: fileMeta.exists,
     fileSha: fileMeta.sha || null,
@@ -412,17 +485,40 @@ export async function checkRemoteGithubBackup(config, { knownSha = null, lastSyn
 
 /**
  * バックアップJSON文字列を GitHub 上の同一ファイルへ上書き保存（PUT）
- * - 409 Conflict 発生時は最新 SHA を再取得して 1 回自動リトライする
+ * - 送信前に必ずリポジトリが Private のままか再検証する
+ * - 楽観的ロック：forceOverwrite が false のとき、リモート SHA が expectedSha と異なれば上書きせず競合エラーを返す
  */
-export async function uploadBackupToGithub(config, jsonText, { commitMessage } = {}) {
+export async function uploadBackupToGithub(
+  config,
+  jsonText,
+  { commitMessage, expectedSha = null, forceOverwrite = false } = {}
+) {
+  await verifyPrivateRepository(config);
+
   const encodedPath = encodeContentsPath(config.path);
   const putUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${encodedPath}`;
   const encodedContent = utf8ToBase64(jsonText);
   const nowLabel = new Date().toLocaleString('ja-JP', { hour12: false });
   const message = commitMessage || `chore(backup): update kakeibo backup (${nowLabel})`;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const maxAttempts = forceOverwrite ? 2 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const meta = await fetchRemoteFileMeta(config);
+
+    if (!forceOverwrite && meta.exists && meta.sha) {
+      if (!expectedSha || meta.sha !== expectedSha) {
+        const updatedAt = await fetchLatestCommitDate(config);
+        const err = new Error(
+          'GitHub 上のバックアップが別の端末などから更新されているため、上書きを中止しました。'
+        );
+        err.isConflict = true;
+        err.remoteSha = meta.sha;
+        err.remoteSize = meta.size || 0;
+        err.remoteUpdatedAt = updatedAt;
+        throw err;
+      }
+    }
+
     const body = {
       message,
       content: encodedContent,
@@ -438,14 +534,25 @@ export async function uploadBackupToGithub(config, jsonText, { commitMessage } =
       body: JSON.stringify(body),
     });
 
-    if (res.status === 409 && attempt === 0) {
-      continue;
+    if (res.status === 409) {
+      if (forceOverwrite && attempt === 0) {
+        continue;
+      }
+      const latestMeta = await fetchRemoteFileMeta(config).catch(() => null);
+      const updatedAt = await fetchLatestCommitDate(config);
+      const err = new Error(
+        'GitHub 上のバックアップが別の更新と競合したため、上書きを中止しました。'
+      );
+      err.status = 409;
+      err.isConflict = true;
+      err.remoteSha = latestMeta?.sha || null;
+      err.remoteSize = latestMeta?.size || 0;
+      err.remoteUpdatedAt = updatedAt;
+      throw err;
     }
 
     if (!res.ok) {
-      const err = new Error(await parseErrorMessage(res));
-      err.status = res.status;
-      throw err;
+      throw await createGithubApiError(res);
     }
 
     const result = await res.json();
@@ -487,9 +594,7 @@ export async function downloadBackupFromGithub(config) {
     headers: buildHeaders(config.token),
   });
   if (!blobRes.ok) {
-    const err = new Error(await parseErrorMessage(blobRes));
-    err.status = blobRes.status;
-    throw err;
+    throw await createGithubApiError(blobRes);
   }
   const blobData = await blobRes.json();
   if (!blobData || typeof blobData.content !== 'string') {

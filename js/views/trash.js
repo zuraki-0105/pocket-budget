@@ -5,6 +5,7 @@
 import {
   SYSTEM_CATEGORY_IDS,
   emptyTrashAll,
+  isQuotaExceededError,
   permanentlyDeleteCategory,
   purgeExpiredTrashItems,
   removeTemplate,
@@ -24,9 +25,19 @@ import {
 import { TRASH_RETENTION_DAYS, TRASH_RETENTION_MS } from '../core/constants.js';
 import { navigateTo, renderCurrentRoute } from '../core/router.js';
 import { dom, reloadMemoryState, state } from '../core/state.js';
-import { showConfirmDialog, showToast } from '../core/ui-feedback.js';
+import { showConfirmDialog, showQuotaErrorToast, showToast } from '../core/ui-feedback.js';
 
 let trashPurgeInFlight = false;
+let trashActionBusy = false;
+
+function formatSafeDeletedAtLabel(deletedAt) {
+  if (typeof deletedAt !== 'number' || !Number.isFinite(deletedAt)) {
+    return '不明';
+  }
+  const d = new Date(deletedAt);
+  if (Number.isNaN(d.getTime())) return '不明';
+  return formatDateTimeLabel(d.toISOString());
+}
 
 function formatTrashRemainingMeta(deletedAt) {
   if (typeof deletedAt !== 'number' || !Number.isFinite(deletedAt)) {
@@ -123,9 +134,7 @@ export function renderTrashView() {
               const amountClass =
                 tx.type === 'income' ? 'is-income' : 'is-expense';
               const amountPrefix = tx.type === 'income' ? '+' : '-';
-              const deletedLabel = formatDateTimeLabel(
-                new Date(tx.deletedAt).toISOString()
-              );
+              const deletedLabel = formatSafeDeletedAtLabel(tx.deletedAt);
               const remainMeta = formatTrashRemainingMeta(tx.deletedAt);
 
               return `
@@ -182,9 +191,7 @@ export function renderTrashView() {
           ${catList
             .map((cat) => {
               const typeLabel = cat.type === 'expense' ? '支出' : '収入';
-              const deletedLabel = formatDateTimeLabel(
-                new Date(cat.deletedAt).toISOString()
-              );
+              const deletedLabel = formatSafeDeletedAtLabel(cat.deletedAt);
               const remainMeta = formatTrashRemainingMeta(cat.deletedAt);
               return `
                 <div class="trash-item" data-trash-cat="${escapeHtml(cat.id)}">
@@ -245,9 +252,7 @@ export function renderTrashView() {
             const displayTitle = formatTransactionDisplayTitle(catName, tpl.name);
             const amountClass = tpl.type === 'income' ? 'is-income' : 'is-expense';
             const amountPrefix = tpl.type === 'income' ? '+' : '-';
-            const deletedLabel = formatDateTimeLabel(
-              new Date(tpl.deletedAt).toISOString()
-            );
+            const deletedLabel = formatSafeDeletedAtLabel(tpl.deletedAt);
             const remainMeta = formatTrashRemainingMeta(tpl.deletedAt);
 
             return `
@@ -376,6 +381,8 @@ export function renderTrashView() {
 }
 
 async function handleRestoreTemplate(tplId) {
+  if (trashActionBusy) return;
+  trashActionBusy = true;
   try {
     await restoreTemplateFromTrash(tplId);
     await reloadMemoryState();
@@ -383,11 +390,15 @@ async function handleRestoreTemplate(tplId) {
     showToast('定型明細を復元しました', 'success');
   } catch (err) {
     console.error(err);
-    showToast('定型明細の復元に失敗しました。', 'error');
+    if (isQuotaExceededError(err)) showQuotaErrorToast();
+    else showToast('定型明細の復元に失敗しました。', 'error');
+  } finally {
+    trashActionBusy = false;
   }
 }
 
 async function handlePurgeTemplate(tplId) {
+  if (trashActionBusy) return;
   const confirmed = await showConfirmDialog({
     title: '定型明細を完全に削除',
     message: 'この定型明細を完全に削除しますか？\nこの操作は元に戻せません。',
@@ -396,6 +407,7 @@ async function handlePurgeTemplate(tplId) {
   });
   if (!confirmed) return;
 
+  trashActionBusy = true;
   try {
     await removeTemplate(tplId);
     await reloadMemoryState();
@@ -403,11 +415,16 @@ async function handlePurgeTemplate(tplId) {
     showToast('定型明細を完全に削除しました', 'success');
   } catch (err) {
     console.error(err);
-    showToast('完全削除に失敗しました。', 'error');
+    if (isQuotaExceededError(err)) showQuotaErrorToast();
+    else showToast('完全削除に失敗しました。', 'error');
+  } finally {
+    trashActionBusy = false;
   }
 }
 
 async function handleRestoreTransaction(txId) {
+  if (trashActionBusy) return;
+  trashActionBusy = true;
   try {
     await restoreTransactionFromTrash(txId);
     await reloadMemoryState();
@@ -415,11 +432,15 @@ async function handleRestoreTransaction(txId) {
     showToast('記録を復元しました', 'success');
   } catch (err) {
     console.error(err);
-    showToast('記録の復元に失敗しました。', 'error');
+    if (isQuotaExceededError(err)) showQuotaErrorToast();
+    else showToast('記録の復元に失敗しました。', 'error');
+  } finally {
+    trashActionBusy = false;
   }
 }
 
 async function handlePurgeTransaction(txId) {
+  if (trashActionBusy) return;
   const confirmed = await showConfirmDialog({
     title: '記録を完全に削除',
     message: 'この記録を完全に削除しますか？\nこの操作は元に戻せません。',
@@ -428,6 +449,7 @@ async function handlePurgeTransaction(txId) {
   });
   if (!confirmed) return;
 
+  trashActionBusy = true;
   try {
     await removeTransaction(txId);
     await reloadMemoryState();
@@ -435,11 +457,16 @@ async function handlePurgeTransaction(txId) {
     showToast('記録を完全に削除しました', 'success');
   } catch (err) {
     console.error(err);
-    showToast('完全削除に失敗しました。', 'error');
+    if (isQuotaExceededError(err)) showQuotaErrorToast();
+    else showToast('完全削除に失敗しました。', 'error');
+  } finally {
+    trashActionBusy = false;
   }
 }
 
 async function handleRestoreCategory(catId) {
+  if (trashActionBusy) return;
+  trashActionBusy = true;
   try {
     const res = await restoreCategoryFromTrash(catId);
     await reloadMemoryState();
@@ -452,11 +479,15 @@ async function handleRestoreCategory(catId) {
     );
   } catch (err) {
     console.error(err);
-    showToast('カテゴリの復元に失敗しました。', 'error');
+    if (isQuotaExceededError(err)) showQuotaErrorToast();
+    else showToast('カテゴリの復元に失敗しました。', 'error');
+  } finally {
+    trashActionBusy = false;
   }
 }
 
 async function handlePurgeCategory(catId) {
+  if (trashActionBusy) return;
   const cat = state.trashedCategories.find((c) => c.id === catId);
   const confirmed = await showConfirmDialog({
     title: 'カテゴリを完全に削除',
@@ -466,6 +497,7 @@ async function handlePurgeCategory(catId) {
   });
   if (!confirmed) return;
 
+  trashActionBusy = true;
   try {
     await permanentlyDeleteCategory(catId);
     await reloadMemoryState();
@@ -473,11 +505,15 @@ async function handlePurgeCategory(catId) {
     showToast('カテゴリを完全に削除しました', 'success');
   } catch (err) {
     console.error(err);
-    showToast('完全削除に失敗しました。', 'error');
+    if (isQuotaExceededError(err)) showQuotaErrorToast();
+    else showToast('完全削除に失敗しました。', 'error');
+  } finally {
+    trashActionBusy = false;
   }
 }
 
 async function handleEmptyTrashAll() {
+  if (trashActionBusy) return;
   const total =
     state.trashedTransactions.length +
     state.trashedCategories.length +
@@ -490,6 +526,7 @@ async function handleEmptyTrashAll() {
   });
   if (!confirmed) return;
 
+  trashActionBusy = true;
   try {
     await emptyTrashAll();
     await reloadMemoryState();
@@ -497,6 +534,9 @@ async function handleEmptyTrashAll() {
     showToast('ゴミ箱を空にしました', 'success');
   } catch (err) {
     console.error(err);
-    showToast('ゴミ箱の削除に失敗しました。', 'error');
+    if (isQuotaExceededError(err)) showQuotaErrorToast();
+    else showToast('ゴミ箱の削除に失敗しました。', 'error');
+  } finally {
+    trashActionBusy = false;
   }
 }

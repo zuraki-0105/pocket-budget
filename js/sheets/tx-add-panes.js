@@ -15,7 +15,11 @@ import {
   validateTransactionName,
 } from '../utils.js';
 import { closeBottomSheet } from '../core/bottom-sheet.js';
-import { HISTORY_SORT_BY_KEY, HISTORY_SORT_DIR_KEY } from '../core/constants.js';
+import {
+  HISTORY_PAGE_SIZE,
+  HISTORY_SORT_BY_KEY,
+  HISTORY_SORT_DIR_KEY,
+} from '../core/constants.js';
 import { navigateTo } from '../core/router.js';
 import {
   dom,
@@ -273,6 +277,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                         type="button"
                         class="swipe-row__btn swipe-row__btn--template"
                         data-swipe-action="secondary"
+                        tabindex="-1"
                         aria-label="定型を編集"
                       >
                         ${renderUiIcon('edit', 'swipe-row__icon')}
@@ -282,6 +287,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                         type="button"
                         class="swipe-row__btn swipe-row__btn--trash"
                         data-swipe-action="primary"
+                        tabindex="-1"
                         aria-label="ゴミ箱へ移動"
                       >
                         ${renderUiIcon('trash', 'swipe-row__icon')}
@@ -374,8 +380,11 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
       const emptyCreateBtn = paneEl.querySelector('#empty-create-tpl-btn');
       if (emptyCreateBtn) emptyCreateBtn.addEventListener('click', () => openTemplateFormInSheet(null));
 
-      paneEl.querySelectorAll('[data-pick-template]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+      const tplListEl = paneEl.querySelector('.sheet-picker-list');
+      if (tplListEl) {
+        tplListEl.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-pick-template]');
+          if (!btn) return;
           const id = btn.getAttribute('data-pick-template');
           const tpl = state.templates.find((t) => t.id === id);
           if (!tpl) return;
@@ -396,7 +405,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
           renderAddSheetPane('templates', { resetScroll: true });
           syncAddSheetFooter();
         });
-      });
+      }
     }
   } else {
     // 履歴タブ（history）
@@ -442,10 +451,14 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             : (a.createdAt || 0) - (b.createdAt || 0);
         });
 
+      const limit = Math.max(HISTORY_PAGE_SIZE, Number(sheet.historyLimit) || HISTORY_PAGE_SIZE);
+      const visibleHistoryItems = historyItems.slice(0, limit);
+      const remainingCount = Math.max(0, historyItems.length - visibleHistoryItems.length);
+
       const listHtml = historyItems.length
         ? `
           <div class="card card--list sheet-picker-list">
-            ${historyItems
+            ${visibleHistoryItems
               .map((tx) => {
                 const cat =
                   catMap.get(tx.categoryId) ||
@@ -477,6 +490,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                         type="button"
                         class="swipe-row__btn swipe-row__btn--template"
                         data-swipe-action="secondary"
+                        tabindex="-1"
                         aria-label="定型に登録"
                       >
                         ${renderUiIcon('bookmarkPlus', 'swipe-row__icon')}
@@ -486,6 +500,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                         type="button"
                         class="swipe-row__btn swipe-row__btn--trash"
                         data-swipe-action="primary"
+                        tabindex="-1"
                         aria-label="履歴から削除"
                       >
                         ${renderUiIcon('trash', 'swipe-row__icon')}
@@ -523,6 +538,15 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
               })
               .join('')}
           </div>
+          ${
+            remainingCount > 0
+              ? `
+                <button type="button" class="btn btn--secondary btn--full list-load-more-btn" id="history-load-more-btn">
+                  さらに表示（残り ${remainingCount.toLocaleString('ja-JP')}件）
+                </button>
+              `
+              : ''
+          }
         `
         : `
           <div class="card empty-state-card sheet-empty-card">
@@ -592,6 +616,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             state.historySortBy = nextSort;
             state.historySortDir = 'desc';
           }
+          sheet.historyLimit = HISTORY_PAGE_SIZE;
           saveStringPref(HISTORY_SORT_BY_KEY, state.historySortBy);
           saveStringPref(HISTORY_SORT_DIR_KEY, state.historySortDir);
           renderAddSheetPane('history', { resetScroll: true });
@@ -602,13 +627,26 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
       if (sortBtn) {
         sortBtn.addEventListener('click', () => {
           state.historySortDir = state.historySortDir === 'desc' ? 'asc' : 'desc';
+          sheet.historyLimit = HISTORY_PAGE_SIZE;
           saveStringPref(HISTORY_SORT_DIR_KEY, state.historySortDir);
           renderAddSheetPane('history', { resetScroll: true });
         });
       }
 
-      paneEl.querySelectorAll('[data-pick-history]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+      const loadMoreBtn = paneEl.querySelector('#history-load-more-btn');
+      if (loadMoreBtn) {
+        loadMoreBtn.addEventListener('click', () => {
+          sheet.historyLimit =
+            (Number(sheet.historyLimit) || HISTORY_PAGE_SIZE) + HISTORY_PAGE_SIZE;
+          renderAddSheetPane('history', { preserveScroll: true });
+        });
+      }
+
+      const histListEl = paneEl.querySelector('.sheet-picker-list');
+      if (histListEl) {
+        histListEl.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-pick-history]');
+          if (!btn) return;
           const id = btn.getAttribute('data-pick-history');
           const tx = state.transactions.find((t) => t.id === id);
           if (!tx) return;
@@ -630,7 +668,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
           renderAddSheetPane('history', { resetScroll: true });
           syncAddSheetFooter();
         });
-      });
+      }
     }
   }
 

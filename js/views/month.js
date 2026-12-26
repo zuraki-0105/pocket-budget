@@ -19,7 +19,7 @@ import {
   hexToRgba,
   parseDateString,
 } from '../utils.js';
-import { CALENDAR_DATE_HOLD_MS } from '../core/constants.js';
+import { CALENDAR_DATE_HOLD_MS, MONTH_ALL_SCOPE_PAGE_SIZE } from '../core/constants.js';
 import { swipeGesture } from '../core/page-transition.js';
 import { navigateTo } from '../core/router.js';
 import {
@@ -94,7 +94,7 @@ export function renderMonthView(route) {
   }
 
   // カテゴリフィルター選択肢（種別フィルターに応じて絞り込み・お気に入りを★付き優先表示）
-  const filterCatOptionsHtml = (() => {
+  const buildFilterCatOptionsHtml = () => {
     const opts = ['<option value="all">全カテゴリ</option>'];
     const orderFilterCats = (cats) =>
       state.favCatPinTop
@@ -117,7 +117,8 @@ export function renderMonthView(route) {
       }
     }
     return opts.join('');
-  })();
+  };
+  const filterCatOptionsHtml = buildFilterCatOptionsHtml();
 
   const categoryBreakdownHtml = agg.items.length
     ? `
@@ -196,6 +197,7 @@ export function renderMonthView(route) {
             type="button"
             class="swipe-row__btn swipe-row__btn--flag"
             data-swipe-action="secondary"
+            tabindex="-1"
             aria-label="${isFlagged ? 'フラグを解除' : 'フラグを付ける'}"
           >
             ${renderUiIcon(isFlagged ? 'flagFilled' : 'flag', 'swipe-row__icon')}
@@ -205,6 +207,7 @@ export function renderMonthView(route) {
             type="button"
             class="swipe-row__btn swipe-row__btn--trash"
             data-swipe-action="primary"
+            tabindex="-1"
             aria-label="ゴミ箱へ移動"
           >
             ${renderUiIcon('trash', 'swipe-row__icon')}
@@ -354,10 +357,18 @@ export function renderMonthView(route) {
     `;
   };
 
-  const sortBy = state.monthSortBy;
-  const sortDir = state.monthSortDir;
+  const getSortDirLabel = () =>
+    state.monthSortBy === 'date'
+      ? state.monthSortDir === 'desc'
+        ? '日付：新しい順（降順）'
+        : '日付：古い順（昇順）'
+      : state.monthSortDir === 'desc'
+        ? '金額：支出から順（降順）'
+        : '金額：収入から順（昇順）';
 
   const computeMonthTxListParts = () => {
+    const curSortBy = state.monthSortBy;
+    const curSortDir = state.monthSortDir;
     const isAllScope = state.monthSearchScope === 'all';
     const activeCalDate =
       activeMonthTab === 'calendar' && !isAllScope ? state.monthSelectedDate : null;
@@ -393,26 +404,26 @@ export function renderMonthView(route) {
     });
 
     const sortedTxs = [...filteredTxs].sort((a, b) => {
-      if (sortBy === 'amount') {
+      if (curSortBy === 'amount') {
         const aVal = a.type === 'expense' ? a.amount : -a.amount;
         const bVal = b.type === 'expense' ? b.amount : -b.amount;
-        const diff = sortDir === 'desc' ? bVal - aVal : aVal - bVal;
+        const diff = curSortDir === 'desc' ? bVal - aVal : aVal - bVal;
         if (diff !== 0) return diff;
         const dateTie =
-          sortDir === 'desc'
+          curSortDir === 'desc'
             ? b.date.localeCompare(a.date)
             : a.date.localeCompare(b.date);
         if (dateTie !== 0) return dateTie;
-        return sortDir === 'desc'
+        return curSortDir === 'desc'
           ? b.createdAt - a.createdAt
           : a.createdAt - b.createdAt;
       }
       const dateCmp =
-        sortDir === 'desc'
+        curSortDir === 'desc'
           ? b.date.localeCompare(a.date)
           : a.date.localeCompare(b.date);
       if (dateCmp !== 0) return dateCmp;
-      return sortDir === 'desc'
+      return curSortDir === 'desc'
         ? b.createdAt - a.createdAt
         : a.createdAt - b.createdAt;
     });
@@ -425,6 +436,14 @@ export function renderMonthView(route) {
       isAllScope;
 
     const hasActiveFilter = hasOtherFilter || Boolean(activeCalDate);
+
+    // 全期間など大量件数時は表示上限を設け、残り件数を「さらに表示」で段階描画する
+    const maxVisible = isAllScope
+      ? Math.max(MONTH_ALL_SCOPE_PAGE_SIZE, Number(state.monthListLimit) || MONTH_ALL_SCOPE_PAGE_SIZE)
+      : sortedTxs.length;
+    const visibleTxs =
+      sortedTxs.length > maxVisible ? sortedTxs.slice(0, maxVisible) : sortedTxs;
+    const remainingCount = Math.max(0, sortedTxs.length - visibleTxs.length);
 
     let txListHtml = '';
     if (activeCalDate && sortedTxs.length === 0 && !hasOtherFilter) {
@@ -464,10 +483,10 @@ export function renderMonthView(route) {
           </div>
         </div>
       `;
-    } else if (sortBy === 'amount' || activeCalDate) {
+    } else if (curSortBy === 'amount' || activeCalDate) {
       txListHtml = `
         <div class="card card--list">
-          ${sortedTxs
+          ${visibleTxs
             .map((tx) =>
               renderMonthTxSwipeRow(tx, {
                 showDateSub: !isAllScope && !activeCalDate,
@@ -480,7 +499,7 @@ export function renderMonthView(route) {
     } else {
       const groupedDays = [];
       let currentGroup = null;
-      for (const tx of sortedTxs) {
+      for (const tx of visibleTxs) {
         if (!currentGroup || currentGroup.date !== tx.date) {
           currentGroup = { date: tx.date, items: [] };
           groupedDays.push(currentGroup);
@@ -506,10 +525,23 @@ export function renderMonthView(route) {
         .join('');
     }
 
-    const filteredSummary = hasActiveFilter ? summarizeTransactions(sortedTxs) : null;
-    const summaryBarHtml =
-      hasActiveFilter && filteredSummary && sortedTxs.length > 0 && !activeCalDate
+    const loadMoreHtml =
+      remainingCount > 0
         ? `
+          <button type="button" class="btn btn--secondary btn--full list-load-more-btn" id="month-tx-load-more-btn">
+            さらに表示（残り ${remainingCount.toLocaleString('ja-JP')}件）
+          </button>
+        `
+        : '';
+
+    const filteredSummary = hasActiveFilter ? summarizeTransactions(sortedTxs) : null;
+    const showFilteredSummaryBar =
+      hasActiveFilter &&
+      filteredSummary &&
+      sortedTxs.length > 0 &&
+      (!activeCalDate || hasOtherFilter);
+    const summaryBarHtml = showFilteredSummaryBar
+      ? `
           <div class="tx-filter-summary tabular-nums">
             <span>${isAllScope ? '全期間の絞り込み計' : '絞り込み計'}</span>
             <span>
@@ -519,7 +551,7 @@ export function renderMonthView(route) {
             </span>
           </div>
         `
-        : '';
+      : '';
 
     const countText = activeCalDate
       ? `${sortedTxs.length}件`
@@ -535,20 +567,14 @@ export function renderMonthView(route) {
       hasActiveFilter,
       countText,
       headingText,
-      bodyHtml: `${summaryBarHtml}${txListHtml}`,
+      bodyHtml: `${summaryBarHtml}${txListHtml}${loadMoreHtml}`,
     };
   };
 
+  const sortBy = state.monthSortBy;
+  const sortDir = state.monthSortDir;
   const initialParts = computeMonthTxListParts();
-
-  const sortDirLabel =
-    sortBy === 'date'
-      ? sortDir === 'desc'
-        ? '日付：新しい順（降順）'
-        : '日付：古い順（昇順）'
-      : sortDir === 'desc'
-        ? '金額：支出から順（降順）'
-        : '金額：収入から順（昇順）';
+  const sortDirLabel = getSortDirLabel();
 
   const mainVisualCardHtml =
     activeMonthTab === 'calendar'
@@ -775,14 +801,87 @@ export function renderMonthView(route) {
     syncMonthDonut();
   }
 
+  const searchInputEl = document.getElementById('tx-search-input');
+  const filterTypeEl = document.getElementById('tx-filter-type');
+  const filterFlagEl = document.getElementById('tx-filter-flag');
+  const filterCategoryEl = document.getElementById('tx-filter-category');
+  const sortDirBtnEl = document.getElementById('month-sort-dir-btn');
+  const listSlotEl = document.getElementById('month-tx-list-slot');
+  let searchDebounceTimer = null;
+
+  const syncMonthFilterAndSortUi = () => {
+    dom.main.querySelectorAll('[data-tx-sort]').forEach((el) => {
+      const active = el.getAttribute('data-tx-sort') === state.monthSortBy;
+      el.classList.toggle('is-active', active);
+      el.setAttribute('aria-selected', String(active));
+    });
+    if (sortDirBtnEl) {
+      const nextLabel = getSortDirLabel();
+      sortDirBtnEl.setAttribute('aria-label', `${nextLabel}（タップで昇順・降順を切替）`);
+      sortDirBtnEl.setAttribute('title', nextLabel);
+      sortDirBtnEl.innerHTML = renderUiIcon(
+        state.monthSortDir === 'desc' ? 'arrowDown' : 'arrowUp',
+        'sort-dir-btn__svg'
+      );
+    }
+    dom.main.querySelectorAll('[data-search-scope]').forEach((el) => {
+      const active = el.getAttribute('data-search-scope') === state.monthSearchScope;
+      el.classList.toggle('is-active', active);
+      el.setAttribute('aria-selected', String(active));
+    });
+    if (searchInputEl && searchInputEl.value !== state.monthSearchQuery) {
+      searchInputEl.value = state.monthSearchQuery;
+      const clearBtn = dom.main.querySelector('[data-clear-input="tx-search-input"]');
+      if (clearBtn) clearBtn.hidden = !state.monthSearchQuery;
+    }
+    if (filterTypeEl) {
+      filterTypeEl.value = state.monthFilterType;
+      filterTypeEl.closest('.tx-filter-pill')?.classList.toggle(
+        'is-active',
+        state.monthFilterType !== 'all'
+      );
+    }
+    if (filterFlagEl) {
+      filterFlagEl.value = state.monthFilterFlag;
+      const flagPill = filterFlagEl.closest('.tx-filter-pill');
+      if (flagPill) {
+        flagPill.classList.toggle('is-active', state.monthFilterFlag !== 'all');
+        const flagIcon = flagPill.querySelector('.tx-filter-pill__icon');
+        if (flagIcon) {
+          flagIcon.innerHTML = renderUiIcon(
+            state.monthFilterFlag === 'flagged' ? 'flagFilled' : 'flag',
+            'tx-filter-pill__svg'
+          );
+        }
+      }
+    }
+    if (filterCategoryEl) {
+      filterCategoryEl.value = state.monthFilterCategoryId;
+      filterCategoryEl.closest('.tx-filter-pill')?.classList.toggle(
+        'is-active',
+        state.monthFilterCategoryId !== 'all'
+      );
+    }
+  };
+
   const resetMonthFilters = () => {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     state.monthFilterType = 'all';
     state.monthFilterFlag = 'all';
     state.monthFilterCategoryId = 'all';
     state.monthSearchQuery = '';
     state.monthSearchScope = 'month';
+    state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
     state.monthSelectedDate = null;
-    renderMonthView(route);
+    if (filterCategoryEl) {
+      filterCategoryEl.innerHTML = buildFilterCatOptionsHtml();
+    }
+    syncMonthFilterAndSortUi();
+    syncCalendarSelectedUi();
+    updateMonthTxListSection();
   };
 
   const syncCalendarSelectedUi = () => {
@@ -811,30 +910,6 @@ export function renderMonthView(route) {
     }
   };
 
-  const bindMonthTxListInteractions = (slotEl) => {
-    const emptyAddSelectedBtn = slotEl.querySelector('#empty-add-selected-date-btn');
-    if (emptyAddSelectedBtn) {
-      emptyAddSelectedBtn.addEventListener('click', () => openTransactionSheet(null));
-    }
-    const emptyResetBtn = slotEl.querySelector('#empty-reset-filter-btn');
-    if (emptyResetBtn) emptyResetBtn.addEventListener('click', resetMonthFilters);
-    const emptySearchAllBtn = slotEl.querySelector('#empty-search-all-btn');
-    if (emptySearchAllBtn) {
-      emptySearchAllBtn.addEventListener('click', () => {
-        state.monthSearchScope = 'all';
-        state.monthSelectedDate = null;
-        renderMonthView(route);
-      });
-    }
-    slotEl.querySelectorAll('[data-tx-id]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const id = row.getAttribute('data-tx-id');
-        const target = state.transactions.find((t) => t.id === id);
-        if (target) openTransactionSheet(target);
-      });
-    });
-  };
-
   const updateMonthTxListSection = () => {
     closeOpenSwipeRow({ immediate: true });
     const parts = computeMonthTxListParts();
@@ -844,24 +919,63 @@ export function renderMonthView(route) {
     if (countEl) countEl.textContent = parts.countText;
     const resetBtnEl = document.getElementById('tx-filter-reset-btn');
     if (resetBtnEl) resetBtnEl.hidden = !parts.hasActiveFilter;
-    const slotEl = document.getElementById('month-tx-list-slot');
-    if (slotEl) {
-      slotEl.innerHTML = parts.bodyHtml;
-      bindMonthTxListInteractions(slotEl);
+    if (listSlotEl) {
+      listSlotEl.innerHTML = parts.bodyHtml;
     }
   };
 
+  // 明細リスト内の操作はすべてイベント委譲で処理（大量行時のリスナー増大を防止）
+  if (listSlotEl) {
+    listSlotEl.addEventListener('click', (e) => {
+      const target = e.target;
+      if (target.closest('#empty-add-selected-date-btn')) {
+        openTransactionSheet(null);
+        return;
+      }
+      if (target.closest('#empty-reset-filter-btn')) {
+        resetMonthFilters();
+        return;
+      }
+      if (target.closest('#empty-search-all-btn')) {
+        state.monthSearchScope = 'all';
+        state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+        state.monthSelectedDate = null;
+        syncMonthFilterAndSortUi();
+        syncCalendarSelectedUi();
+        updateMonthTxListSection();
+        return;
+      }
+      if (target.closest('#month-tx-load-more-btn')) {
+        state.monthListLimit =
+          (Number(state.monthListLimit) || MONTH_ALL_SCOPE_PAGE_SIZE) +
+          MONTH_ALL_SCOPE_PAGE_SIZE;
+        updateMonthTxListSection();
+        return;
+      }
+      const row = target.closest('[data-tx-id]');
+      if (row) {
+        const id = row.getAttribute('data-tx-id');
+        const tx = state.transactions.find((t) => t.id === id);
+        if (tx) openTransactionSheet(tx);
+      }
+    });
+  }
+
+  // カレンダー日付操作（タップ絞り込み・長押し追加）を .cal-grid へイベント委譲
   if (activeMonthTab === 'calendar') {
     syncCalendarSelectedUi();
-    dom.main.querySelectorAll('[data-cal-date]').forEach((cell) => {
+    const calGridEl = dom.main.querySelector('.cal-grid');
+    if (calGridEl) {
       let holdTimer = null;
+      let holdCell = null;
       let holdStartX = 0;
       let holdStartY = 0;
-      let holdTriggered = false;
+      let holdTriggeredCell = null;
       let lastTouchAt = 0;
 
       // 長押しでシートを開いた後、指／マウスを離した瞬間のゴーストクリックを 1 回だけ抑止
       const armPostHoldClickGuard = () => {
+        let releaseTimer = null;
         const armClickBlock = (isTouchRelease) => {
           let cleanupTimer = null;
           const cleanup = () => {
@@ -886,16 +1000,31 @@ export function renderMonthView(route) {
           cleanupTimer = window.setTimeout(cleanup, 450);
         };
 
-        const onRelease = (ev) => {
-          holdTriggered = false;
+        const cleanupRelease = () => {
+          if (releaseTimer) {
+            clearTimeout(releaseTimer);
+            releaseTimer = null;
+          }
           window.removeEventListener('touchend', onRelease, true);
           window.removeEventListener('touchcancel', onRelease, true);
           window.removeEventListener('mouseup', onRelease, true);
+          window.removeEventListener('blur', cleanupRelease);
+        };
+
+        const onRelease = (ev) => {
+          holdTriggeredCell = null;
+          cleanupRelease();
           armClickBlock(ev.type !== 'mouseup');
         };
         window.addEventListener('touchend', onRelease, true);
         window.addEventListener('touchcancel', onRelease, true);
         window.addEventListener('mouseup', onRelease, true);
+        window.addEventListener('blur', cleanupRelease);
+        // ウィンドウ外でマウスが離される等の取りこぼし対策
+        releaseTimer = window.setTimeout(() => {
+          holdTriggeredCell = null;
+          cleanupRelease();
+        }, 4000);
       };
 
       const clearHold = () => {
@@ -903,29 +1032,36 @@ export function renderMonthView(route) {
           clearTimeout(holdTimer);
           holdTimer = null;
         }
-        cell.classList.remove('is-holding');
+        if (holdCell) {
+          holdCell.classList.remove('is-holding');
+          holdCell = null;
+        }
       };
 
-      const startHold = (x, y) => {
+      const startHold = (cell, x, y) => {
         clearHold();
-        holdTriggered = false;
+        holdTriggeredCell = null;
+        holdCell = cell;
         holdStartX = x;
         holdStartY = y;
         cell.classList.add('is-holding');
         holdTimer = window.setTimeout(() => {
           holdTimer = null;
-          cell.classList.remove('is-holding');
+          const activeCell = holdCell;
+          holdCell = null;
+          if (activeCell) activeCell.classList.remove('is-holding');
           if (
-            !cell.isConnected ||
+            !activeCell ||
+            !activeCell.isConnected ||
             state.route?.view !== 'month' ||
             !dom.sheetOverlay.hidden ||
             swipeGesture.mode === 'dragging'
           ) {
             return;
           }
-          const targetDate = cell.getAttribute('data-cal-date');
+          const targetDate = activeCell.getAttribute('data-cal-date');
           if (!targetDate) return;
-          holdTriggered = true;
+          holdTriggeredCell = activeCell;
           armPostHoldClickGuard();
           if (swipeGesture.mode === 'pending') {
             swipeGesture.mode = 'ignored';
@@ -936,11 +1072,7 @@ export function renderMonthView(route) {
           state.monthSelectedDate = targetDate;
           if (state.monthSearchScope === 'all') {
             state.monthSearchScope = 'month';
-            dom.main.querySelectorAll('[data-search-scope]').forEach((el) => {
-              const active = el.getAttribute('data-search-scope') === 'month';
-              el.classList.toggle('is-active', active);
-              el.setAttribute('aria-selected', String(active));
-            });
+            syncMonthFilterAndSortUi();
           }
           syncCalendarSelectedUi();
           updateMonthTxListSection();
@@ -955,7 +1087,7 @@ export function renderMonthView(route) {
         }
       };
 
-      cell.addEventListener(
+      calGridEl.addEventListener(
         'touchstart',
         (e) => {
           lastTouchAt = Date.now();
@@ -963,11 +1095,13 @@ export function renderMonthView(route) {
             clearHold();
             return;
           }
-          startHold(e.touches[0].clientX, e.touches[0].clientY);
+          const cell = e.target.closest('[data-cal-date]');
+          if (!cell) return;
+          startHold(cell, e.touches[0].clientX, e.touches[0].clientY);
         },
         { passive: true }
       );
-      cell.addEventListener(
+      calGridEl.addEventListener(
         'touchmove',
         (e) => {
           if (!holdTimer || e.touches.length !== 1) return;
@@ -975,23 +1109,29 @@ export function renderMonthView(route) {
         },
         { passive: true }
       );
-      cell.addEventListener('touchend', clearHold, { passive: true });
-      cell.addEventListener('touchcancel', clearHold, { passive: true });
+      calGridEl.addEventListener('touchend', clearHold, { passive: true });
+      calGridEl.addEventListener('touchcancel', clearHold, { passive: true });
 
-      cell.addEventListener('mousedown', (e) => {
+      calGridEl.addEventListener('mousedown', (e) => {
         if (e.button !== 0 || Date.now() - lastTouchAt < 600) return;
-        startHold(e.clientX, e.clientY);
+        const cell = e.target.closest('[data-cal-date]');
+        if (!cell) return;
+        startHold(cell, e.clientX, e.clientY);
       });
-      cell.addEventListener('mousemove', (e) => checkMove(e.clientX, e.clientY));
-      cell.addEventListener('mouseup', clearHold);
-      cell.addEventListener('mouseleave', clearHold);
-      cell.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
+      calGridEl.addEventListener('mousemove', (e) => checkMove(e.clientX, e.clientY));
+      calGridEl.addEventListener('mouseup', clearHold);
+      calGridEl.addEventListener('mouseleave', clearHold);
+      calGridEl.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('[data-cal-date]')) {
+          e.preventDefault();
+        }
       });
 
-      cell.addEventListener('click', (e) => {
-        if (holdTriggered) {
-          holdTriggered = false;
+      calGridEl.addEventListener('click', (e) => {
+        const cell = e.target.closest('[data-cal-date]');
+        if (!cell) return;
+        if (holdTriggeredCell === cell) {
+          holdTriggeredCell = null;
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -1001,20 +1141,13 @@ export function renderMonthView(route) {
           state.monthSelectedDate === clickedDate ? null : clickedDate;
         if (state.monthSelectedDate && state.monthSearchScope === 'all') {
           state.monthSearchScope = 'month';
-          dom.main.querySelectorAll('[data-search-scope]').forEach((el) => {
-            const active = el.getAttribute('data-search-scope') === 'month';
-            el.classList.toggle('is-active', active);
-            el.setAttribute('aria-selected', String(active));
-          });
+          syncMonthFilterAndSortUi();
         }
         syncCalendarSelectedUi();
         updateMonthTxListSection();
       });
-    });
+    }
   }
-
-  const listSlotEl = document.getElementById('month-tx-list-slot');
-  if (listSlotEl) bindMonthTxListInteractions(listSlotEl);
 
   // 支出 / 収入 切替タブ
   dom.main.querySelectorAll('[data-month-chart-type]').forEach((btn) => {
@@ -1038,30 +1171,49 @@ export function renderMonthView(route) {
     });
   });
 
-  // 明細並び替え基準切替
+  // 明細並び替え基準切替（リスト領域のみ部分更新）
   dom.main.querySelectorAll('[data-tx-sort]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextSort = btn.getAttribute('data-tx-sort');
       if (nextSort !== state.monthSortBy) {
         state.monthSortBy = nextSort;
         state.monthSortDir = 'desc';
-        renderMonthView(route);
+        state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+        syncMonthFilterAndSortUi();
+        updateMonthTxListSection();
       }
     });
   });
 
-  // 明細昇順・降順トグル
-  document.getElementById('month-sort-dir-btn').addEventListener('click', () => {
-    state.monthSortDir = state.monthSortDir === 'desc' ? 'asc' : 'desc';
-    renderMonthView(route);
-  });
+  // 明細昇順・降順トグル（リスト領域のみ部分更新）
+  if (sortDirBtnEl) {
+    sortDirBtnEl.addEventListener('click', () => {
+      state.monthSortDir = state.monthSortDir === 'desc' ? 'asc' : 'desc';
+      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+      syncMonthFilterAndSortUi();
+      updateMonthTxListSection();
+    });
+  }
 
-  // 名前検索（入力中は明細リストのみ部分更新し、キーボード・フォーカスを維持）
-  const searchInputEl = document.getElementById('tx-search-input');
+  // 名前検索（入力中は軽量デバウンスで部分更新し、キーボード・フォーカスを維持）
   if (searchInputEl) {
     searchInputEl.addEventListener('input', () => {
       state.monthSearchQuery = searchInputEl.value;
-      updateMonthTxListSection();
+      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      if (!searchInputEl.value.trim()) {
+        updateMonthTxListSection();
+        return;
+      }
+      searchDebounceTimer = window.setTimeout(() => {
+        searchDebounceTimer = null;
+        if (searchInputEl.isConnected) {
+          updateMonthTxListSection();
+        }
+      }, 120);
     });
   }
 
@@ -1071,40 +1223,52 @@ export function renderMonthView(route) {
       const nextScope = btn.getAttribute('data-search-scope');
       if (nextScope === state.monthSearchScope) return;
       state.monthSearchScope = nextScope;
+      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
       if (nextScope === 'all' && state.monthSelectedDate) {
         state.monthSelectedDate = null;
         syncCalendarSelectedUi();
       }
-      dom.main.querySelectorAll('[data-search-scope]').forEach((el) => {
-        const active = el.getAttribute('data-search-scope') === nextScope;
-        el.classList.toggle('is-active', active);
-        el.setAttribute('aria-selected', String(active));
-      });
+      syncMonthFilterAndSortUi();
       updateMonthTxListSection();
     });
   });
 
-  // フィルター操作
-  document.getElementById('tx-filter-type').addEventListener('change', (e) => {
-    state.monthFilterType = e.target.value;
-    if (state.monthFilterCategoryId !== 'all') {
-      const c = getCategoryMap().get(state.monthFilterCategoryId);
-      if (!c || (state.monthFilterType !== 'all' && c.type !== state.monthFilterType)) {
-        state.monthFilterCategoryId = 'all';
+  // フィルター操作（カレンダーやグラフを再構築せずリストのみ部分更新）
+  if (filterTypeEl) {
+    filterTypeEl.addEventListener('change', (e) => {
+      state.monthFilterType = e.target.value;
+      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+      if (state.monthFilterCategoryId !== 'all') {
+        const c = getCategoryMap().get(state.monthFilterCategoryId);
+        if (!c || (state.monthFilterType !== 'all' && c.type !== state.monthFilterType)) {
+          state.monthFilterCategoryId = 'all';
+        }
       }
-    }
-    renderMonthView(route);
-  });
+      if (filterCategoryEl) {
+        filterCategoryEl.innerHTML = buildFilterCatOptionsHtml();
+      }
+      syncMonthFilterAndSortUi();
+      updateMonthTxListSection();
+    });
+  }
 
-  document.getElementById('tx-filter-flag').addEventListener('change', (e) => {
-    state.monthFilterFlag = e.target.value;
-    renderMonthView(route);
-  });
+  if (filterFlagEl) {
+    filterFlagEl.addEventListener('change', (e) => {
+      state.monthFilterFlag = e.target.value;
+      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+      syncMonthFilterAndSortUi();
+      updateMonthTxListSection();
+    });
+  }
 
-  document.getElementById('tx-filter-category').addEventListener('change', (e) => {
-    state.monthFilterCategoryId = e.target.value;
-    renderMonthView(route);
-  });
+  if (filterCategoryEl) {
+    filterCategoryEl.addEventListener('change', (e) => {
+      state.monthFilterCategoryId = e.target.value;
+      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+      syncMonthFilterAndSortUi();
+      updateMonthTxListSection();
+    });
+  }
 
   const resetFilterBtn = document.getElementById('tx-filter-reset-btn');
   if (resetFilterBtn) resetFilterBtn.addEventListener('click', resetMonthFilters);

@@ -30,15 +30,39 @@ import {
   parseHashRoute,
   renderBottomNav,
 } from './core/router.js';
-import { cacheDom, dom, reloadMemoryState } from './core/state.js';
+import {
+  applyThemeMode,
+  cacheDom,
+  dom,
+  reloadMemoryState,
+  state,
+} from './core/state.js';
 import { setupSwipeRowGestures } from './core/swipe-row.js';
-import { resolveDialog, setupInputClearButtons } from './core/ui-feedback.js';
+import {
+  resolveDialog,
+  setupInputClearButtons,
+  trapFocusInContainer,
+} from './core/ui-feedback.js';
 import { openTransactionSheet, setupSheetPagerGestures } from './sheets/tx-add-sheet.js';
 import { setupCategoryDragReorder } from './views/categories.js';
 import { purgeExpiredTrashIfNeeded } from './views/trash.js';
 
 async function bootstrap() {
   cacheDom();
+  applyThemeMode();
+  if (typeof window.matchMedia === 'function') {
+    const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemThemeChange = () => {
+      if (state.themeMode === 'system') {
+        applyThemeMode('system');
+      }
+    };
+    if (typeof colorSchemeQuery.addEventListener === 'function') {
+      colorSchemeQuery.addEventListener('change', onSystemThemeChange);
+    } else if (typeof colorSchemeQuery.addListener === 'function') {
+      colorSchemeQuery.addListener(onSystemThemeChange);
+    }
+  }
   setupGlobalErrorBoundary();
   setupStaticInteractions();
   setupInputClearButtons();
@@ -72,11 +96,13 @@ async function bootstrap() {
   // 固定費・定期収支の未登録分を自動反映
   await processDueRecurringRules({ showNotification: true });
 
-  // フォアグラウンド復帰時にも日付またぎの固定費自動登録・ゴミ箱期限切れ削除を確認
+  // フォアグラウンド復帰時にも日付またぎのゴミ箱期限切れ削除・固定費自動登録を直列確認
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      purgeExpiredTrashIfNeeded();
-      processDueRecurringRules({ showNotification: true });
+      (async () => {
+        await purgeExpiredTrashIfNeeded();
+        await processDueRecurringRules({ showNotification: true });
+      })();
     }
   });
 
@@ -130,13 +156,22 @@ function setupStaticInteractions() {
     }
   });
 
-  // Escapeキーでモーダル/シートを閉じる
+  // Escapeキーでモーダル/シートを閉じ、Tabキーでフォーカスをモーダル内へトラップ
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!dom.dialogOverlay.hidden) {
-        resolveDialog(false);
+        const hasChoiceCancel = Boolean(document.getElementById('dialog-choice-cancel-btn'));
+        resolveDialog(hasChoiceCancel ? null : false);
       } else if (!dom.sheetOverlay.hidden) {
         closeBottomSheet();
+      }
+      return;
+    }
+    if (e.key === 'Tab') {
+      if (!dom.dialogOverlay.hidden) {
+        trapFocusInContainer(dom.dialogPanel, e);
+      } else if (!dom.sheetOverlay.hidden) {
+        trapFocusInContainer(dom.sheetPanel, e);
       }
     }
   });

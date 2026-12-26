@@ -5,6 +5,7 @@
 import { renderUiIcon } from '../icons.js';
 import { getFiscalYear, getTodayParts, parseYearMonth } from '../utils.js';
 import { closeBottomSheet } from './bottom-sheet.js';
+import { MONTH_ALL_SCOPE_PAGE_SIZE } from './constants.js';
 import {
   SLIDE_KINDS,
   abortSwipeDrag,
@@ -23,7 +24,7 @@ import {
   saveCustomFolderYears,
   state,
 } from './state.js';
-import { closeOpenSwipeRow } from './swipe-row.js';
+import { cancelPendingSwipeRowDeletes, closeOpenSwipeRow } from './swipe-row.js';
 import { renderAnnualView } from '../views/annual.js';
 import { renderBackupView } from '../views/backup.js';
 import { abortCategoryReorder, renderCategoriesView } from '../views/categories.js';
@@ -164,6 +165,7 @@ export function handleHashChange() {
 
   const prev = state.route;
   closeOpenSwipeRow({ immediate: true });
+  cancelPendingSwipeRowDeletes();
   abortCategoryReorder();
   let transition = pendingSwipe ? 'swipe' : getTransitionKind(prev, parsed);
   if (SLIDE_KINDS.has(transition) && !canAnimatePageSlides()) transition = 'fade';
@@ -182,6 +184,10 @@ export function handleHashChange() {
   if (!prev || prev.view !== parsed.view || prev.yearMonth !== parsed.yearMonth) {
     state.monthSelectedCategoryId = null;
     state.monthSelectedDate = null;
+    state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+    if (state.monthSearchScope === 'all' && !(state.monthSearchQuery || '').trim()) {
+      state.monthSearchScope = 'month';
+    }
   }
   if (!prev || prev.view !== parsed.view || prev.fiscalYear !== parsed.fiscalYear) {
     state.annualSelectedMonth = null;
@@ -248,9 +254,40 @@ export function renderRouteContent(route) {
   }
 }
 
+function getRouteDocumentTitle(route) {
+  if (!route) return '家計簿';
+  switch (route.view) {
+    case 'month':
+      return `${route.fiscalYear}年度 ${route.month}月 | 家計簿`;
+    case 'folders':
+      return 'フォルダ | 家計簿';
+    case 'folderYear':
+      return `${route.fiscalYear}年度 | 家計簿`;
+    case 'annual':
+      return `${route.fiscalYear}年度まとめ | 家計簿`;
+    case 'settings':
+      return '設定 | 家計簿';
+    case 'categories':
+      return 'カテゴリ管理 | 家計簿';
+    case 'recurring':
+      return '固定費・定型管理 | 家計簿';
+    case 'backup':
+      return 'バックアップ・出力 | 家計簿';
+    case 'guide':
+      return '使い方ガイド | 家計簿';
+    case 'changelog':
+      return 'バージョン履歴 | 家計簿';
+    case 'trash':
+      return 'ゴミ箱 | 家計簿';
+    default:
+      return '家計簿';
+  }
+}
+
 export function renderCurrentRoute(transition = 'none') {
   if (!state.route) return;
 
+  document.title = getRouteDocumentTitle(state.route);
   renderBottomNav();
   dom.fab.hidden = state.route.view !== 'month';
   document.body.classList.toggle('is-swipe-view', isSwipeableView());
@@ -318,13 +355,14 @@ export function renderBottomNav() {
         href="${tab.hash}"
         class="bottom-nav__item ${tab.active ? 'is-active' : ''}"
         aria-current="${tab.active ? 'page' : 'false'}"
+        ${tab.id === 'settings' && hasSettingsDot ? 'aria-label="設定（通知あり）"' : ''}
         data-tab-id="${tab.id}"
       >
         <span class="bottom-nav__icon">
           ${renderUiIcon(tab.icon, 'bottom-nav__svg')}
           ${
             tab.id === 'settings' && hasSettingsDot
-              ? '<span class="bottom-nav__dot" aria-label="通知あり"></span>'
+              ? '<span class="bottom-nav__dot" aria-hidden="true"></span>'
               : ''
           }
         </span>

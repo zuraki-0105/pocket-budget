@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v28';
+const CACHE_NAME = 'kakeibo-shell-v29';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -53,17 +53,21 @@ const APP_SHELL_ASSETS = [
 
 /**
  * GitHub Pages 等の HTTP キャッシュ（max-age）を回避してネットワークから最新を取得しキャッシュへ保存する
+ * 全件取得に成功してから一括で cache.put することで、途中失敗による新旧ファイル混在を防止する
  */
 async function cacheFreshAppShell(cache) {
-  await Promise.all(
+  const fetchedEntries = await Promise.all(
     APP_SHELL_ASSETS.map(async (asset) => {
       const req = new Request(asset, { cache: 'reload' });
       const res = await fetch(req);
       if (!res || !res.ok) {
         throw new Error(`Failed to fetch fresh asset: ${asset}`);
       }
-      await cache.put(asset, res.clone());
+      return [asset, res];
     })
+  );
+  await Promise.all(
+    fetchedEntries.map(([asset, res]) => cache.put(asset, res.clone()))
   );
 }
 
@@ -136,7 +140,7 @@ self.addEventListener('fetch', (event) => {
         try {
           const networkResponse = await fetch(request);
           if (networkResponse && networkResponse.ok) {
-            cache.put('./index.html', networkResponse.clone());
+            cache.put('./index.html', networkResponse.clone()).catch(() => {});
           }
           return networkResponse;
         } catch {
@@ -159,7 +163,7 @@ self.addEventListener('fetch', (event) => {
           networkResponse.ok &&
           networkResponse.type === 'basic'
         ) {
-          cache.put(request, networkResponse.clone());
+          cache.put(request, networkResponse.clone()).catch(() => {});
         }
         return networkResponse;
       } catch {

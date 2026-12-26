@@ -77,6 +77,106 @@ export function showQuotaErrorToast() {
   );
 }
 
+let dialogPreviousFocus = null;
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+export function getFocusableElements(container) {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+    return el.offsetParent !== null || el === document.activeElement;
+  });
+}
+
+export function trapFocusInContainer(container, event) {
+  if (!container || event.key !== 'Tab') return;
+  const focusables = getFocusableElements(container);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || !container.contains(active)) {
+      event.preventDefault();
+      focusWithoutScroll(last);
+    }
+  } else if (active === last || !container.contains(active)) {
+    event.preventDefault();
+    focusWithoutScroll(first);
+  }
+}
+
+export function syncModalInertState() {
+  const dialogOpen = Boolean(dom.dialogOverlay && !dom.dialogOverlay.hidden);
+  const sheetOpen = Boolean(dom.sheetOverlay && !dom.sheetOverlay.hidden);
+  const bgTargets = [dom.updateBanner, dom.header, dom.main, dom.fab, dom.bottomNav];
+  for (const el of bgTargets) {
+    if (!el) continue;
+    if (dialogOpen || sheetOpen) {
+      el.setAttribute('inert', '');
+    } else {
+      el.removeAttribute('inert');
+    }
+  }
+  if (dom.sheetOverlay) {
+    if (dialogOpen) {
+      dom.sheetOverlay.setAttribute('inert', '');
+    } else {
+      dom.sheetOverlay.removeAttribute('inert');
+    }
+  }
+}
+
+function captureDialogPreviousFocus() {
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    (!dom.dialogPanel || !dom.dialogPanel.contains(active))
+  ) {
+    dialogPreviousFocus = active;
+  }
+}
+
+/**
+ * カスタムダイアログ（年度追加・初期化フロー等）の共通初期化と表示
+ * inert 制御・フォーカス退避・クラス初期化を標準ダイアログと統一する
+ */
+export function prepareCustomDialog({ onClose = () => {}, danger = false } = {}) {
+  if (state.dialogCloseTimer) {
+    clearTimeout(state.dialogCloseTimer);
+    state.dialogCloseTimer = null;
+  }
+  if (state.dialogResolve) {
+    const prevResolver = state.dialogResolve;
+    state.dialogResolve = null;
+    prevResolver(false);
+  }
+  captureDialogPreviousFocus();
+  state.dialogResolve = onClose;
+  dom.dialogPanel.classList.toggle('dialog-panel--danger', Boolean(danger));
+  dom.dialogMessage.classList.toggle('dialog-message--danger', Boolean(danger));
+  dom.dialogActions.classList.remove('dialog-actions--stack');
+}
+
+export function showCustomDialogOverlay() {
+  dom.dialogOverlay.hidden = false;
+  syncModalInertState();
+  requestAnimationFrame(() => {
+    dom.dialogOverlay.classList.add('is-open');
+  });
+}
+
 export function showConfirmDialog({
   title,
   message,
@@ -89,9 +189,16 @@ export function showConfirmDialog({
       clearTimeout(state.dialogCloseTimer);
       state.dialogCloseTimer = null;
     }
+    if (state.dialogResolve) {
+      const prevResolver = state.dialogResolve;
+      state.dialogResolve = null;
+      prevResolver(false);
+    }
+    captureDialogPreviousFocus();
     state.dialogResolve = resolve;
     dom.dialogPanel.classList.remove('dialog-panel--danger');
     dom.dialogMessage.classList.remove('dialog-message--danger');
+    dom.dialogActions.classList.remove('dialog-actions--stack');
     dom.dialogExtra.hidden = true;
     dom.dialogExtra.innerHTML = '';
 
@@ -103,8 +210,13 @@ export function showConfirmDialog({
     `;
 
     dom.dialogOverlay.hidden = false;
+    syncModalInertState();
     requestAnimationFrame(() => {
       dom.dialogOverlay.classList.add('is-open');
+      const primaryTarget = document.getElementById(
+        destructive ? 'dialog-cancel-btn' : 'dialog-confirm-btn'
+      );
+      focusWithoutScroll(primaryTarget);
     });
 
     document.getElementById('dialog-cancel-btn').addEventListener('click', () => {
@@ -116,15 +228,87 @@ export function showConfirmDialog({
   });
 }
 
+/**
+ * 複数の明示的な選択肢から選んでもらう確認ダイアログ（Escape 時は null を返す）
+ * @param {{ title: string, message: string, choices: Array<{ value: string, label: string, variant?: 'primary'|'secondary'|'danger' }>, cancelLabel?: string }} options
+ */
+export function showChoiceDialog({
+  title,
+  message,
+  choices = [],
+  cancelLabel = 'キャンセル',
+}) {
+  return new Promise((resolve) => {
+    if (state.dialogCloseTimer) {
+      clearTimeout(state.dialogCloseTimer);
+      state.dialogCloseTimer = null;
+    }
+    if (state.dialogResolve) {
+      const prevResolver = state.dialogResolve;
+      state.dialogResolve = null;
+      prevResolver(null);
+    }
+    captureDialogPreviousFocus();
+    state.dialogResolve = resolve;
+    dom.dialogPanel.classList.remove('dialog-panel--danger');
+    dom.dialogMessage.classList.remove('dialog-message--danger');
+    dom.dialogActions.classList.add('dialog-actions--stack');
+    dom.dialogExtra.hidden = true;
+    dom.dialogExtra.innerHTML = '';
+
+    dom.dialogTitle.textContent = title;
+    dom.dialogMessage.textContent = message;
+    dom.dialogActions.innerHTML = `
+      ${choices
+        .map((c, idx) => {
+          const cls =
+            c.variant === 'danger'
+              ? 'btn--danger'
+              : c.variant === 'secondary'
+                ? 'btn--secondary'
+                : 'btn--primary';
+          return `<button type="button" class="btn ${cls} btn--full" data-dialog-choice="${idx}">${escapeHtml(c.label)}</button>`;
+        })
+        .join('')}
+      <button type="button" class="btn btn--secondary btn--full" id="dialog-choice-cancel-btn">${escapeHtml(cancelLabel)}</button>
+    `;
+
+    dom.dialogOverlay.hidden = false;
+    syncModalInertState();
+    requestAnimationFrame(() => {
+      dom.dialogOverlay.classList.add('is-open');
+      const firstBtn = dom.dialogActions.querySelector('button');
+      focusWithoutScroll(firstBtn);
+    });
+
+    dom.dialogActions.querySelectorAll('[data-dialog-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-dialog-choice'));
+        resolveDialog(choices[idx] ? choices[idx].value : null);
+      });
+    });
+    document.getElementById('dialog-choice-cancel-btn').addEventListener('click', () => {
+      resolveDialog(null);
+    });
+  });
+}
+
 export function showAlertDialog(title, message) {
   return new Promise((resolve) => {
     if (state.dialogCloseTimer) {
       clearTimeout(state.dialogCloseTimer);
       state.dialogCloseTimer = null;
     }
+    if (state.dialogResolve) {
+      const prevResolver = state.dialogResolve;
+      state.dialogResolve = null;
+      prevResolver(false);
+    }
+    captureDialogPreviousFocus();
     state.dialogResolve = resolve;
     dom.dialogPanel.classList.remove('dialog-panel--danger');
     dom.dialogMessage.classList.remove('dialog-message--danger');
+    dom.dialogActions.classList.remove('dialog-actions--stack');
     dom.dialogExtra.hidden = true;
     dom.dialogExtra.innerHTML = '';
 
@@ -134,8 +318,10 @@ export function showAlertDialog(title, message) {
       <button type="button" class="btn btn--primary btn--full" id="dialog-ok-btn">閉じる</button>
     `;
     dom.dialogOverlay.hidden = false;
+    syncModalInertState();
     requestAnimationFrame(() => {
       dom.dialogOverlay.classList.add('is-open');
+      focusWithoutScroll(document.getElementById('dialog-ok-btn'));
     });
     document.getElementById('dialog-ok-btn').addEventListener('click', () => {
       resolveDialog(true);
@@ -149,18 +335,30 @@ export function resolveDialog(value) {
     state.dialogCloseTimer = null;
   }
   const resolver = state.dialogResolve;
+  const prevFocus = dialogPreviousFocus;
   state.dialogResolve = null;
+  dialogPreviousFocus = null;
   dom.dialogOverlay.classList.remove('is-open');
-  state.dialogCloseTimer = window.setTimeout(() => {
+  const finishClose = () => {
     state.dialogCloseTimer = null;
     if (!dom.dialogOverlay.classList.contains('is-open') && !state.dialogResolve) {
       dom.dialogOverlay.hidden = true;
       dom.dialogPanel.classList.remove('dialog-panel--danger');
       dom.dialogMessage.classList.remove('dialog-message--danger');
+      dom.dialogActions.classList.remove('dialog-actions--stack');
       dom.dialogExtra.hidden = true;
       dom.dialogExtra.innerHTML = '';
+      syncModalInertState();
+      if (prevFocus && prevFocus.isConnected && !prevFocus.closest('[inert]')) {
+        focusWithoutScroll(prevFocus);
+      }
     }
-  }, 180);
+  };
+  if (prefersReducedMotion()) {
+    finishClose();
+  } else {
+    state.dialogCloseTimer = window.setTimeout(finishClose, 180);
+  }
   if (resolver) resolver(value);
 }
 
@@ -250,8 +448,10 @@ export function showToast(message, variant = 'info', durationMs = 3000, action =
   }
 
   const hasAction = Boolean(action && action.label && typeof action.onClick === 'function');
+  const toastRole = variant === 'error' ? 'alert' : 'status';
+  dom.toastRegion.setAttribute('aria-live', variant === 'error' ? 'assertive' : 'polite');
   dom.toastRegion.innerHTML = `
-    <div class="toast toast--${variant} ${hasAction ? 'toast--with-action' : ''}">
+    <div class="toast toast--${variant} ${hasAction ? 'toast--with-action' : ''}" role="${toastRole}">
       <span class="toast__text">${escapeHtml(message)}</span>
       ${
         hasAction

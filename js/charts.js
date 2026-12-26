@@ -67,7 +67,7 @@ export function renderDonutChart(container, options) {
             cy="${cy}"
             r="${(baseOuterR + innerR) / 2}"
             fill="none"
-            stroke="#E5E5EA"
+            stroke="var(--chart-empty-ring, #E5E5EA)"
             stroke-width="${baseOuterR - innerR}"
           />
         </svg>
@@ -107,20 +107,45 @@ export function renderDonutChart(container, options) {
       />
     `;
   } else {
+    // 最小表示角度を確保しつつ、合計が厳密に360°に収まるよう大きいセグメントから比例配分で調整
+    const rawSweeps = items.map((it) => (it.amount / totalAmount) * 360);
+    const minSweep = items.length > 1 ? Math.min(1.8, 360 / items.length) : 360;
+    const adjustedSweeps = [...rawSweeps];
+    let deficit = 0;
+    let reducibleSum = 0;
+    for (let i = 0; i < adjustedSweeps.length; i += 1) {
+      if (adjustedSweeps[i] < minSweep) {
+        deficit += minSweep - adjustedSweeps[i];
+        adjustedSweeps[i] = minSweep;
+      } else {
+        reducibleSum += adjustedSweeps[i] - minSweep;
+      }
+    }
+    if (deficit > 0 && reducibleSum > 0) {
+      for (let i = 0; i < adjustedSweeps.length; i += 1) {
+        const room = adjustedSweeps[i] - minSweep;
+        if (room > 0) {
+          adjustedSweeps[i] -= deficit * (room / reducibleSum);
+        }
+      }
+    }
+
     let currentAngle = 0;
-    const gapDeg = items.length > 1 ? 1.2 : 0;
+    const gapDeg = items.length > 1 ? Math.min(1.2, minSweep * 0.45) : 0;
 
     shapesHtml = items
-      .map((it) => {
-        const rawSweep = (it.amount / totalAmount) * 360;
-        const sweep = Math.max(rawSweep, 1.8);
+      .map((it, idx) => {
+        const sweep = adjustedSweeps[idx];
         const startAngle = currentAngle + gapDeg / 2;
-        const endAngle = Math.min(360 - 0.1, currentAngle + sweep - gapDeg / 2);
-        currentAngle += rawSweep;
+        const endAngle = currentAngle + sweep - gapDeg / 2;
+        currentAngle += sweep;
 
         const isSelected = selectedCategoryId === it.categoryId;
         const outerR = isSelected ? activeOuterR : baseOuterR;
-        const safeEnd = endAngle > startAngle ? endAngle : startAngle + 0.8;
+        const safeEnd =
+          endAngle > startAngle
+            ? Math.min(359.95, endAngle)
+            : Math.min(359.95, startAngle + 0.5);
         const d = describeDonutArc(cx, cy, outerR, innerR, startAngle, safeEnd);
         const pct = formatPercent(it.amount, totalAmount);
         const dimmedClass = hasSelection && !isSelected ? 'is-dimmed' : '';
@@ -178,6 +203,15 @@ export function renderDonutChart(container, options) {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         onSelect(selectedCategoryId === catId ? null : catId);
+        // 再描画後にキーボードフォーカスを維持
+        const escaped =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(catId)
+            : catId.replace(/["\\]/g, '\\$&');
+        const nextSeg = container.querySelector(`.donut-segment[data-category-id="${escaped}"]`);
+        if (nextSeg && typeof nextSeg.focus === 'function') {
+          nextSeg.focus({ preventScroll: true });
+        }
       }
     });
     // マウスホバー時のみプレビュー的に選択（タッチ端末の二重発火を防ぐ）
@@ -256,10 +290,14 @@ export function renderAnnualBarChart(container, options) {
     if (mode === 'both' || mode === 'expense') rawMax = Math.max(rawMax, m.expense);
   }
   const maxVal = getNiceMaxValue(rawMax);
+  // グリッド（4段階）とY軸ラベル長に応じて左パディングを動的確保（高額時の左端クリップ防止）
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  const tickLabels = ticks.map((ratio) => formatCompactYen(Math.round(maxVal * ratio)));
+  const maxLabelLen = Math.max(...tickLabels.map((lbl) => lbl.length));
 
   const width = 360;
   const height = 212;
-  const padLeft = 52;
+  const padLeft = Math.max(52, Math.min(76, maxLabelLen * 6.5 + 12));
   const padRight = 10;
   const padTop = 14;
   const padBottom = 30;
@@ -267,19 +305,17 @@ export function renderAnnualBarChart(container, options) {
   const plotH = height - padTop - padBottom;
   const colW = plotW / 12;
 
-  // グリッド（4段階）
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
   const gridHtml = ticks
-    .map((ratio) => {
+    .map((ratio, idx) => {
       const y = padTop + plotH * (1 - ratio);
-      const val = Math.round(maxVal * ratio);
+      const label = tickLabels[idx];
       return `
         <line
           x1="${padLeft}"
           y1="${y.toFixed(1)}"
           x2="${width - padRight}"
           y2="${y.toFixed(1)}"
-          stroke="${ratio === 0 ? '#D1D1D6' : '#ECECEF'}"
+          stroke="${ratio === 0 ? 'var(--chart-grid-base, #D1D1D6)' : 'var(--chart-grid-line, #ECECEF)'}"
           stroke-width="1"
         />
         <text
@@ -287,7 +323,7 @@ export function renderAnnualBarChart(container, options) {
           y="${(y + 3.5).toFixed(1)}"
           text-anchor="end"
           class="bar-axis-text"
-        >${escapeHtml(formatCompactYen(val))}</text>
+        >${escapeHtml(label)}</text>
       `;
     })
     .join('');
@@ -431,6 +467,10 @@ export function renderAnnualBarChart(container, options) {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         onSelectMonth(selectedYearMonth === ym ? null : ym);
+        const nextCol = container.querySelector(`.bar-col[data-ym="${ym}"]`);
+        if (nextCol && typeof nextCol.focus === 'function') {
+          nextCol.focus({ preventScroll: true });
+        }
       }
     });
     col.addEventListener('pointerenter', (e) => {

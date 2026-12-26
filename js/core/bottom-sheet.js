@@ -5,6 +5,7 @@
 import { prefersReducedMotion } from './page-transition.js';
 import { dom, state } from './state.js';
 import { closeOpenSwipeRow, swipeRowState } from './swipe-row.js';
+import { focusWithoutScroll, syncModalInertState } from './ui-feedback.js';
 import { restoreReturnSheet } from '../sheets/category-sheet.js';
 import { sheetPagerState } from '../sheets/tx-form-helpers.js';
 import {
@@ -12,6 +13,8 @@ import {
   cancelCategoryReorderPending,
   categoryReorderState,
 } from '../views/categories.js';
+
+let sheetPreviousFocus = null;
 
 function scheduleSheetSettle() {
   if (state.sheetSettleTimer) {
@@ -44,6 +47,10 @@ export function openBottomSheet() {
     clearTimeout(state.sheetSettleTimer);
     state.sheetSettleTimer = null;
   }
+  if (dom.sheetOverlay.hidden) {
+    sheetPreviousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
   dom.sheetPanel.classList.toggle(
     'sheet-panel--add',
     Boolean(state.sheet?.mode === 'transaction' && !state.sheet.isEdit)
@@ -54,9 +61,14 @@ export function openBottomSheet() {
   dom.sheetPanel.style.transition = '';
   dom.sheetOverlay.hidden = false;
   document.body.classList.add('is-modal-open');
+  syncModalInertState();
   requestAnimationFrame(() => {
-    dom.sheetOverlay.classList.add('is-open');
-    scheduleSheetSettle();
+    requestAnimationFrame(() => {
+      if (state.sheet) {
+        dom.sheetOverlay.classList.add('is-open');
+        scheduleSheetSettle();
+      }
+    });
   });
 }
 
@@ -108,21 +120,29 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
   dom.sheetPanel.style.transform = '';
   dom.sheetPanel.style.transition = '';
 
-  if (immediate) {
-    dom.sheetPanel.classList.remove('sheet-panel--add');
-    dom.sheetOverlay.hidden = true;
-    dom.sheetContent.innerHTML = '';
-    return;
-  }
+  const prevFocus = sheetPreviousFocus;
+  sheetPreviousFocus = null;
 
-  state.sheetCloseTimer = window.setTimeout(() => {
+  const finalizeClose = () => {
     state.sheetCloseTimer = null;
     if (!dom.sheetOverlay.classList.contains('is-open') && !state.sheet) {
       dom.sheetPanel.classList.remove('sheet-panel--add', 'is-animating', 'is-settled');
       dom.sheetOverlay.hidden = true;
       dom.sheetContent.innerHTML = '';
+      syncModalInertState();
+      if (prevFocus && prevFocus.isConnected && !prevFocus.closest('[inert]')) {
+        focusWithoutScroll(prevFocus);
+      }
     }
-  }, 260);
+  };
+
+  if (immediate || prefersReducedMotion()) {
+    finalizeClose();
+    return;
+  }
+
+  // CSS .sheet-panel transition (270ms) 完了後に DOM を片付ける
+  state.sheetCloseTimer = window.setTimeout(finalizeClose, 280);
 }
 
 /* --- 旧世代 iOS でのキーボード表示中・保存ボタン 1 回目タップ空振り防止 --- */
@@ -232,7 +252,7 @@ export function setupBottomSheetGestures() {
   let currentY = 0;
   let dragging = false;
   let lockedAxis = null;
-  let startTime = 0;
+  let samples = [];
 
   const beginDrag = (clientX, clientY, fromHandle) => {
     if (dom.sheetOverlay.hidden) return;
@@ -245,7 +265,23 @@ export function setupBottomSheetGestures() {
     startX = clientX;
     startY = clientY;
     currentY = clientY;
-    startTime = Date.now();
+    samples = [{ y: clientY, t: performance.now() }];
+  };
+
+  const resetDrag = () => {
+    const wasLockedY = lockedAxis === 'y';
+    dragging = false;
+    lockedAxis = null;
+    samples = [];
+    dom.sheetPanel.classList.remove('is-dragging');
+    dom.sheetPanel.style.transition = '';
+    if (wasLockedY) {
+      dom.sheetPanel.classList.add('is-animating');
+      dom.sheetPanel.style.transform = '';
+      scheduleSheetSettle();
+    } else {
+      dom.sheetPanel.style.transform = '';
+    }
   };
 
   dom.sheetPanel.addEventListener(
@@ -273,18 +309,17 @@ export function setupBottomSheetGestures() {
     (e) => {
       if (!dragging) return;
       if (
+        e.touches.length !== 1 ||
         categoryReorderState.dragging ||
         swipeRowState.active?.mode === 'dragging' ||
         sheetPagerState.active?.mode === 'dragging'
       ) {
-        dragging = false;
-        dom.sheetPanel.classList.remove('is-dragging');
-        dom.sheetPanel.style.transform = '';
-        dom.sheetPanel.style.transition = '';
+        resetDrag();
         return;
       }
+      const touchY = e.touches[0].clientY;
       const dx = e.touches[0].clientX - startX;
-      const dy = e.touches[0].clientY - startY;
+      const dy = touchY - startY;
       if (!lockedAxis) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
         if (dy <= 0 || Math.abs(dx) >= dy) {
@@ -304,36 +339,50 @@ export function setupBottomSheetGestures() {
         dom.sheetPanel.classList.add('is-dragging');
         dom.sheetPanel.style.transition = 'none';
       }
-      if (dy < 0) {
-        dragging = false;
-        dom.sheetPanel.classList.remove('is-dragging');
-        dom.sheetPanel.style.transform = '';
-        dom.sheetPanel.style.transition = '';
-        scheduleSheetSettle();
-        return;
-      }
-      if (dy > 6) {
-        currentY = e.touches[0].clientY;
-        dom.sheetPanel.style.transform = `translateY(${dy}px)`;
-        if (e.cancelable) e.preventDefault();
-      }
+
+      const clampedDy = Math.max(0, dy);
+      currentY = startY + clampedDy;
+      const now = performance.now();
+      samples.push({ y: currentY, t: now });
+      while (samples.length > 2 && now - samples[0].t > 100) samples.shift();
+
+      dom.sheetPanel.style.transform =
+        clampedDy > 0 ? `translateY(${clampedDy}px)` : '';
+      if (e.cancelable) e.preventDefault();
     },
     { passive: false }
   );
 
-  const finishDrag = () => {
+  const finishDrag = ({ cancelled = false } = {}) => {
     if (!dragging) return;
+    if (cancelled) {
+      resetDrag();
+      return;
+    }
     dragging = false;
     const wasLockedY = lockedAxis === 'y';
     lockedAxis = null;
+    const recentSamples = samples;
+    samples = [];
     if (!wasLockedY) return;
-    const dy = currentY - startY;
-    const elapsed = Math.max(1, Date.now() - startTime);
-    const velocity = dy / elapsed;
+
+    const dy = Math.max(0, currentY - startY);
+    let velocity = 0;
+    if (
+      recentSamples.length >= 2 &&
+      performance.now() - recentSamples[recentSamples.length - 1].t <= 100
+    ) {
+      const dt =
+        recentSamples[recentSamples.length - 1].t - recentSamples[0].t;
+      if (dt > 0) {
+        velocity =
+          (recentSamples[recentSamples.length - 1].y - recentSamples[0].y) / dt;
+      }
+    }
 
     dom.sheetPanel.classList.remove('is-dragging');
     dom.sheetPanel.style.transition = '';
-    if (dy > 95 || (dy > 40 && velocity > 0.5)) {
+    if (dy > 95 || (dy > 36 && velocity > 0.45)) {
       closeBottomSheet();
     } else {
       dom.sheetPanel.classList.add('is-animating');
@@ -342,6 +391,10 @@ export function setupBottomSheetGestures() {
     }
   };
 
-  dom.sheetPanel.addEventListener('touchend', finishDrag, { passive: true });
-  dom.sheetPanel.addEventListener('touchcancel', finishDrag, { passive: true });
+  dom.sheetPanel.addEventListener('touchend', () => finishDrag({ cancelled: false }), {
+    passive: true,
+  });
+  dom.sheetPanel.addEventListener('touchcancel', () => finishDrag({ cancelled: true }), {
+    passive: true,
+  });
 }

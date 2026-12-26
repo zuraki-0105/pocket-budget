@@ -17,16 +17,25 @@ import {
   formatByteSize,
   formatDateTimeLabel,
 } from '../utils.js';
-import { APP_VERSION, MONTH_DEFAULT_VIEW_KEY } from '../core/constants.js';
-import { cancelGithubAutoSyncTimer } from '../core/github-sync-controller.js';
+import {
+  APP_VERSION,
+  MONTH_DEFAULT_VIEW_KEY,
+  THEME_MODE_KEY,
+} from '../core/constants.js';
+import {
+  cancelGithubAutoSyncTimer,
+  githubSyncRuntime,
+} from '../core/github-sync-controller.js';
 import { handleManualAppRefresh } from '../core/pwa.js';
 import { navigateTo, renderCurrentRoute } from '../core/router.js';
 import {
+  applyThemeMode,
   dom,
   getLocalDataByteSize,
   hasPendingAppUpdate,
   hasUnreadChangelog,
   reloadMemoryState,
+  resetTransientViewFilters,
   saveCustomFolderYears,
   saveStringPref,
   state,
@@ -35,10 +44,14 @@ import {
   copyTextToClipboard,
   focusWithoutScroll,
   generateRandomAlphaCode,
+  prepareCustomDialog,
   renderClearableInputHtml,
   resolveDialog,
+  showCustomDialogOverlay,
   showToast,
 } from '../core/ui-feedback.js';
+
+let settingsUrlCopyTimer = null;
 
 function getAppShareUrl() {
   try {
@@ -249,6 +262,39 @@ export function renderSettingsView() {
               >グラフ</button>
             </div>
           </div>
+
+          <div class="settings-row settings-row--static settings-row--stacked">
+            <div class="settings-row__head">
+              <span class="settings-row__icon settings-row__icon--purple">${renderCategoryIcon('sun', 'settings-row__svg')}</span>
+              <span class="settings-row__body">
+                <span class="settings-row__label">外観テーマ</span>
+                <span class="settings-row__sub">ライト・ダーク表示や端末設定への自動連動を切替</span>
+              </span>
+            </div>
+            <div class="segmented segmented--full settings-row__segmented" role="tablist" aria-label="外観テーマ">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${state.themeMode === 'light'}"
+                class="segmented__btn ${state.themeMode === 'light' ? 'is-active' : ''}"
+                data-theme-mode="light"
+              >ライト</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${state.themeMode === 'dark'}"
+                class="segmented__btn ${state.themeMode === 'dark' ? 'is-active' : ''}"
+                data-theme-mode="dark"
+              >ダーク</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${state.themeMode === 'system'}"
+                class="segmented__btn ${state.themeMode === 'system' ? 'is-active' : ''}"
+                data-theme-mode="system"
+              >端末に合わせる</button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -390,6 +436,22 @@ export function renderSettingsView() {
       );
     });
   });
+  dom.main.querySelectorAll('[data-theme-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-theme-mode');
+      if (next === state.themeMode) return;
+      state.themeMode = next;
+      saveStringPref(THEME_MODE_KEY, next);
+      applyThemeMode(next);
+      dom.main.querySelectorAll('[data-theme-mode]').forEach((el) => {
+        const active = el.getAttribute('data-theme-mode') === next;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-selected', String(active));
+      });
+      const label = next === 'dark' ? 'ダーク' : next === 'system' ? '端末に合わせる' : 'ライト';
+      showToast(`外観テーマを「${label}」に変更しました`, 'info', 2000);
+    });
+  });
   document.getElementById('open-guide-btn').addEventListener('click', () => {
     navigateTo('#/settings/guide');
   });
@@ -399,7 +461,6 @@ export function renderSettingsView() {
 
   const copyUrlBtn = document.getElementById('copy-app-url-btn');
   if (copyUrlBtn && appUrl) {
-    let urlCopyTimer = null;
     copyUrlBtn.addEventListener('click', async () => {
       const ok = await copyTextToClipboard(appUrl);
       const pill = document.getElementById('copy-app-url-pill');
@@ -408,8 +469,9 @@ export function renderSettingsView() {
         if (pill && label) {
           pill.classList.add('is-copied');
           pill.innerHTML = `${renderUiIcon('check', 'settings-url-pill__svg')}<span id="copy-app-url-label">コピー済</span>`;
-          if (urlCopyTimer) clearTimeout(urlCopyTimer);
-          urlCopyTimer = window.setTimeout(() => {
+          if (settingsUrlCopyTimer) clearTimeout(settingsUrlCopyTimer);
+          settingsUrlCopyTimer = window.setTimeout(() => {
+            settingsUrlCopyTimer = null;
             const p = document.getElementById('copy-app-url-pill');
             if (p) {
               p.classList.remove('is-copied');
@@ -447,11 +509,6 @@ export function renderSettingsView() {
  * 赤文字による3回の確認 → 最後にランダムなアルファベット列（コピー可能）の入力で初期化実行
  */
 function openResetFlowDialog() {
-  if (state.dialogCloseTimer) {
-    clearTimeout(state.dialogCloseTimer);
-    state.dialogCloseTimer = null;
-  }
-
   let step = 1;
   const confirmCode = generateRandomAlphaCode(10);
   const txCount = state.transactions.length;
@@ -462,10 +519,12 @@ function openResetFlowDialog() {
     resolveDialog(false);
   };
 
-  // Escapeキーで閉じられるよう解決ハンドラを登録
-  state.dialogResolve = () => {
-    if (copyTimer) clearTimeout(copyTimer);
-  };
+  prepareCustomDialog({
+    onClose: () => {
+      if (copyTimer) clearTimeout(copyTimer);
+    },
+    danger: true,
+  });
 
   const renderStepDots = (current) => {
     const labels = ['確認1', '確認2', '確認3', '文字列入力'];
@@ -505,6 +564,7 @@ function openResetFlowDialog() {
         step = 2;
         renderStep();
       });
+      requestAnimationFrame(() => focusWithoutScroll(document.getElementById('reset-cancel-btn')));
       return;
     }
 
@@ -523,6 +583,7 @@ function openResetFlowDialog() {
         step = 3;
         renderStep();
       });
+      requestAnimationFrame(() => focusWithoutScroll(document.getElementById('reset-cancel-btn')));
       return;
     }
 
@@ -540,6 +601,7 @@ function openResetFlowDialog() {
         step = 4;
         renderStep();
       });
+      requestAnimationFrame(() => focusWithoutScroll(document.getElementById('reset-cancel-btn')));
       return;
     }
 
@@ -628,22 +690,20 @@ function openResetFlowDialog() {
         if (existingGh && existingGh.autoSync) {
           saveGithubSyncConfig({ ...existingGh, autoSync: false });
         }
-        updateGithubSyncState({ dirty: false, lastError: '' });
+        state.githubPendingRemoteUpdate = null;
+        githubSyncRuntime.promptedRemoteSha = null;
+        githubSyncRuntime.autoSyncPausedByAuthError = false;
+        updateGithubSyncState({
+          lastSyncedAt: null,
+          lastSyncedSha: null,
+          dirty: false,
+          lastError: '',
+        });
         await reloadMemoryState();
         state.extraFolderYears.clear();
         saveCustomFolderYears(state.extraFolderYears);
         state.csvExportRange = 'all';
-        state.monthSelectedCategoryId = null;
-        state.monthSelectedDate = null;
-        state.monthFilterType = 'all';
-        state.monthFilterFlag = 'all';
-        state.monthFilterCategoryId = 'all';
-        state.monthSearchQuery = '';
-        state.monthSearchScope = 'month';
-        state.monthSortBy = 'date';
-        state.monthSortDir = 'desc';
-        state.annualSelectedMonth = null;
-        state.annualSelectedCategoryId = null;
+        resetTransientViewFilters();
         closeFlow();
         renderCurrentRoute('none');
         showToast('家計簿を初期化しました', 'success');
@@ -661,8 +721,5 @@ function openResetFlowDialog() {
   };
 
   renderStep();
-  dom.dialogOverlay.hidden = false;
-  requestAnimationFrame(() => {
-    dom.dialogOverlay.classList.add('is-open');
-  });
+  showCustomDialogOverlay();
 }

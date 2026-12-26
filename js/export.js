@@ -99,7 +99,7 @@ export function downloadBackupJson(
  * JSONバックアップファイルの厳格なバリデーション
  * 不正時は具体的なエラーメッセージを返し、既存データには一切触れない
  * @param {string} jsonText
- * @returns {{ ok: true, categories: Array, transactions: Array } | { ok: false, error: string }}
+ * @returns {{ ok: true, categories: Array, transactions: Array, templates: Array, recurring: Array } | { ok: false, error: string }}
  */
 export function validateBackupJson(jsonText) {
   if (typeof jsonText !== 'string' || !jsonText.trim()) {
@@ -145,8 +145,9 @@ export function validateBackupJson(jsonText) {
     if (typeof c.id !== 'string' || !c.id.trim()) {
       return { ok: false, error: `${label}のidが不正です。` };
     }
-    if (categoryMap.has(c.id)) {
-      return { ok: false, error: `カテゴリID「${c.id}」が重複しています。` };
+    const cleanCatId = c.id.trim();
+    if (categoryMap.has(cleanCatId)) {
+      return { ok: false, error: `カテゴリID「${cleanCatId}」が重複しています。` };
     }
     if (typeof c.name !== 'string') {
       return { ok: false, error: `${label}の名称が不正です。` };
@@ -179,6 +180,15 @@ export function validateBackupJson(jsonText) {
     if (typeof c.isSystem !== 'boolean') {
       return { ok: false, error: `${label}のisSystemフラグが真偽値ではありません。` };
     }
+    const isKnownSystemId =
+      cleanCatId === SYSTEM_CATEGORY_IDS.expense ||
+      cleanCatId === SYSTEM_CATEGORY_IDS.income;
+    if (c.isSystem && !isKnownSystemId) {
+      return {
+        ok: false,
+        error: `${label}のisSystemフラグが不正です（未分類以外のカテゴリには設定できません）。`,
+      };
+    }
     if (c.favorite !== undefined && typeof c.favorite !== 'boolean') {
       return { ok: false, error: `${label}のfavoriteフラグが真偽値ではありません。` };
     }
@@ -197,7 +207,7 @@ export function validateBackupJson(jsonText) {
     }
 
     const cleanCat = {
-      id: c.id,
+      id: cleanCatId,
       name: trimmedName,
       type: c.type,
       color: c.color.toUpperCase(),
@@ -244,8 +254,9 @@ export function validateBackupJson(jsonText) {
     if (typeof t.id !== 'string' || !t.id.trim()) {
       return { ok: false, error: `${label}のidが不正です。` };
     }
-    if (txIdSet.has(t.id)) {
-      return { ok: false, error: `記録ID「${t.id}」が重複しています。` };
+    const cleanTxId = t.id.trim();
+    if (txIdSet.has(cleanTxId)) {
+      return { ok: false, error: `記録ID「${cleanTxId}」が重複しています。` };
     }
     if (t.type !== 'expense' && t.type !== 'income') {
       return { ok: false, error: `${label}の種別（type）が不正です。` };
@@ -261,17 +272,24 @@ export function validateBackupJson(jsonText) {
         error: `${label}の金額（${String(t.amount)}）は1〜999,999,999の整数である必要があります。`,
       };
     }
-    if (typeof t.categoryId !== 'string' || !categoryMap.has(t.categoryId)) {
+    if (typeof t.categoryId !== 'string' || !categoryMap.has(t.categoryId.trim())) {
       return {
         ok: false,
         error: `${label}が参照するカテゴリID（${String(t.categoryId)}）が存在しません。`,
       };
     }
-    const referencedCat = categoryMap.get(t.categoryId);
+    const cleanTxCatId = t.categoryId.trim();
+    const referencedCat = categoryMap.get(cleanTxCatId);
     if (referencedCat.type !== t.type) {
       return {
         ok: false,
         error: `${label}の種別と参照先カテゴリの種別が一致しません。`,
+      };
+    }
+    if (t.deletedAt === undefined && referencedCat.deletedAt !== undefined) {
+      return {
+        ok: false,
+        error: `${label}がゴミ箱内のカテゴリ（${referencedCat.name}）を参照しています。`,
       };
     }
     const parsedDate = parseDateString(t.date);
@@ -374,12 +392,12 @@ export function validateBackupJson(jsonText) {
       return { ok: false, error: `${label}のrecurringYearMonthが不正です。` };
     }
 
-    txIdSet.add(t.id);
+    txIdSet.add(cleanTxId);
     const cleanTx = {
-      id: t.id,
+      id: cleanTxId,
       type: t.type,
       amount: t.amount,
-      categoryId: t.categoryId,
+      categoryId: cleanTxCatId,
       date: t.date,
       yearMonth: expectedYM,
       fiscalYear: expectedFY,
@@ -425,8 +443,9 @@ export function validateBackupJson(jsonText) {
       if (typeof tpl.id !== 'string' || !tpl.id.trim()) {
         return { ok: false, error: `${label}のidが不正です。` };
       }
-      if (tplIdSet.has(tpl.id)) {
-        return { ok: false, error: `定型明細ID「${tpl.id}」が重複しています。` };
+      const cleanTplId = tpl.id.trim();
+      if (tplIdSet.has(cleanTplId)) {
+        return { ok: false, error: `定型明細ID「${cleanTplId}」が重複しています。` };
       }
       if (tpl.type !== 'expense' && tpl.type !== 'income') {
         return { ok: false, error: `${label}の種別（type）が不正です。` };
@@ -442,17 +461,24 @@ export function validateBackupJson(jsonText) {
           error: `${label}の金額（${String(tpl.amount)}）は1〜999,999,999の整数である必要があります。`,
         };
       }
-      if (typeof tpl.categoryId !== 'string' || !categoryMap.has(tpl.categoryId)) {
+      if (typeof tpl.categoryId !== 'string' || !categoryMap.has(tpl.categoryId.trim())) {
         return {
           ok: false,
           error: `${label}が参照するカテゴリID（${String(tpl.categoryId)}）が存在しません。`,
         };
       }
-      const refCat = categoryMap.get(tpl.categoryId);
+      const cleanTplCatId = tpl.categoryId.trim();
+      const refCat = categoryMap.get(cleanTplCatId);
       if (refCat.type !== tpl.type) {
         return {
           ok: false,
           error: `${label}の種別と参照先カテゴリの種別が一致しません。`,
+        };
+      }
+      if (tpl.deletedAt === undefined && refCat.deletedAt !== undefined) {
+        return {
+          ok: false,
+          error: `${label}がゴミ箱内のカテゴリ（${refCat.name}）を参照しています。`,
         };
       }
       if (tpl.name !== undefined && typeof tpl.name !== 'string') {
@@ -511,12 +537,12 @@ export function validateBackupJson(jsonText) {
         return { ok: false, error: `${label}の表示順（order）が数値ではありません。` };
       }
 
-      tplIdSet.add(tpl.id);
+      tplIdSet.add(cleanTplId);
       const cleanTpl = {
-        id: tpl.id,
+        id: cleanTplId,
         type: tpl.type,
         amount: tpl.amount,
-        categoryId: tpl.categoryId,
+        categoryId: cleanTplCatId,
         name: tplName,
         memo: tplMemo,
         createdAt: tpl.createdAt,
@@ -551,8 +577,9 @@ export function validateBackupJson(jsonText) {
       if (typeof r.id !== 'string' || !r.id.trim()) {
         return { ok: false, error: `${label}のidが不正です。` };
       }
-      if (recIdSet.has(r.id)) {
-        return { ok: false, error: `固定費ID「${r.id}」が重複しています。` };
+      const cleanRecId = r.id.trim();
+      if (recIdSet.has(cleanRecId)) {
+        return { ok: false, error: `固定費ID「${cleanRecId}」が重複しています。` };
       }
       if (r.type !== 'expense' && r.type !== 'income') {
         return { ok: false, error: `${label}の種別（type）が不正です。` };
@@ -568,17 +595,24 @@ export function validateBackupJson(jsonText) {
           error: `${label}の金額（${String(r.amount)}）は1〜999,999,999の整数である必要があります。`,
         };
       }
-      if (typeof r.categoryId !== 'string' || !categoryMap.has(r.categoryId)) {
+      if (typeof r.categoryId !== 'string' || !categoryMap.has(r.categoryId.trim())) {
         return {
           ok: false,
           error: `${label}が参照するカテゴリID（${String(r.categoryId)}）が存在しません。`,
         };
       }
-      const refCat = categoryMap.get(r.categoryId);
+      const cleanRecCatId = r.categoryId.trim();
+      const refCat = categoryMap.get(cleanRecCatId);
       if (refCat.type !== r.type) {
         return {
           ok: false,
           error: `${label}の種別と参照先カテゴリの種別が一致しません。`,
+        };
+      }
+      if (refCat.deletedAt !== undefined) {
+        return {
+          ok: false,
+          error: `${label}がゴミ箱内のカテゴリ（${refCat.name}）を参照しています。`,
         };
       }
       if (r.name !== undefined && typeof r.name !== 'string') {
@@ -644,12 +678,12 @@ export function validateBackupJson(jsonText) {
         return { ok: false, error: `${label}のpreviousCategoryIdが不正です。` };
       }
 
-      recIdSet.add(r.id);
+      recIdSet.add(cleanRecId);
       const cleanRec = {
-        id: r.id,
+        id: cleanRecId,
         type: r.type,
         amount: r.amount,
-        categoryId: r.categoryId,
+        categoryId: cleanRecCatId,
         name: recName,
         memo: recMemo,
         dayOfMonth: r.dayOfMonth,
@@ -673,6 +707,19 @@ export function validateBackupJson(jsonText) {
     templates: normalizedTemplates,
     recurring: normalizedRecurring,
   };
+}
+
+/**
+ * Excel・Googleスプレッドシート向けの数式インジェクション対策（テキスト列用）
+ * 先頭が = + - @ \t \r の場合は先頭に ' を付与して文字列として安全に表示させる
+ */
+export function sanitizeCsvText(value) {
+  const str = String(value ?? '');
+  if (!str) return '';
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
 }
 
 /**
@@ -722,10 +769,10 @@ export function buildCsvContent(transactions, categories, fiscalYearFilter = 'al
       `${tx.fiscalYear}`,
       `${monthNum}`,
       typeLabel,
-      catName,
-      tx.name ?? '',
+      sanitizeCsvText(catName),
+      sanitizeCsvText(tx.name ?? ''),
       `${tx.amount}`,
-      tx.memo ?? '',
+      sanitizeCsvText(tx.memo ?? ''),
     ].map(escapeCsvField);
 
     rows.push(fields.join(','));

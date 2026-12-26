@@ -19,9 +19,11 @@ import {
   HISTORY_SORT_BY_KEY,
   HISTORY_SORT_DIR_KEY,
   LAST_SEEN_VERSION_KEY,
+  MONTH_ALL_SCOPE_PAGE_SIZE,
   MONTH_DEFAULT_VIEW_KEY,
   TEMPLATE_SORT_BY_KEY,
   TEMPLATE_SORT_DIR_KEY,
+  THEME_MODE_KEY,
 } from './constants.js';
 
 function getLastSeenAppVersion() {
@@ -114,6 +116,42 @@ export function saveCustomFolderYears(yearSet) {
   }
 }
 
+export function applyThemeMode(mode = state.themeMode) {
+  const valid = mode === 'dark' || mode === 'system' ? mode : 'light';
+  let resolved = valid;
+  if (valid === 'system') {
+    resolved =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light';
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.theme = resolved;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', resolved === 'dark' ? '#000000' : '#F2F2F7');
+    }
+  }
+  return resolved;
+}
+
+export function resetTransientViewFilters() {
+  state.monthSelectedCategoryId = null;
+  state.monthSelectedDate = null;
+  state.monthFilterType = 'all';
+  state.monthFilterFlag = 'all';
+  state.monthFilterCategoryId = 'all';
+  state.monthSearchQuery = '';
+  state.monthSearchScope = 'month';
+  state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+  state.monthSortBy = 'date';
+  state.monthSortDir = 'desc';
+  state.annualSelectedMonth = null;
+  state.annualSelectedCategoryId = null;
+}
+
 export const state = {
   allCategories: [],
   allTransactions: [],
@@ -126,8 +164,10 @@ export const state = {
   trashedCategories: [],
   trashedTransactions: [],
   trashedTemplates: [],
+  dataRevision: 0,
   route: null,
   prevRoute: null,
+  themeMode: loadStringPref(THEME_MODE_KEY, ['light', 'dark', 'system'], 'light'),
   monthDefaultView: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
   monthMainTab: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
   monthSelectedDate: null,
@@ -138,6 +178,7 @@ export const state = {
   monthFilterCategoryId: 'all',
   monthSearchQuery: '',
   monthSearchScope: 'month',
+  monthListLimit: MONTH_ALL_SCOPE_PAGE_SIZE,
   monthSortBy: 'date',
   monthSortDir: 'desc',
   annualBarMode: 'both',
@@ -165,6 +206,7 @@ export const state = {
   changelogMajorTab: null,
   swRegistration: null,
   waitingWorker: null,
+  swUpdateRequested: false,
   swReloading: false,
   storagePersisted: null,
   sheet: null,
@@ -214,6 +256,7 @@ export async function reloadMemoryState() {
 }
 
 export function syncDerivedLists() {
+  state.dataRevision += 1;
   state.categories = sortCategories(
     state.allCategories.filter((c) => !c.deletedAt)
   );
@@ -307,7 +350,13 @@ export function getCategoriesByType(type) {
     .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ja'));
 }
 
+let cachedByteSizeRevision = -1;
+let cachedByteSizeValue = 0;
+
 export function getLocalDataByteSize() {
+  if (cachedByteSizeRevision === state.dataRevision) {
+    return cachedByteSizeValue;
+  }
   try {
     const jsonText = buildBackupJson(
       state.allCategories,
@@ -315,10 +364,13 @@ export function getLocalDataByteSize() {
       state.allTemplates,
       state.allRecurringRules
     );
-    if (typeof TextEncoder !== 'undefined') {
-      return new TextEncoder().encode(jsonText).length;
-    }
-    return new Blob([jsonText]).size;
+    const bytes =
+      typeof TextEncoder !== 'undefined'
+        ? new TextEncoder().encode(jsonText).length
+        : new Blob([jsonText]).size;
+    cachedByteSizeRevision = state.dataRevision;
+    cachedByteSizeValue = bytes;
+    return bytes;
   } catch {
     return 0;
   }

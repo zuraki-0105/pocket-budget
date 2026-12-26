@@ -34,12 +34,14 @@ import {
   runGithubBackup,
   scheduleGithubAutoBackup,
 } from '../core/github-sync-controller.js';
+import { processDueRecurringRules } from '../core/recurring-engine.js';
 import { navigateTo, renderBottomNav, renderCurrentRoute } from '../core/router.js';
 import {
   dom,
   getAvailableFiscalYears,
   getLocalDataByteSize,
   reloadMemoryState,
+  resetTransientViewFilters,
   state,
 } from '../core/state.js';
 import {
@@ -49,6 +51,9 @@ import {
   showQuotaErrorToast,
   showToast,
 } from '../core/ui-feedback.js';
+import { purgeExpiredTrashIfNeeded } from './trash.js';
+
+const MAX_JSON_IMPORT_BYTES = 20 * 1024 * 1024;
 
 export function renderBackupView() {
   dom.header.innerHTML = `
@@ -390,7 +395,7 @@ export function renderBackupView() {
             <input type="file" id="import-json-input" accept=".json,application/json" hidden>
           </div>
           <p class="settings-help">
-            カテゴリ設定と全期間の明細を1つのJSONファイルに保存します。復元時は現在のデータをすべて上書きします。
+            カテゴリ・全期間の明細・定型明細・固定費ルール・ゴミ箱を1つのJSONファイルに保存します。復元時は現在のデータをすべて上書きします。
           </p>
         </div>
       </section>
@@ -476,18 +481,18 @@ export function renderBackupView() {
     const saveBtn = document.getElementById('gh-save-config-btn');
     const saveLabel = document.getElementById('gh-save-config-label');
 
-    const snapshotDraft = () => ({
-      repoInput: repoInput.value,
-      branch: branchInput.value,
-      path: pathInput.value,
-      token: tokenInput.value,
-      autoSync: autoSyncCheckbox.checked,
-    });
-
-    document.getElementById('gh-token-toggle-btn').addEventListener('click', () => {
-      state.githubFormDraft = snapshotDraft();
+    const tokenToggleBtn = document.getElementById('gh-token-toggle-btn');
+    tokenToggleBtn.addEventListener('click', () => {
       state.githubTokenVisible = !state.githubTokenVisible;
-      renderBackupView();
+      tokenInput.type = state.githubTokenVisible ? 'text' : 'password';
+      tokenToggleBtn.setAttribute(
+        'aria-label',
+        state.githubTokenVisible ? 'トークンを隠す' : 'トークンを表示'
+      );
+      tokenToggleBtn.innerHTML = renderUiIcon(
+        state.githubTokenVisible ? 'eyeOff' : 'eye',
+        'password-toggle-btn__svg'
+      );
     });
 
     const cancelEditBtn = document.getElementById('gh-cancel-edit-btn');
@@ -522,7 +527,7 @@ export function renderBackupView() {
         tokenInput.focus();
         return;
       }
-      const branch = branchInput.value.trim() || 'main';
+      const branch = branchInput.value.trim();
       const candidate = {
         owner: parsedRepo.owner,
         repo: parsedRepo.repo,
@@ -532,22 +537,37 @@ export function renderBackupView() {
         autoSync: autoSyncCheckbox.checked,
       };
 
+      const prevConfig = getGithubSyncConfig();
       saveBtn.disabled = true;
       saveLabel.textContent = '接続を確認中...';
+      state.githubSyncBusy = true;
       try {
         const check = await testGithubConnection(candidate);
         const saved = saveGithubSyncConfig({
           ...candidate,
           branch: check.branch,
         });
-        const prevSha = getGithubSyncState().lastSyncedSha;
+        const targetChanged =
+          !prevConfig ||
+          prevConfig.owner !== saved.owner ||
+          prevConfig.repo !== saved.repo ||
+          prevConfig.branch !== saved.branch ||
+          prevConfig.path !== saved.path;
+        const prevSha = targetChanged ? null : getGithubSyncState().lastSyncedSha;
         const hasExistingRemoteDiff = Boolean(
           check.fileExists && check.fileSha && check.fileSha !== prevSha
         );
-        updateGithubSyncState({ lastError: '', dirty: false });
+        githubSyncRuntime.autoSyncPausedByAuthError = false;
+        updateGithubSyncState({
+          lastError: '',
+          ...(targetChanged
+            ? { dirty: false, lastSyncedSha: null, lastSyncedAt: null }
+            : {}),
+        });
         state.githubEditingConfig = false;
         state.githubTokenVisible = false;
         state.githubFormDraft = null;
+        state.githubSyncBusy = false;
         if (hasExistingRemoteDiff) {
           state.githubPendingRemoteUpdate = {
             sha: check.fileSha,
@@ -560,6 +580,12 @@ export function renderBackupView() {
         }
         renderBottomNav();
         renderBackupView();
+
+        const hasLocalData =
+          state.transactions.length > 0 ||
+          state.templates.length > 0 ||
+          state.recurringRules.length > 0 ||
+          state.categories.length > 2;
 
         if (hasExistingRemoteDiff) {
           const wantsDownload = await showConfirmDialog({
@@ -579,13 +605,17 @@ export function renderBackupView() {
           }
         } else if (check.fileExists) {
           showToast('GitHub に接続しました', 'success');
-        } else if (saved.autoSync && state.transactions.length > 0) {
+          if (saved.autoSync && getGithubSyncState().dirty) {
+            flushPendingGithubBackupIfNeeded();
+          }
+        } else if (saved.autoSync && hasLocalData) {
           showToast('GitHub に接続しました。初回バックアップを保存します', 'success', 2600);
           runGithubBackup({ manual: false });
         } else {
           showToast('GitHub 連携を設定しました', 'success');
         }
       } catch (err) {
+        state.githubSyncBusy = false;
         formErrorEl.textContent = err?.message || '接続テストに失敗しました。';
         saveBtn.disabled = false;
         saveLabel.textContent = '接続テストして保存';
@@ -702,6 +732,14 @@ export function renderBackupView() {
 }
 
 async function handleJsonImportFile(file) {
+  if (typeof file.size === 'number' && file.size > MAX_JSON_IMPORT_BYTES) {
+    await showAlertDialog(
+      '読み込みエラー',
+      `ファイルサイズが大きすぎます（上限 ${formatByteSize(MAX_JSON_IMPORT_BYTES)}）。正しい家計簿バックアップファイルか確認してください。`
+    );
+    return;
+  }
+
   let text;
   try {
     text = await file.text();
@@ -748,12 +786,19 @@ async function handleJsonImportFile(file) {
       result.recurring || []
     );
     await reloadMemoryState();
-    scheduleGithubAutoBackup();
+    resetTransientViewFilters();
+    if (!state.githubPendingRemoteUpdate) {
+      scheduleGithubAutoBackup();
+    } else {
+      updateGithubSyncState({ dirty: true });
+    }
     showToast(
       `復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）`,
       'success'
     );
     renderCurrentRoute('none');
+    await purgeExpiredTrashIfNeeded();
+    await processDueRecurringRules({ showNotification: true });
   } catch (err) {
     console.error(err);
     if (isQuotaExceededError(err)) {

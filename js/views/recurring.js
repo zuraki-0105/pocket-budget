@@ -4,6 +4,7 @@
 
 import {
   SYSTEM_CATEGORY_IDS,
+  isQuotaExceededError,
   putRecurringRule,
   putTemplatesBatch,
   removeRecurringRule,
@@ -14,8 +15,11 @@ import {
   formatCurrency,
   formatRecurringDayLabel,
   formatTransactionDisplayTitle,
+  getPrevYearMonth,
   getTodayParts,
   hexToRgba,
+  parseYearMonth,
+  resolveRecurringDateInMonth,
 } from '../utils.js';
 import {
   TEMPLATE_SORT_BY_KEY,
@@ -23,6 +27,7 @@ import {
   UNDO_TOAST_DURATION_MS,
 } from '../core/constants.js';
 import {
+  getDueRecurringMonthsForRule,
   getPendingCurrentMonthRecurringCount,
   hasRecurringTransactionForMonth,
   processDueRecurringRules,
@@ -37,7 +42,12 @@ import {
   syncDerivedLists,
 } from '../core/state.js';
 import { closeOpenSwipeRow } from '../core/swipe-row.js';
-import { showConfirmDialog, showToast } from '../core/ui-feedback.js';
+import {
+  showChoiceDialog,
+  showConfirmDialog,
+  showQuotaErrorToast,
+  showToast,
+} from '../core/ui-feedback.js';
 import { openRecurringSheet, openTemplateSheet } from '../sheets/recurring-sheet.js';
 import { renderAddSheetPane } from '../sheets/tx-add-panes.js';
 import { abortCategoryReorder } from './categories.js';
@@ -256,6 +266,7 @@ export function renderRecurringView() {
                       type="button"
                       class="swipe-row__btn swipe-row__btn--template"
                       data-swipe-action="secondary"
+                      tabindex="-1"
                       aria-label="定型を編集"
                     >
                       ${renderUiIcon('edit', 'swipe-row__icon')}
@@ -265,6 +276,7 @@ export function renderRecurringView() {
                       type="button"
                       class="swipe-row__btn swipe-row__btn--trash"
                       data-swipe-action="primary"
+                      tabindex="-1"
                       aria-label="ゴミ箱へ移動"
                     >
                       ${renderUiIcon('trash', 'swipe-row__icon')}
@@ -387,15 +399,35 @@ export function renderRecurringView() {
             const amountClass = rule.type === 'income' ? 'is-income' : 'is-expense';
             const amountPrefix = rule.type === 'income' ? '+' : '-';
             const dayLabel = formatRecurringDayLabel(rule.dayOfMonth);
-            const isRegisteredThisMonth =
-              (rule.lastGeneratedYearMonth &&
-                rule.lastGeneratedYearMonth >= today.yearMonth) ||
-              hasRecurringTransactionForMonth(rule.id, today.yearMonth);
+            const hasTxThisMonth = hasRecurringTransactionForMonth(rule.id, today.yearMonth);
+            const isFutureStart = Boolean(
+              rule.startYearMonth && rule.startYearMonth > today.yearMonth
+            );
+            const isSkippedThisMonth =
+              !hasTxThisMonth &&
+              Boolean(
+                rule.lastGeneratedYearMonth &&
+                  rule.lastGeneratedYearMonth >= today.yearMonth
+              );
+            const thisMonthDateStr = resolveRecurringDateInMonth(
+              today.year,
+              today.month,
+              rule.dayOfMonth
+            );
+            const actualDay = Number(thisMonthDateStr.slice(8, 10));
+            const startParsed = isFutureStart ? parseYearMonth(rule.startYearMonth) : null;
             const statusText = !rule.enabled
               ? '一時停止中'
-              : isRegisteredThisMonth
+              : hasTxThisMonth
                 ? `${today.month}月反映済`
-                : `${today.month}月未反映`;
+                : isFutureStart
+                  ? `${startParsed ? `${startParsed.month}月` : '来月'}から開始`
+                  : isSkippedThisMonth
+                    ? `${today.month}月スキップ済`
+                    : today.day < actualDay
+                      ? `${today.month}月${actualDay}日予定`
+                      : `${today.month}月未反映`;
+            const isStatusDone = rule.enabled && hasTxThisMonth;
 
             return `
               <div
@@ -408,6 +440,7 @@ export function renderRecurringView() {
                     type="button"
                     class="swipe-row__btn swipe-row__btn--template"
                     data-swipe-action="secondary"
+                    tabindex="-1"
                     aria-label="固定費を編集"
                   >
                     ${renderUiIcon('edit', 'swipe-row__icon')}
@@ -417,6 +450,7 @@ export function renderRecurringView() {
                     type="button"
                     class="swipe-row__btn swipe-row__btn--trash"
                     data-swipe-action="primary"
+                    tabindex="-1"
                     aria-label="固定費を削除"
                   >
                     ${renderUiIcon('trash', 'swipe-row__icon')}
@@ -443,7 +477,7 @@ export function renderRecurringView() {
                         </span>
                         <span class="rec-row__meta">
                           <span class="rec-day-pill">${escapeHtml(dayLabel)}</span>
-                          <span class="rec-status-text ${isRegisteredThisMonth && rule.enabled ? 'is-done' : ''}">${escapeHtml(statusText)}</span>
+                          <span class="rec-status-text ${isStatusDone ? 'is-done' : ''}">${escapeHtml(statusText)}</span>
                         </span>
                         ${
                           rule.memo
@@ -550,16 +584,28 @@ export function renderRecurringView() {
         confirmLabel: '登録する',
       });
       if (!confirmed) return;
-      const count = await processDueRecurringRules({
-        showNotification: false,
-        forceMonth: today.yearMonth,
-      });
-      if (count > 0) {
-        showToast(`${today.month}月分の固定費 ${count}件を登録しました`, 'success');
-      } else {
-        showToast('未反映の固定費はありませんでした', 'info');
+      applyMonthBtn.disabled = true;
+      try {
+        const count = await processDueRecurringRules({
+          showNotification: false,
+          forceMonth: today.yearMonth,
+          throwOnError: true,
+        });
+        if (count > 0) {
+          showToast(`${today.month}月分の固定費 ${count}件を登録しました`, 'success');
+        } else {
+          showToast('未反映の固定費はありませんでした', 'info');
+        }
+      } catch (err) {
+        console.error(err);
+        if (isQuotaExceededError(err)) {
+          showQuotaErrorToast();
+        } else {
+          showToast('固定費の一括登録に失敗しました。', 'error');
+        }
+      } finally {
+        renderRecurringView();
       }
-      renderRecurringView();
     });
   }
 
@@ -580,13 +626,89 @@ export function renderRecurringView() {
   });
 }
 
+/**
+ * 一時停止中だった固定費ルールを再開する際、停止期間中の未反映過去月を確認して扱いを選択させる共通ヘルパー
+ * @returns {Promise<{ cancelled: boolean, lastGeneratedYearMonth: string | null, shouldRunEngine: boolean }>}
+ */
+export async function resolveRecurringResumeChoice(rule, today = getTodayParts()) {
+  const dueMonths = getDueRecurringMonthsForRule(rule, today);
+  const pastMonths = dueMonths.filter((ym) => ym < today.yearMonth);
+  if (pastMonths.length === 0) {
+    return {
+      cancelled: false,
+      lastGeneratedYearMonth: rule.lastGeneratedYearMonth ?? null,
+      shouldRunEngine: true,
+    };
+  }
+  const thisMonthDue = dueMonths.includes(today.yearMonth);
+  const choice = await showChoiceDialog({
+    title: '一時停止期間の扱い',
+    message: `一時停止していた間に ${pastMonths.length} ヶ月分の過去未反映があります${thisMonthDue ? '（今月分も計上日到来済み）' : ''}。\nどのように再開しますか？`,
+    choices: [
+      {
+        value: 'forward',
+        label: thisMonthDue ? '過去分は飛ばし、来月から再開' : '過去分は飛ばし、今月から再開',
+        variant: 'primary',
+      },
+      {
+        value: 'backfill',
+        label: `未反映（計 ${dueMonths.length} ヶ月分）も登録する`,
+        variant: 'secondary',
+      },
+    ],
+    cancelLabel: 'キャンセル',
+  });
+  if (choice === null) {
+    return {
+      cancelled: true,
+      lastGeneratedYearMonth: rule.lastGeneratedYearMonth ?? null,
+      shouldRunEngine: false,
+    };
+  }
+  if (choice === 'forward') {
+    return {
+      cancelled: false,
+      lastGeneratedYearMonth: thisMonthDue
+        ? today.yearMonth
+        : getPrevYearMonth(today.year, today.month).yearMonth,
+      shouldRunEngine: !thisMonthDue,
+    };
+  }
+  return {
+    cancelled: false,
+    lastGeneratedYearMonth: rule.lastGeneratedYearMonth ?? null,
+    shouldRunEngine: true,
+  };
+}
+
 async function handleToggleRecurringEnabled(ruleId, enabled) {
   const target = state.allRecurringRules.find((r) => r.id === ruleId);
   if (!target) return;
 
+  const today = getTodayParts();
+  let nextLastGenerated = target.lastGeneratedYearMonth ?? null;
+  let shouldRunEngine = Boolean(enabled);
+
+  // 一時停止から再開するとき、停止期間中に未反映の過去月があれば意図しない一括遡及登録を防止
+  if (enabled) {
+    const resume = await resolveRecurringResumeChoice(target, today);
+    if (resume.cancelled) {
+      // キャンセル時はスイッチ表示を元に戻す
+      renderRecurringView();
+      return;
+    }
+    nextLastGenerated = resume.lastGeneratedYearMonth;
+    shouldRunEngine = resume.shouldRunEngine;
+  }
+
   const snapshot = state.allRecurringRules;
   const scrollY = window.scrollY;
-  const updated = { ...target, enabled: Boolean(enabled), updatedAt: Date.now() };
+  const updated = {
+    ...target,
+    enabled: Boolean(enabled),
+    lastGeneratedYearMonth: nextLastGenerated,
+    updatedAt: Date.now(),
+  };
   state.allRecurringRules = state.allRecurringRules.map((r) =>
     r.id === ruleId ? updated : r
   );
@@ -601,7 +723,7 @@ async function handleToggleRecurringEnabled(ruleId, enabled) {
 
   try {
     await putRecurringRule(updated);
-    if (enabled) {
+    if (shouldRunEngine) {
       await processDueRecurringRules({ showNotification: true });
     }
   } catch (err) {

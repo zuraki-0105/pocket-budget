@@ -235,15 +235,21 @@ export function formatCurrency(amount) {
 export function formatCompactYen(amount) {
   const num = Math.round(Number(amount) || 0);
   if (num === 0) return '¥0';
-  if (num >= 100000000) {
-    const oku = num / 100000000;
-    return `¥${Number.isInteger(oku) ? oku : oku.toFixed(1)}億`;
+  const sign = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  if (abs >= 100000000) {
+    const oku = Math.round((abs / 100000000) * 10) / 10;
+    return `${sign}¥${Number.isInteger(oku) ? oku : oku.toFixed(1)}億`;
   }
-  if (num >= 10000) {
-    const man = num / 10000;
-    return `¥${Number.isInteger(man) ? man : man.toFixed(1)}万`;
+  if (abs >= 10000) {
+    const man = Math.round((abs / 10000) * 10) / 10;
+    if (man >= 10000) {
+      const oku = Math.round((man / 10000) * 10) / 10;
+      return `${sign}¥${Number.isInteger(oku) ? oku : oku.toFixed(1)}億`;
+    }
+    return `${sign}¥${Number.isInteger(man) ? man : man.toFixed(1)}万`;
   }
-  return `¥${num.toLocaleString('ja-JP')}`;
+  return `${sign}¥${abs.toLocaleString('ja-JP')}`;
 }
 
 /**
@@ -255,10 +261,16 @@ export function formatCalendarCompactAmount(amount) {
   const num = Math.abs(Math.round(Number(amount) || 0));
   if (num === 0) return '';
   if (num >= 100000000) {
-    return `${(num / 100000000).toFixed(1).replace(/\.0$/, '')}億`;
+    const oku = Math.round((num / 100000000) * 10) / 10;
+    return `${Number.isInteger(oku) ? oku : oku.toFixed(1)}億`;
   }
   if (num >= 100000) {
-    return `${(num / 10000).toFixed(1).replace(/\.0$/, '')}万`;
+    const man = Math.round((num / 10000) * 10) / 10;
+    if (man >= 10000) {
+      const oku = Math.round((man / 10000) * 10) / 10;
+      return `${Number.isInteger(oku) ? oku : oku.toFixed(1)}億`;
+    }
+    return `${Number.isInteger(man) ? man : man.toFixed(1)}万`;
   }
   return num.toLocaleString('ja-JP');
 }
@@ -401,7 +413,10 @@ export function evaluateAmountExpression(raw) {
   if (tokens.length === 0) {
     return { ok: false, error: '金額を入力してください', isExpression };
   }
-  if (tokens[0].type !== 'num' || tokens[tokens.length - 1].type !== 'num') {
+  if (tokens[0].type !== 'num') {
+    return { ok: false, error: '先頭に演算子は入力できません', isExpression };
+  }
+  if (tokens[tokens.length - 1].type !== 'num') {
     return { ok: false, error: '計算式を最後まで入力してください', isExpression };
   }
   for (let k = 1; k < tokens.length; k += 1) {
@@ -464,19 +479,19 @@ export function validateAmount(raw) {
     };
   }
   const num = evaluated.value;
+  if (!Number.isFinite(num) || num > MAX_AMOUNT || (num > 0 && !Number.isSafeInteger(num))) {
+    return {
+      valid: false,
+      value: num,
+      error: '999,999,999円以下で入力してください',
+      isExpression: evaluated.isExpression,
+    };
+  }
   if (!Number.isSafeInteger(num) || num < MIN_AMOUNT) {
     return {
       valid: false,
       value: 0,
       error: '1円以上の金額を入力してください',
-      isExpression: evaluated.isExpression,
-    };
-  }
-  if (num > MAX_AMOUNT) {
-    return {
-      valid: false,
-      value: num,
-      error: '999,999,999円以下で入力してください',
       isExpression: evaluated.isExpression,
     };
   }

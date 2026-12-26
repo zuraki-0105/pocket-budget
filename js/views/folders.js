@@ -22,9 +22,11 @@ import {
 } from '../core/state.js';
 import {
   focusWithoutScroll,
+  prepareCustomDialog,
   renderClearableInputHtml,
   resolveDialog,
   showConfirmDialog,
+  showCustomDialogOverlay,
   showToast,
   syncInputClearButton,
 } from '../core/ui-feedback.js';
@@ -45,10 +47,27 @@ export function renderFoldersView() {
     openAddFiscalYearDialog();
   });
 
+  // 1パスで年度別に件数・収支を集計（O(N)）
+  const fyStatsMap = new Map();
+  for (const t of state.transactions) {
+    let entry = fyStatsMap.get(t.fiscalYear);
+    if (!entry) {
+      entry = { income: 0, expense: 0, count: 0 };
+      fyStatsMap.set(t.fiscalYear, entry);
+    }
+    if (t.type === 'income') entry.income += t.amount;
+    else entry.expense += t.amount;
+    entry.count += 1;
+  }
+
   const yearCardsHtml = years
     .map((fy) => {
-      const fyTxs = state.transactions.filter((t) => t.fiscalYear === fy);
-      const summary = summarizeTransactions(fyTxs);
+      const stat = fyStatsMap.get(fy) || { income: 0, expense: 0, count: 0 };
+      const summary = {
+        income: stat.income,
+        expense: stat.expense,
+        balance: stat.income - stat.expense,
+      };
       const isCurrent = fy === today.fiscalYear;
 
       return `
@@ -61,7 +80,7 @@ export function renderFoldersView() {
                   ${fy}年度
                   ${isCurrent ? '<span class="badge-pill">今年度</span>' : ''}
                 </span>
-                <span class="folder-year-card__period">${fy}年4月〜${fy + 1}年3月・${fyTxs.length}件</span>
+                <span class="folder-year-card__period">${fy}年4月〜${fy + 1}年3月・${stat.count}件</span>
               </span>
               <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
             </button>
@@ -122,11 +141,6 @@ export function renderFoldersView() {
 }
 
 function openAddFiscalYearDialog() {
-  if (state.dialogCloseTimer) {
-    clearTimeout(state.dialogCloseTimer);
-    state.dialogCloseTimer = null;
-  }
-
   const today = getTodayParts();
   const existingYears = new Set(getAvailableFiscalYears());
   const quickCandidates = [
@@ -136,9 +150,7 @@ function openAddFiscalYearDialog() {
     today.fiscalYear - 3,
   ].filter((y) => !existingYears.has(y));
 
-  state.dialogResolve = () => {};
-  dom.dialogPanel.classList.remove('dialog-panel--danger');
-  dom.dialogMessage.classList.remove('dialog-message--danger');
+  prepareCustomDialog({ onClose: () => {}, danger: false });
   dom.dialogTitle.textContent = '年度を追加';
   dom.dialogMessage.textContent = '追加したい年度（西暦4桁）を入力してください。';
   dom.dialogExtra.hidden = false;
@@ -184,10 +196,7 @@ function openAddFiscalYearDialog() {
     <button type="button" class="btn btn--primary" id="fy-confirm-btn">追加する</button>
   `;
 
-  dom.dialogOverlay.hidden = false;
-  requestAnimationFrame(() => {
-    dom.dialogOverlay.classList.add('is-open');
-  });
+  showCustomDialogOverlay();
 
   const inputEl = document.getElementById('fy-add-input');
   const errorEl = document.getElementById('fy-add-error');
@@ -255,43 +264,51 @@ function openAddFiscalYearDialog() {
   });
 }
 
+let deletingFiscalYearBusy = false;
+
 async function handleDeleteFiscalYear(fiscalYear) {
+  if (deletingFiscalYearBusy) return;
   const today = getTodayParts();
   if (fiscalYear === today.fiscalYear) return;
 
-  const fyTxs = state.transactions.filter((t) => t.fiscalYear === fiscalYear);
-  const message =
-    fyTxs.length > 0
-      ? `${fiscalYear}年度には ${fyTxs.length} 件の記録があります。削除すると、この年度の記録はすべてゴミ箱へ移動され、フォルダが一覧から削除されます。削除しますか？`
-      : `${fiscalYear}年度フォルダを一覧から削除しますか？`;
-
-  const confirmed = await showConfirmDialog({
-    title: `${fiscalYear}年度を削除`,
-    message,
-    confirmLabel: fyTxs.length > 0 ? 'ゴミ箱へ移動して削除' : '削除する',
-    destructive: true,
-  });
-
-  if (!confirmed) return;
-
+  deletingFiscalYearBusy = true;
   try {
-    let movedCount = 0;
-    if (fyTxs.length > 0) {
-      movedCount = await moveFiscalYearTransactionsToTrash(fiscalYear);
-      await reloadMemoryState();
+    const fyTxs = state.transactions.filter((t) => t.fiscalYear === fiscalYear);
+    const message =
+      fyTxs.length > 0
+        ? `${fiscalYear}年度には ${fyTxs.length} 件の記録があります。削除すると、この年度の記録はすべてゴミ箱へ移動され、フォルダが一覧から削除されます。削除しますか？`
+        : `${fiscalYear}年度フォルダを一覧から削除しますか？`;
+
+    const confirmed = await showConfirmDialog({
+      title: `${fiscalYear}年度を削除`,
+      message,
+      confirmLabel: fyTxs.length > 0 ? 'ゴミ箱へ移動して削除' : '削除する',
+      destructive: true,
+    });
+
+    if (!confirmed) return;
+
+    try {
+      let movedCount = 0;
+      if (fyTxs.length > 0) {
+        movedCount = await moveFiscalYearTransactionsToTrash(fiscalYear);
+        await reloadMemoryState();
+      }
+      state.extraFolderYears.delete(fiscalYear);
+      saveCustomFolderYears(state.extraFolderYears);
+      renderFoldersView();
+      showToast(
+        movedCount > 0
+          ? `${fiscalYear}年度を削除しました（${movedCount}件をゴミ箱へ移動）`
+          : `${fiscalYear}年度を削除しました`,
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      showToast('年度の削除に失敗しました。', 'error');
     }
-    state.extraFolderYears.delete(fiscalYear);
-    saveCustomFolderYears(state.extraFolderYears);
-    renderFoldersView();
-    showToast(
-      movedCount > 0
-        ? `${fiscalYear}年度を削除しました（${movedCount}件をゴミ箱へ移動）`
-        : `${fiscalYear}年度を削除しました`,
-      'success'
-    );
-  } catch (err) {
-    console.error(err);
-    showToast('年度の削除に失敗しました。', 'error');
+  } finally {
+    deletingFiscalYearBusy = false;
   }
 }
 
@@ -314,11 +331,29 @@ export function renderFolderYearView(fiscalYear) {
     navigateTo('#/folders');
   });
 
+  // 1パスで月別集計（O(N)）
+  const monthStatsMap = new Map();
+  for (const t of state.transactions) {
+    if (t.fiscalYear !== fiscalYear) continue;
+    let entry = monthStatsMap.get(t.yearMonth);
+    if (!entry) {
+      entry = { income: 0, expense: 0, count: 0 };
+      monthStatsMap.set(t.yearMonth, entry);
+    }
+    if (t.type === 'income') entry.income += t.amount;
+    else entry.expense += t.amount;
+    entry.count += 1;
+  }
+
   const monthsHtml = months
     .map((m) => {
-      const mTxs = state.transactions.filter((t) => t.yearMonth === m.yearMonth);
-      const summary = summarizeTransactions(mTxs);
-      const isEmpty = mTxs.length === 0;
+      const stat = monthStatsMap.get(m.yearMonth) || { income: 0, expense: 0, count: 0 };
+      const summary = {
+        income: stat.income,
+        expense: stat.expense,
+        balance: stat.income - stat.expense,
+      };
+      const isEmpty = stat.count === 0;
       const isCurrent = m.yearMonth === today.yearMonth;
 
       return `
@@ -332,7 +367,7 @@ export function renderFolderYearView(fiscalYear) {
               ${m.month}月
               ${isCurrent ? '<span class="badge-pill">今月</span>' : ''}
             </span>
-            <span class="month-folder-row__sub">${m.year}年・${mTxs.length}件</span>
+            <span class="month-folder-row__sub">${m.year}年・${stat.count}件</span>
           </div>
           <div class="month-folder-row__right">
             ${

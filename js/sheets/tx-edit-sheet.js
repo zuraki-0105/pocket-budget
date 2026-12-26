@@ -142,7 +142,13 @@ export function renderEditTransactionSheet(sheet) {
             value="${escapeHtml(form.date)}"
             required
           >
-          ${!dateParsed ? '<p class="field-error">有効な日付を選択してください</p>' : differentMonthHint}
+          <p id="tx-edit-date-hint" class="${!dateParsed ? 'field-error' : 'field-hint'}" ${!dateParsed || differentMonthHint ? '' : 'hidden'}>${
+            !dateParsed
+              ? '有効な日付を選択してください'
+              : differentMonthHint
+                ? `${dateParsed.year}年${dateParsed.month}月として保存されます`
+                : ''
+          }</p>
         </div>
         <div class="field-group">
           <div class="field-label-row">
@@ -203,12 +209,6 @@ export function renderEditTransactionSheet(sheet) {
     </form>
   `;
 
-  const catBackBtn = document.getElementById('cat-sheet-back-btn');
-  if (catBackBtn) {
-    catBackBtn.addEventListener('click', () => {
-      closeBottomSheet();
-    });
-  }
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
@@ -272,10 +272,31 @@ export function renderEditTransactionSheet(sheet) {
   });
 
   const dateInput = document.getElementById('tx-date-input');
-  dateInput.addEventListener('change', () => {
+  const dateHintEl = document.getElementById('tx-edit-date-hint');
+  const handleEditDateUpdate = () => {
     form.date = dateInput.value;
-    renderTransactionSheetContent();
-  });
+    const dp = parseDateString(form.date);
+    if (dateHintEl) {
+      if (!dp) {
+        dateHintEl.hidden = false;
+        dateHintEl.className = 'field-error';
+        dateHintEl.textContent = '有効な日付を選択してください';
+      } else if (
+        state.route?.view === 'month' &&
+        form.date.slice(0, 7) !== state.route.yearMonth
+      ) {
+        dateHintEl.hidden = false;
+        dateHintEl.className = 'field-hint';
+        dateHintEl.textContent = `${dp.year}年${dp.month}月として保存されます`;
+      } else {
+        dateHintEl.hidden = true;
+        dateHintEl.textContent = '';
+      }
+    }
+    syncValidationState();
+  };
+  dateInput.addEventListener('change', handleEditDateUpdate);
+  dateInput.addEventListener('input', handleEditDateUpdate);
 
   const memoInput = document.getElementById('tx-memo-input');
   const memoCount = document.getElementById('tx-memo-count');
@@ -285,9 +306,20 @@ export function renderEditTransactionSheet(sheet) {
     syncValidationState();
   });
 
-  document.getElementById('tx-flag-toggle-btn').addEventListener('click', () => {
+  const flagToggleBtn = document.getElementById('tx-flag-toggle-btn');
+  flagToggleBtn.addEventListener('click', () => {
     form.flagged = !form.flagged;
-    renderTransactionSheetContent();
+    flagToggleBtn.classList.toggle('is-active', form.flagged);
+    flagToggleBtn.setAttribute('aria-pressed', String(form.flagged));
+    const iconEl = flagToggleBtn.querySelector('.flag-toggle-row__icon');
+    if (iconEl) {
+      iconEl.innerHTML = renderUiIcon(
+        form.flagged ? 'flagFilled' : 'flag',
+        'flag-toggle-row__svg'
+      );
+    }
+    const stateEl = flagToggleBtn.querySelector('.flag-toggle-row__state');
+    if (stateEl) stateEl.textContent = form.flagged ? 'ON' : 'OFF';
   });
 
   const editSaveTplBtn = document.getElementById('tx-edit-save-tpl-btn');
@@ -348,6 +380,13 @@ export async function handleSaveTransaction(form) {
   }
   if (form.isEdit && form.historyDeletedAt !== undefined) {
     record.historyDeletedAt = form.historyDeletedAt;
+  }
+  if (
+    form.isEdit &&
+    form.previousCategoryId !== undefined &&
+    categoryId === SYSTEM_CATEGORY_IDS[form.type]
+  ) {
+    record.previousCategoryId = form.previousCategoryId;
   }
   if (form.isEdit && form.recurringId !== undefined) {
     record.recurringId = form.recurringId;
@@ -436,36 +475,44 @@ export async function handleSaveTransaction(form) {
   }
 }
 
+let deletingTxBusy = false;
+
 async function handleDeleteTransaction(txId) {
-  const confirmed = await showConfirmDialog({
-    title: 'ゴミ箱へ移動',
-    message: 'この記録をゴミ箱に移動しますか？\n設定の「ゴミ箱」からいつでも復元できます。',
-    confirmLabel: 'ゴミ箱へ移動',
-    destructive: true,
-  });
-  if (!confirmed) return;
-
-  const snapshot = state.allTransactions;
-  const now = Date.now();
-  state.allTransactions = state.allTransactions.map((t) =>
-    t.id === txId ? { ...t, deletedAt: now, updatedAt: now } : t
-  );
-  syncDerivedLists();
-
-  closeBottomSheet();
-  renderCurrentRoute('none');
-  showToast('明細をゴミ箱へ移動しました', 'info', UNDO_TOAST_DURATION_MS, {
-    label: '元に戻す',
-    onClick: () => handleUndoTrashTransaction(txId),
-  });
-
+  if (deletingTxBusy) return;
+  deletingTxBusy = true;
   try {
-    await moveTransactionToTrash(txId);
-  } catch (err) {
-    console.error(err);
-    state.allTransactions = snapshot;
+    const confirmed = await showConfirmDialog({
+      title: 'ゴミ箱へ移動',
+      message: 'この記録をゴミ箱に移動しますか？\n設定の「ゴミ箱」からいつでも復元できます。',
+      confirmLabel: 'ゴミ箱へ移動',
+      destructive: true,
+    });
+    if (!confirmed) return;
+
+    const snapshot = state.allTransactions;
+    const now = Date.now();
+    state.allTransactions = state.allTransactions.map((t) =>
+      t.id === txId ? { ...t, deletedAt: now, updatedAt: now } : t
+    );
     syncDerivedLists();
+
+    closeBottomSheet();
     renderCurrentRoute('none');
-    showToast('ゴミ箱への移動に失敗しました。', 'error');
+    showToast('明細をゴミ箱へ移動しました', 'info', UNDO_TOAST_DURATION_MS, {
+      label: '元に戻す',
+      onClick: () => handleUndoTrashTransaction(txId),
+    });
+
+    try {
+      await moveTransactionToTrash(txId);
+    } catch (err) {
+      console.error(err);
+      state.allTransactions = snapshot;
+      syncDerivedLists();
+      renderCurrentRoute('none');
+      showToast('ゴミ箱への移動に失敗しました。', 'error');
+    }
+  } finally {
+    deletingTxBusy = false;
   }
 }

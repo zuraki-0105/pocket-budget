@@ -40,6 +40,9 @@ export async function requestPersistentStorage() {
 export function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
+  // 初回インストール時の clients.claim() による不要な自動リロードを防ぐため、起動時の既存 controller 有無を記録
+  const hadControllerOnBoot = Boolean(navigator.serviceWorker.controller);
+
   const watchInstallingWorker = (worker) => {
     if (!worker) return;
     worker.addEventListener('statechange', () => {
@@ -93,19 +96,41 @@ export function registerServiceWorker() {
   }
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadControllerOnBoot && !state.swUpdateRequested) return;
     if (state.swReloading) return;
     state.swReloading = true;
     window.location.reload();
   });
 }
 
+function requestSkipWaitingWithFallback(worker) {
+  if (!worker || worker.state === 'redundant') {
+    window.location.reload();
+    return;
+  }
+  state.swUpdateRequested = true;
+  try {
+    worker.postMessage({ type: 'SKIP_WAITING' });
+  } catch {
+    window.location.reload();
+    return;
+  }
+  // 万一 controllerchange が発火せずハングするのを防ぐタイムアウトフォールバック
+  window.setTimeout(() => {
+    if (!state.swReloading) {
+      state.swReloading = true;
+      window.location.reload();
+    }
+  }, 4000);
+}
+
 export function applyWaitingAppUpdate() {
   if (!state.waitingWorker) return false;
-  state.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
   if (dom.updateApplyBtn) {
     dom.updateApplyBtn.disabled = true;
     dom.updateApplyBtn.textContent = '更新中...';
   }
+  requestSkipWaitingWithFallback(state.waitingWorker);
   return true;
 }
 
@@ -194,7 +219,7 @@ export async function handleManualAppRefresh(btnEl) {
 
   try {
     if (state.waitingWorker) {
-      state.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      requestSkipWaitingWithFallback(state.waitingWorker);
       return;
     }
 
@@ -205,7 +230,7 @@ export async function handleManualAppRefresh(btnEl) {
 
       if (reg) {
         if (reg.waiting) {
-          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          requestSkipWaitingWithFallback(reg.waiting);
           return;
         }
 
@@ -217,7 +242,7 @@ export async function handleManualAppRefresh(btnEl) {
           }
 
           if (reg.waiting) {
-            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            requestSkipWaitingWithFallback(reg.waiting);
             return;
           }
 

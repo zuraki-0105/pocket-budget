@@ -59,17 +59,28 @@ export function renderAnnualView(fiscalYear) {
   const fyTxs = state.transactions.filter((t) => t.fiscalYear === fiscalYear);
   const summary = summarizeTransactions(fyTxs);
 
-  // 月別集計（4月〜3月）
+  // 月別集計（4月〜3月を1パス O(N) で集計）
+  const monthStatsMap = new Map();
+  for (const t of fyTxs) {
+    let entry = monthStatsMap.get(t.yearMonth);
+    if (!entry) {
+      entry = { income: 0, expense: 0, count: 0 };
+      monthStatsMap.set(t.yearMonth, entry);
+    }
+    if (t.type === 'income') entry.income += t.amount;
+    else entry.expense += t.amount;
+    entry.count += 1;
+  }
+
   const fiscalMonths = getFiscalMonths(fiscalYear);
   const monthsData = fiscalMonths.map((m) => {
-    const mTxs = fyTxs.filter((t) => t.yearMonth === m.yearMonth);
-    const s = summarizeTransactions(mTxs);
+    const s = monthStatsMap.get(m.yearMonth) || { income: 0, expense: 0, count: 0 };
     return {
       ...m,
       income: s.income,
       expense: s.expense,
-      balance: s.balance,
-      count: mTxs.length,
+      balance: s.income - s.expense,
+      count: s.count,
     };
   });
 
@@ -251,7 +262,12 @@ export function renderAnnualView(fiscalYear) {
       const mode = btn.getAttribute('data-bar-mode');
       if (mode !== state.annualBarMode) {
         state.annualBarMode = mode;
-        renderAnnualView(fiscalYear);
+        dom.main.querySelectorAll('[data-bar-mode]').forEach((el) => {
+          const active = el.getAttribute('data-bar-mode') === mode;
+          el.classList.toggle('is-active', active);
+          el.setAttribute('aria-selected', String(active));
+        });
+        syncAnnualBar();
       }
     });
   });
