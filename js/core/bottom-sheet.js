@@ -56,7 +56,7 @@ export function openBottomSheet() {
   dom.sheetPanel.classList.toggle('sheet-panel--popup', isPopup);
   dom.sheetPanel.classList.toggle(
     'sheet-panel--add',
-    Boolean(state.sheet?.mode === 'transaction' && !state.sheet.isEdit)
+    state.sheet?.mode === 'transaction'
   );
   dom.sheetPanel.classList.remove('is-settled', 'is-dragging');
   dom.sheetPanel.classList.add('is-animating');

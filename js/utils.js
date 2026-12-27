@@ -190,6 +190,178 @@ export function getDaysInMonth(year, month) {
   return new Date(year, month, 0).getDate();
 }
 
+const japaneseHolidayCache = new Map();
+
+function getNthWeekdayOfMonth(year, month, weekday, nth) {
+  const firstDow = new Date(year, month - 1, 1).getDay();
+  const offset = (weekday - firstDow + 7) % 7;
+  return 1 + offset + (nth - 1) * 7;
+}
+
+function getVernalEquinoxDay(year) {
+  if (year <= 1979) {
+    return Math.floor(20.8357 + 0.242194 * (year - 1980) - Math.floor((year - 1983) / 4));
+  }
+  if (year <= 2099) {
+    return Math.floor(20.8431 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+  }
+  return Math.floor(21.851 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+}
+
+function getAutumnalEquinoxDay(year) {
+  if (year <= 1979) {
+    return Math.floor(23.2588 + 0.242194 * (year - 1980) - Math.floor((year - 1983) / 4));
+  }
+  if (year <= 2099) {
+    return Math.floor(23.2488 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+  }
+  return Math.floor(24.2488 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+}
+
+/**
+ * 日本の国民の祝日・振替休日・国民の休日マップ (YYYY-MM-DD -> 祝日名) を返す
+ * 国民の祝日に関する法律に基づき完全オフラインで算出する（年単位キャッシュ付き）
+ * @param {number} year
+ * @returns {Map<string, string>}
+ */
+export function getJapaneseHolidaysForYear(year) {
+  const y = Number(year);
+  if (!Number.isInteger(y) || y < 1948 || y > 2150) {
+    return new Map();
+  }
+  if (japaneseHolidayCache.has(y)) {
+    return japaneseHolidayCache.get(y);
+  }
+
+  const baseHolidays = new Map();
+  const addBase = (month, day, name) => {
+    baseHolidays.set(formatDateString(y, month, day), name);
+  };
+
+  // 1月
+  if (y >= 1949) addBase(1, 1, '元日');
+  if (y >= 2000) addBase(1, getNthWeekdayOfMonth(y, 1, 1, 2), '成人の日');
+  else if (y >= 1949) addBase(1, 15, '成人の日');
+
+  // 2月
+  if (y >= 1967) addBase(2, 11, '建国記念の日');
+  if (y >= 2020) addBase(2, 23, '天皇誕生日');
+
+  // 3月
+  if (y >= 1949) addBase(3, getVernalEquinoxDay(y), '春分の日');
+
+  // 4月
+  if (y >= 2007) addBase(4, 29, '昭和の日');
+  else if (y >= 1989) addBase(4, 29, 'みどりの日');
+  else if (y >= 1949) addBase(4, 29, '天皇誕生日');
+
+  // 5月
+  if (y === 2019) addBase(5, 1, '天皇の即位の日');
+  if (y >= 1949) addBase(5, 3, '憲法記念日');
+  if (y >= 2007) addBase(5, 4, 'みどりの日');
+  if (y >= 1949) addBase(5, 5, 'こどもの日');
+
+  // 7月
+  if (y === 2020) {
+    addBase(7, 23, '海の日');
+    addBase(7, 24, 'スポーツの日');
+  } else if (y === 2021) {
+    addBase(7, 22, '海の日');
+    addBase(7, 23, 'スポーツの日');
+  } else if (y >= 2003) {
+    addBase(7, getNthWeekdayOfMonth(y, 7, 1, 3), '海の日');
+  } else if (y >= 1996) {
+    addBase(7, 20, '海の日');
+  }
+
+  // 8月
+  if (y === 2020) addBase(8, 10, '山の日');
+  else if (y === 2021) addBase(8, 8, '山の日');
+  else if (y >= 2016) addBase(8, 11, '山の日');
+
+  // 9月
+  if (y >= 2003) addBase(9, getNthWeekdayOfMonth(y, 9, 1, 3), '敬老の日');
+  else if (y >= 1966) addBase(9, 15, '敬老の日');
+  addBase(9, getAutumnalEquinoxDay(y), '秋分の日');
+
+  // 10月
+  if (y !== 2020 && y !== 2021) {
+    if (y >= 2020) addBase(10, getNthWeekdayOfMonth(y, 10, 1, 2), 'スポーツの日');
+    else if (y >= 2000) addBase(10, getNthWeekdayOfMonth(y, 10, 1, 2), '体育の日');
+    else if (y >= 1966) addBase(10, 10, '体育の日');
+  }
+  if (y === 2019) addBase(10, 22, '即位礼正殿の儀');
+
+  // 11月
+  addBase(11, 3, '文化の日');
+  addBase(11, 23, '勤労感謝の日');
+
+  // 12月
+  if (y >= 1989 && y <= 2018) addBase(12, 23, '天皇誕生日');
+
+  // 慶弔の特例祝日
+  if (y === 1959) addBase(4, 10, '皇太子明仁親王の結婚の儀');
+  if (y === 1989) addBase(2, 24, '昭和天皇の大喪の礼');
+  if (y === 1990) addBase(11, 12, '即位礼正殿の儀');
+  if (y === 1993) addBase(6, 9, '皇太子徳仁親王の結婚の儀');
+
+  const holidays = new Map(baseHolidays);
+
+  // 国民の休日（1986年〜：前後両日が「国民の祝日」である非祝日・非日曜）
+  if (y >= 1986) {
+    for (const dateStr of baseHolidays.keys()) {
+      const p = parseDateString(dateStr);
+      if (!p) continue;
+      const next1 = new Date(p.year, p.month - 1, p.day + 1);
+      const next2 = new Date(p.year, p.month - 1, p.day + 2);
+      if (next2.getFullYear() !== y) continue;
+      const next1Str = formatDateString(y, next1.getMonth() + 1, next1.getDate());
+      const next2Str = formatDateString(y, next2.getMonth() + 1, next2.getDate());
+      if (
+        next1.getDay() !== 0 &&
+        !baseHolidays.has(next1Str) &&
+        baseHolidays.has(next2Str)
+      ) {
+        holidays.set(next1Str, '国民の休日');
+      }
+    }
+  }
+
+  // 振替休日（1973年4月12日〜：日曜の「国民の祝日」に対し、以降の最初の非祝日）
+  if (y >= 1973) {
+    for (const dateStr of baseHolidays.keys()) {
+      const p = parseDateString(dateStr);
+      if (!p) continue;
+      if (y === 1973 && (p.month < 4 || (p.month === 4 && p.day < 12))) continue;
+      const d = new Date(p.year, p.month - 1, p.day);
+      if (d.getDay() !== 0) continue;
+
+      if (y >= 2007) {
+        const sub = new Date(p.year, p.month - 1, p.day + 1);
+        while (sub.getFullYear() === y) {
+          const subStr = formatDateString(y, sub.getMonth() + 1, sub.getDate());
+          if (!baseHolidays.has(subStr)) {
+            holidays.set(subStr, '振替休日');
+            break;
+          }
+          sub.setDate(sub.getDate() + 1);
+        }
+      } else {
+        const sub = new Date(p.year, p.month - 1, p.day + 1);
+        if (sub.getFullYear() === y) {
+          const subStr = formatDateString(y, sub.getMonth() + 1, sub.getDate());
+          if (!baseHolidays.has(subStr)) {
+            holidays.set(subStr, '振替休日');
+          }
+        }
+      }
+    }
+  }
+
+  japaneseHolidayCache.set(y, holidays);
+  return holidays;
+}
+
 /**
  * 固定費の計上日ラベル（31日は「毎月末日」、それ以外は「毎月○日」）
  */

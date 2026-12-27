@@ -77,7 +77,7 @@ export function restoreReturnSheet(returnSheet) {
   state.sheet = returnSheet;
   dom.sheetPanel.classList.toggle(
     'sheet-panel--add',
-    Boolean(returnSheet.mode === 'transaction' && !returnSheet.isEdit)
+    returnSheet.mode === 'transaction'
   );
   if (returnSheet.mode === 'transaction') {
     renderTransactionSheetContent();
@@ -164,6 +164,10 @@ function renderCategorySheetContent() {
   const selectedIconLabel = ICON_MAP.get(form.iconId)?.label || 'その他';
 
   const hasReturnSheet = Boolean(state.sheet?.returnSheet);
+  const returnBackLabel =
+    state.sheet?.returnSheet?.mode === 'transaction' && state.sheet.returnSheet.isEdit
+      ? '編集に戻る'
+      : '入力に戻る';
 
   dom.sheetContent.innerHTML = `
     <div class="sheet-header">
@@ -171,7 +175,7 @@ function renderCategorySheetContent() {
         hasReturnSheet
           ? `<button type="button" class="pane-back-btn" id="cat-sheet-back-btn">
               ${renderUiIcon('chevronLeft', 'pane-back-btn__svg')}
-              <span>入力に戻る</span>
+              <span>${returnBackLabel}</span>
             </button>`
           : ''
       }

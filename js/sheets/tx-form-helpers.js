@@ -679,7 +679,7 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
         <p id="tx-memo-error-${key}" class="field-error">${escapeHtml(memoValidation.error)}</p>
       </div>
       ${
-        key === 'manual' || key === 'history'
+        key === 'manual' || key === 'history' || key === 'edit'
           ? `
             <button
               type="button"
@@ -690,7 +690,7 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
               <span class="template-toggle-row__icon">
                 ${renderUiIcon('bookmarkPlus', 'template-toggle-row__svg')}
               </span>
-              <span class="template-toggle-row__label">今回の入力を定型にも追加</span>
+              <span class="template-toggle-row__label">${key === 'edit' ? 'この内容を定型にも追加' : '今回の入力を定型にも追加'}</span>
               <span class="template-toggle-row__state">${draft.saveAsTemplate ? 'ON' : 'OFF'}</span>
             </button>
           `
@@ -700,7 +700,13 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
   `;
 }
 
-export function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
+export function bindInlineTxEditor(
+  paneEl,
+  draft,
+  key,
+  onTypeChange,
+  { onChange = syncAddSheetSaveButtonState, onFooterSync = syncAddSheetFooter } = {}
+) {
   paneEl.querySelectorAll(`[data-editor-type^="${key}:"]`).forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextType = btn.getAttribute('data-editor-type').split(':')[1];
@@ -722,7 +728,7 @@ export function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
     setCalcOpen: (open) => {
       draft.calcOpen = open;
     },
-    onChange: () => syncAddSheetSaveButtonState(),
+    onChange: () => onChange(),
   });
 
   bindCategoryPickerSection(paneEl, {
@@ -733,7 +739,7 @@ export function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
     getSelectedId: () => draft.categoryId,
     onSelectId: (nextCatId) => {
       draft.categoryId = nextCatId;
-      syncAddSheetSaveButtonState();
+      onChange();
     },
     onRerender: () => onTypeChange(),
   });
@@ -752,7 +758,7 @@ export function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
       nameCount.textContent = `${draft.name.length}/${MAX_TRANSACTION_NAME_LENGTH}`;
       const nv = validateTransactionName(draft.name);
       nameErrEl.textContent = nv.error;
-      syncAddSheetSaveButtonState();
+      onChange();
     });
   }
 
@@ -762,7 +768,7 @@ export function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
       memoCount.textContent = `${draft.memo.length}/${MAX_MEMO_LENGTH}`;
       const mv = validateMemo(draft.memo);
       memoErrEl.textContent = mv.error;
-      syncAddSheetSaveButtonState();
+      onChange();
     });
   }
 
@@ -773,7 +779,7 @@ export function bindInlineTxEditor(paneEl, draft, key, onTypeChange) {
       saveTplBtn.setAttribute('aria-pressed', String(draft.saveAsTemplate));
       const stateEl = saveTplBtn.querySelector('.template-toggle-row__state');
       if (stateEl) stateEl.textContent = draft.saveAsTemplate ? 'ON' : 'OFF';
-      syncAddSheetFooter();
+      onFooterSync();
     });
   }
 }

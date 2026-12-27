@@ -5,13 +5,23 @@
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-export const APP_VERSION = '2.6.0';
+export const APP_VERSION = '2.6.1';
 
 export const CHANGELOG_ENTRIES = [
   {
-    version: '2.6.0',
+    version: '2.6.1',
     date: '2026-12-28',
     tag: '最新',
+    title: '誤った表示の修正',
+    items: [
+      '明細編集画面を入力画面と統一',
+      'カレンダーに祝日を表記',
+    ],
+  },
+  {
+    version: '2.6.0',
+    date: '2026-12-28',
+    tag: '',
     title: '絞り込み機能強化',
     items: [
       '月別画面の絞り込みをボタンから開くポップアップ形式へ刷新',

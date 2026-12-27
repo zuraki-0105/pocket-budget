@@ -13,6 +13,7 @@ import {
   formatMonthDateLabel,
   formatTransactionDisplayTitle,
   getDaysInMonth,
+  getJapaneseHolidaysForYear,
   getNextYearMonth,
   getPrevYearMonth,
   getTodayParts,
@@ -250,6 +251,7 @@ export function renderMonthView(route) {
     const firstDow = new Date(year, month - 1, 1).getDay();
     const daysInMonth = getDaysInMonth(year, month);
     const trailingEmpty = (7 - ((firstDow + daysInMonth) % 7)) % 7;
+    const holidayMap = getJapaneseHolidaysForYear(year);
 
     const cells = [];
     for (let i = 0; i < firstDow; i += 1) {
@@ -259,12 +261,15 @@ export function renderMonthView(route) {
       const dateStr = formatDateString(year, month, day);
       const dow = (firstDow + day - 1) % 7;
       const ds = daySummaryMap.get(dateStr);
+      const holidayName = holidayMap.get(dateStr) || '';
       const isTodayCell = dateStr === today.dateStr;
       const isSelectedCell = state.monthSelectedDate === dateStr;
       const dowClass = dow === 0 ? 'is-sun' : dow === 6 ? 'is-sat' : '';
+      const holidayClass = holidayName ? 'is-holiday' : '';
       const incText = ds && ds.income > 0 ? formatCalendarCompactAmount(ds.income) : '';
       const expText = ds && ds.expense > 0 ? formatCalendarCompactAmount(ds.expense) : '';
       const ariaParts = [`${month}月${day}日`];
+      if (holidayName) ariaParts.push(holidayName);
       if (ds && ds.income > 0) ariaParts.push(`収入${formatCurrency(ds.income)}`);
       if (ds && ds.expense > 0) ariaParts.push(`支出${formatCurrency(ds.expense)}`);
       if (!ds) ariaParts.push('記録なし');
@@ -272,10 +277,11 @@ export function renderMonthView(route) {
       cells.push(`
         <button
           type="button"
-          class="cal-cell ${dowClass} ${isTodayCell ? 'is-today' : ''} ${isSelectedCell ? 'is-selected' : ''} ${ds ? 'has-records' : ''}"
+          class="cal-cell ${dowClass} ${holidayClass} ${isTodayCell ? 'is-today' : ''} ${isSelectedCell ? 'is-selected' : ''} ${ds ? 'has-records' : ''}"
           data-cal-date="${escapeHtml(dateStr)}"
           aria-pressed="${isSelectedCell}"
           aria-label="${escapeHtml(ariaParts.join(' '))}"
+          ${holidayName ? `title="${escapeHtml(holidayName)}"` : ''}
         >
           <span class="cal-cell__day tabular-nums">${day}</span>
           ${
