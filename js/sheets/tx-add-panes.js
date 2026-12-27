@@ -39,10 +39,12 @@ import {
   bindAmountFieldWithCalc,
   bindCategoryPickerSection,
   bindInlineTxEditor,
+  bindTagPickerField,
   getDisplayCategoriesForPicker,
   renderAmountFieldWithCalcHtml,
   renderCategoryPickerSectionHtml,
   renderInlineTxEditorHtml,
+  renderTagPickerFieldHtml,
 } from './tx-form-helpers.js';
 import { bindTemplateSortControls, renderTemplateSortControlsHtml } from '../views/recurring.js';
 
@@ -151,6 +153,12 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             )}
             <p id="tpl-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
           </div>
+
+          ${renderTagPickerFieldHtml({
+            key: 'tplform',
+            flagged: tf.flagged,
+            fixedCost: tf.fixedCost,
+          })}
         </div>
       `;
 
@@ -224,6 +232,18 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
         const v = validateMemo(tf.memo);
         memoErrEl.textContent = v.error;
         syncAddSheetSaveButtonState();
+      });
+
+      bindTagPickerField(paneEl, {
+        key: 'tplform',
+        getFlagged: () => Boolean(tf.flagged),
+        setFlagged: (v) => {
+          tf.flagged = v;
+        },
+        getFixedCost: () => Boolean(tf.fixedCost),
+        setFixedCost: (v) => {
+          tf.fixedCost = v;
+        },
       });
     } else if (sheet.templateMode === 'pick' && sheet.templatePick) {
       const bannerHtml = `
@@ -312,7 +332,19 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                             ${renderCategoryIcon(iconId, 'cat-badge__svg')}
                           </span>
                           <span class="tx-row__body">
-                            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                            <span class="tx-row__title-row">
+                              <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                              ${
+                                tpl.flagged
+                                  ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
+                                  : ''
+                              }
+                              ${
+                                tpl.fixedCost
+                                  ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
+                                  : ''
+                              }
+                            </span>
                             ${
                               tpl.memo
                                 ? `<span class="tx-row__memo">${escapeHtml(tpl.memo)}</span>`
@@ -402,6 +434,8 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
           // タブは遷移せず、定型タブ内でそのまま編集可能な入力フォームへ切替
           const hasAmt = hasAmountValue(tpl.amount);
           sheet.templateMode = 'pick';
+          sheet.flagged = Boolean(tpl.flagged);
+          sheet.fixedCost = Boolean(tpl.fixedCost);
           sheet.templatePick = {
             sourceId: tpl.id,
             type: tpl.type,

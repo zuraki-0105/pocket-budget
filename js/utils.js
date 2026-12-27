@@ -144,6 +144,17 @@ export function isTransactionFixedCost(tx) {
 }
 
 /**
+ * 固定費ルールが固定費タグ付きかどうかを判定（旧データ互換：未設定時はデフォルト true）
+ * @param {object | null | undefined} rule
+ * @returns {boolean}
+ */
+export function isRecurringRuleFixedCost(rule) {
+  if (!rule) return false;
+  if (typeof rule.fixedCost === 'boolean') return rule.fixedCost;
+  return true;
+}
+
+/**
  * 前月を返す
  */
 export function getPrevYearMonth(year, month) {

@@ -155,6 +155,8 @@ export function openTemplateFormInSheet(existingTemplate = null) {
     categoryId: validCat,
     name: isEdit ? existingTemplate.name || '' : '',
     memo: isEdit ? existingTemplate.memo || '' : '',
+    flagged: isEdit ? Boolean(existingTemplate.flagged) : false,
+    fixedCost: isEdit ? Boolean(existingTemplate.fixedCost) : false,
   };
 
   setAddSheetTab('templates', { animate: true });
@@ -811,7 +813,7 @@ export async function handleSaveTemplate(tf) {
   );
   const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tf.type];
 
-  // 日付は保存しない（種別・金額・カテゴリ・名前・メモ・並び順）
+  // 日付は保存しない（種別・金額・カテゴリ・名前・メモ・タグ・並び順）
   const record = {
     id: tf.isEdit ? tf.id : generateId('tpl'),
     type: tf.type,
@@ -826,6 +828,12 @@ export async function handleSaveTemplate(tf) {
     createdAt: tf.isEdit && tf.createdAt ? tf.createdAt : now,
     updatedAt: now,
   };
+  if (tf.flagged) {
+    record.flagged = true;
+  }
+  if (tf.fixedCost) {
+    record.fixedCost = true;
+  }
   if (
     tf.isEdit &&
     tf.previousCategoryId !== undefined &&

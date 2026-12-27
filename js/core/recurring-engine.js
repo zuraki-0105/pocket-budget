@@ -9,6 +9,7 @@ import {
   getNextYearMonth,
   getPrevYearMonth,
   getTodayParts,
+  isRecurringRuleFixedCost,
   parseYearMonth,
   resolveRecurringDateInMonth,
 } from '../utils.js';
@@ -163,7 +164,7 @@ export async function processDueRecurringRules({
           rule.dayOfMonth
         );
         const txNow = now + newTxs.length;
-        newTxs.push({
+        const txRecord = {
           id: generateId('tx'),
           type: rule.type,
           amount: rule.amount,
@@ -173,12 +174,16 @@ export async function processDueRecurringRules({
           fiscalYear: getFiscalYear(parsed.year, parsed.month),
           name: (rule.name || '').trim(),
           memo: (rule.memo || '').trim(),
-          fixedCost: true,
+          fixedCost: isRecurringRuleFixedCost(rule),
           recurringId: rule.id,
           recurringYearMonth: ym,
           createdAt: txNow,
           updatedAt: txNow,
-        });
+        };
+        if (rule.flagged) {
+          txRecord.flagged = true;
+        }
+        newTxs.push(txRecord);
         if (shouldAdvanceLastGenerated && (!latestYm || ym > latestYm)) {
           latestYm = ym;
         }

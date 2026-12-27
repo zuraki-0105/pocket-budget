@@ -546,6 +546,12 @@ export function validateBackupJson(jsonText) {
       ) {
         return { ok: false, error: `${label}の表示順（order）が数値ではありません。` };
       }
+      if (tpl.flagged !== undefined && typeof tpl.flagged !== 'boolean') {
+        return { ok: false, error: `${label}のフラグが真偽値ではありません。` };
+      }
+      if (tpl.fixedCost !== undefined && typeof tpl.fixedCost !== 'boolean') {
+        return { ok: false, error: `${label}の固定費マークが真偽値ではありません。` };
+      }
 
       tplIdSet.add(cleanTplId);
       const cleanTpl = {
@@ -558,6 +564,12 @@ export function validateBackupJson(jsonText) {
         createdAt: tpl.createdAt,
         updatedAt: tpl.updatedAt,
       };
+      if (tpl.flagged === true) {
+        cleanTpl.flagged = true;
+      }
+      if (tpl.fixedCost === true) {
+        cleanTpl.fixedCost = true;
+      }
       if (tpl.order !== undefined) {
         cleanTpl.order = tpl.order;
       }
@@ -687,6 +699,12 @@ export function validateBackupJson(jsonText) {
       ) {
         return { ok: false, error: `${label}のpreviousCategoryIdが不正です。` };
       }
+      if (r.flagged !== undefined && typeof r.flagged !== 'boolean') {
+        return { ok: false, error: `${label}のフラグが真偽値ではありません。` };
+      }
+      if (r.fixedCost !== undefined && typeof r.fixedCost !== 'boolean') {
+        return { ok: false, error: `${label}の固定費マークが真偽値ではありません。` };
+      }
 
       recIdSet.add(cleanRecId);
       const cleanRec = {
@@ -703,6 +721,12 @@ export function validateBackupJson(jsonText) {
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       };
+      if (r.flagged === true) {
+        cleanRec.flagged = true;
+      }
+      if (typeof r.fixedCost === 'boolean') {
+        cleanRec.fixedCost = r.fixedCost;
+      }
       if (r.previousCategoryId !== undefined) {
         cleanRec.previousCategoryId = r.previousCategoryId;
       }

@@ -354,6 +354,8 @@ export async function handleSaveTransaction(form) {
         categoryId,
         name: nv.value,
         memo: mv.value,
+        ...(form.flagged ? { flagged: true } : {}),
+        ...(form.fixedCost ? { fixedCost: true } : {}),
         order: getNextTemplateTopOrder(),
         createdAt: now,
         updatedAt: now,

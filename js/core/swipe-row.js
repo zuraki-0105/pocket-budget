@@ -13,7 +13,7 @@ import {
   setTransactionFlagged,
   setTransactionHistoryDeleted,
 } from '../db.js';
-import { generateId } from '../utils.js';
+import { generateId, isTransactionFixedCost } from '../utils.js';
 import { UNDO_TOAST_DURATION_MS } from './constants.js';
 import { SWIPE_EDGE_GUARD_PX, prefersReducedMotion, rubberBand } from './page-transition.js';
 import { renderCurrentRoute } from './router.js';
@@ -633,7 +633,7 @@ async function handleRegisterTemplateFromHistory(txId) {
   );
   const categoryId = validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tx.type];
   const now = Date.now();
-  // 日付は保存せず、種別・金額・カテゴリ・名前・メモを定型として登録
+  // 日付は保存せず、種別・金額・カテゴリ・名前・メモ・タグを定型として登録
   const template = {
     id: generateId('tpl'),
     type: tx.type,
@@ -641,6 +641,8 @@ async function handleRegisterTemplateFromHistory(txId) {
     categoryId,
     name: (tx.name || '').trim(),
     memo: (tx.memo || '').trim(),
+    ...(tx.flagged ? { flagged: true } : {}),
+    ...(isTransactionFixedCost(tx) ? { fixedCost: true } : {}),
     order: getNextTemplateTopOrder(),
     createdAt: now,
     updatedAt: now,

@@ -16,6 +16,7 @@ import {
   getNextYearMonth,
   getTodayParts,
   hasAmountValue,
+  isRecurringRuleFixedCost,
   resolveRecurringDateInMonth,
   validateAmount,
   validateMemo,
@@ -38,9 +39,11 @@ import { handleSaveTemplate } from './tx-add-sheet.js';
 import {
   bindAmountFieldWithCalc,
   bindCategoryPickerSection,
+  bindTagPickerField,
   getDisplayCategoriesForPicker,
   renderAmountFieldWithCalcHtml,
   renderCategoryPickerSectionHtml,
+  renderTagPickerFieldHtml,
 } from './tx-form-helpers.js';
 import {
   handleSwipeDeleteRecurringRule,
@@ -74,6 +77,8 @@ export function openTemplateSheet(existingTemplate = null) {
     categoryId: validCat,
     name: isEdit ? existingTemplate.name || '' : '',
     memo: isEdit ? existingTemplate.memo || '' : '',
+    flagged: isEdit ? Boolean(existingTemplate.flagged) : false,
+    fixedCost: isEdit ? Boolean(existingTemplate.fixedCost) : false,
   };
 
   state.sheet = { mode: 'template', form };
@@ -179,6 +184,12 @@ export function renderTemplateSheetContent() {
           )}
           <p id="tpl-sheet-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
         </div>
+
+        ${renderTagPickerFieldHtml({
+          key: 'tplsheet',
+          flagged: form.flagged,
+          fixedCost: form.fixedCost,
+        })}
       </div>
 
       <div class="sheet-footer">
@@ -263,6 +274,18 @@ export function renderTemplateSheetContent() {
     syncValidation();
   });
 
+  bindTagPickerField(dom.sheetContent, {
+    key: 'tplsheet',
+    getFlagged: () => Boolean(form.flagged),
+    setFlagged: (v) => {
+      form.flagged = v;
+    },
+    getFixedCost: () => Boolean(form.fixedCost),
+    setFixedCost: (v) => {
+      form.fixedCost = v;
+    },
+  });
+
   const deleteBtn = document.getElementById('tpl-sheet-delete-btn');
   if (deleteBtn) {
     deleteBtn.addEventListener('click', async () => {
@@ -309,6 +332,8 @@ export function openRecurringSheet(existingRule = null) {
     categoryId: validCat,
     name: isEdit ? existingRule.name || '' : '',
     memo: isEdit ? existingRule.memo || '' : '',
+    flagged: isEdit ? Boolean(existingRule.flagged) : false,
+    fixedCost: isEdit ? isRecurringRuleFixedCost(existingRule) : true,
     dayOfMonth: isEdit ? existingRule.dayOfMonth : Math.min(today.day, 28),
     enabled: isEdit ? Boolean(existingRule.enabled) : true,
     initialEnabled: isEdit ? Boolean(existingRule.enabled) : false,
@@ -433,6 +458,12 @@ export function renderRecurringSheetContent() {
           )}
           <p id="rec-memo-error" class="field-error">${escapeHtml(mv.error)}</p>
         </div>
+
+        ${renderTagPickerFieldHtml({
+          key: 'recurring',
+          flagged: form.flagged,
+          fixedCost: form.fixedCost,
+        })}
       </div>
 
       <label class="toggle-row" for="rec-enabled-checkbox">
@@ -534,6 +565,18 @@ export function renderRecurringSheetContent() {
     form.memo = memoInput.value;
     memoCount.textContent = `${form.memo.length}/${MAX_MEMO_LENGTH}`;
     syncRecValidation();
+  });
+
+  bindTagPickerField(dom.sheetContent, {
+    key: 'recurring',
+    getFlagged: () => Boolean(form.flagged),
+    setFlagged: (v) => {
+      form.flagged = v;
+    },
+    getFixedCost: () => Boolean(form.fixedCost),
+    setFixedCost: (v) => {
+      form.fixedCost = v;
+    },
   });
 
   document.getElementById('rec-enabled-checkbox').addEventListener('change', (e) => {
@@ -641,6 +684,7 @@ async function handleSaveRecurringRule(form) {
       categoryId,
       name: nv.value,
       memo: mv.value,
+      fixedCost: Boolean(form.fixedCost),
       dayOfMonth,
       enabled: Boolean(form.enabled),
       startYearMonth,
@@ -648,6 +692,9 @@ async function handleSaveRecurringRule(form) {
       createdAt: form.isEdit && form.createdAt ? form.createdAt : now,
       updatedAt: now,
     };
+    if (form.flagged) {
+      record.flagged = true;
+    }
     if (
       form.isEdit &&
       form.previousCategoryId !== undefined &&

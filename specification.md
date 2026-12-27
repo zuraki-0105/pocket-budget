@@ -244,6 +244,8 @@
 | `categoryId` | string | 必須 | `categories.id` への参照 |
 | `name` | string | 任意 | 定型明細の任意名（最大40文字、未入力時は `""`） |
 | `memo` | string | 任意 | 最大100文字（未入力時は `""`） |
+| `flagged` | boolean | 任意 | フラグタグ付き定型の場合 `true` |
+| `fixedCost` | boolean | 任意 | 固定費タグ付き定型の場合 `true` |
 | `order` | number | 任意 | 手動並び替え順（昇順整数、三本線長押しドラッグで更新） |
 | `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
 | `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
@@ -261,6 +263,8 @@
 | `categoryId` | string | 必須 | `categories.id` への参照 |
 | `name` | string | 任意 | 任意名（最大40文字、未入力時は `""`） |
 | `memo` | string | 任意 | 最大100文字（未入力時は `""`） |
+| `flagged` | boolean | 任意 | 自動生成する明細にフラグタグを付ける場合 `true` |
+| `fixedCost` | boolean | 任意 | 自動生成する明細に固定費タグを付けるか（新規作成デフォルト `true`、未設定時は `true` 扱い） |
 | `dayOfMonth` | number | 必須 | 毎月の計上日（`1`〜`31`、`31`は毎月末日へ自動調整） |
 | `enabled` | boolean | 必須 | 自動登録の有効／一時停止 |
 | `startYearMonth` | string | 必須 | 適用開始年月（`YYYY-MM`） |

@@ -783,3 +783,88 @@ export function bindInlineTxEditor(
     });
   }
 }
+
+/* --- 共通：定型・固定費フォーム用タグ選択（フラグ・固定費） --- */
+export function renderTagPickerFieldHtml({ key, flagged = false, fixedCost = false }) {
+  const isFlagged = Boolean(flagged);
+  const isFixed = Boolean(fixedCost);
+  return `
+    <div class="field-group" data-tag-picker="${escapeHtml(key)}">
+      <span class="field-label">タグ（任意）</span>
+      <div class="filter-option-grid">
+        <button
+          type="button"
+          class="filter-option-btn filter-option-btn--flag ${isFlagged ? 'is-selected' : ''}"
+          data-tag-toggle="flagged"
+          aria-pressed="${isFlagged}"
+        >
+          <span class="filter-option-btn__icon filter-option-btn__icon--flag" aria-hidden="true">
+            ${renderUiIcon(isFlagged ? 'flagFilled' : 'flag', 'filter-option-btn__svg')}
+          </span>
+          <span class="filter-option-btn__text">フラグ</span>
+          <span class="filter-option-btn__check" aria-hidden="true">
+            ${isFlagged ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
+          </span>
+        </button>
+        <button
+          type="button"
+          class="filter-option-btn filter-option-btn--fixed ${isFixed ? 'is-selected' : ''}"
+          data-tag-toggle="fixedCost"
+          aria-pressed="${isFixed}"
+        >
+          <span class="filter-option-btn__icon filter-option-btn__icon--fixed" aria-hidden="true">
+            ${renderUiIcon('repeat', 'filter-option-btn__svg')}
+          </span>
+          <span class="filter-option-btn__text">固定費</span>
+          <span class="filter-option-btn__check" aria-hidden="true">
+            ${isFixed ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
+          </span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function bindTagPickerField(
+  scopeEl,
+  { key, getFlagged, setFlagged, getFixedCost, setFixedCost }
+) {
+  const wrapEl = scopeEl.querySelector(`[data-tag-picker="${key}"]`);
+  if (!wrapEl) return;
+
+  const flagBtn = wrapEl.querySelector('[data-tag-toggle="flagged"]');
+  const fixedBtn = wrapEl.querySelector('[data-tag-toggle="fixedCost"]');
+
+  if (flagBtn) {
+    flagBtn.addEventListener('click', () => {
+      const next = !getFlagged();
+      setFlagged(next);
+      flagBtn.classList.toggle('is-selected', next);
+      flagBtn.setAttribute('aria-pressed', String(next));
+      const iconEl = flagBtn.querySelector('.filter-option-btn__icon--flag');
+      if (iconEl) {
+        iconEl.innerHTML = renderUiIcon(
+          next ? 'flagFilled' : 'flag',
+          'filter-option-btn__svg'
+        );
+      }
+      const checkEl = flagBtn.querySelector('.filter-option-btn__check');
+      if (checkEl) {
+        checkEl.innerHTML = next ? renderUiIcon('check', 'filter-option-btn__check-svg') : '';
+      }
+    });
+  }
+
+  if (fixedBtn) {
+    fixedBtn.addEventListener('click', () => {
+      const next = !getFixedCost();
+      setFixedCost(next);
+      fixedBtn.classList.toggle('is-selected', next);
+      fixedBtn.setAttribute('aria-pressed', String(next));
+      const checkEl = fixedBtn.querySelector('.filter-option-btn__check');
+      if (checkEl) {
+        checkEl.innerHTML = next ? renderUiIcon('check', 'filter-option-btn__check-svg') : '';
+      }
+    });
+  }
+}

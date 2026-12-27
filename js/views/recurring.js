@@ -19,6 +19,7 @@ import {
   getTodayParts,
   hasAmountValue,
   hexToRgba,
+  isRecurringRuleFixedCost,
   parseYearMonth,
   resolveRecurringDateInMonth,
 } from '../utils.js';
@@ -300,7 +301,19 @@ export function renderRecurringView() {
                           ${renderCategoryIcon(iconId, 'cat-badge__svg')}
                         </span>
                         <span class="tx-row__body">
-                          <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                          <span class="tx-row__title-row">
+                            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                            ${
+                              tpl.flagged
+                                ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
+                                : ''
+                            }
+                            ${
+                              tpl.fixedCost
+                                ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
+                                : ''
+                            }
+                          </span>
                           ${
                             tpl.memo
                               ? `<span class="tx-row__memo">${escapeHtml(tpl.memo)}</span>`
@@ -477,6 +490,16 @@ export function renderRecurringView() {
                       <span class="rec-row__body">
                         <span class="rec-row__title-row">
                           <span class="rec-row__title">${escapeHtml(displayTitle)}</span>
+                          ${
+                            rule.flagged
+                              ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
+                              : ''
+                          }
+                          ${
+                            isRecurringRuleFixedCost(rule)
+                              ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
+                              : ''
+                          }
                         </span>
                         <span class="rec-row__meta">
                           <span class="rec-day-pill">${escapeHtml(dayLabel)}</span>
