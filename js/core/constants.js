@@ -5,13 +5,24 @@
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-export const APP_VERSION = '2.5.2';
+export const APP_VERSION = '2.6.0';
 
 export const CHANGELOG_ENTRIES = [
   {
-    version: '2.5.2',
+    version: '2.6.0',
     date: '2026-12-28',
     tag: '最新',
+    title: '絞り込み機能強化',
+    items: [
+      '月別画面の絞り込みをボタンから開くポップアップ形式へ刷新',
+      '収支およびフラグをそれぞれ個別に選択可能に',
+      'カテゴリを複数選択して絞り込み可能に',
+    ],
+  },
+  {
+    version: '2.5.2',
+    date: '2026-12-28',
+    tag: '',
     title: '一部機能の最適化',
     items: [
       '固定費タグの追加',

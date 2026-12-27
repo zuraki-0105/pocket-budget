@@ -51,6 +51,9 @@ export function openBottomSheet() {
     sheetPreviousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
+  const isPopup = state.sheet?.mode === 'monthFilter';
+  dom.sheetOverlay.classList.toggle('sheet-overlay--popup', isPopup);
+  dom.sheetPanel.classList.toggle('sheet-panel--popup', isPopup);
   dom.sheetPanel.classList.toggle(
     'sheet-panel--add',
     Boolean(state.sheet?.mode === 'transaction' && !state.sheet.isEdit)
@@ -102,7 +105,16 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
   ) {
     document.activeElement.blur();
   }
+  const onSheetClose =
+    typeof state.sheet?.onClose === 'function' ? state.sheet.onClose : null;
   state.sheet = null;
+  if (onSheetClose && !immediate) {
+    try {
+      onSheetClose();
+    } catch {
+      /* ignore */
+    }
+  }
   if (!immediate && dom.sheetPanel.classList.contains('is-settled')) {
     dom.sheetPanel.classList.remove('is-settled');
     void dom.sheetPanel.offsetWidth;
@@ -126,12 +138,24 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
   const finalizeClose = () => {
     state.sheetCloseTimer = null;
     if (!dom.sheetOverlay.classList.contains('is-open') && !state.sheet) {
-      dom.sheetPanel.classList.remove('sheet-panel--add', 'is-animating', 'is-settled');
+      dom.sheetOverlay.classList.remove('sheet-overlay--popup');
+      dom.sheetPanel.classList.remove(
+        'sheet-panel--add',
+        'sheet-panel--popup',
+        'is-animating',
+        'is-settled'
+      );
       dom.sheetOverlay.hidden = true;
       dom.sheetContent.innerHTML = '';
       syncModalInertState();
-      if (prevFocus && prevFocus.isConnected && !prevFocus.closest('[inert]')) {
-        focusWithoutScroll(prevFocus);
+      const focusTarget =
+        prevFocus && prevFocus.isConnected
+          ? prevFocus
+          : prevFocus?.id
+            ? document.getElementById(prevFocus.id)
+            : null;
+      if (focusTarget && !focusTarget.closest('[inert]')) {
+        focusWithoutScroll(focusTarget);
       }
     }
   };
@@ -148,7 +172,7 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
 /* --- 旧世代 iOS でのキーボード表示中・保存ボタン 1 回目タップ空振り防止 --- */
 export function setupReliableSheetSaveTap() {
   const SAVE_BTN_SELECTOR =
-    '#tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn';
+    '#tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn, #filter-popup-done-btn';
   const MAX_TAP_MOVE_PX = 16;
 
   let activeTap = null;
@@ -288,6 +312,7 @@ export function setupBottomSheetGestures() {
     'touchstart',
     (e) => {
       if (categoryReorderState.dragging) return;
+      if (state.sheet?.mode === 'monthFilter') return;
       if (e.touches.length !== 1) return;
       const fromHandle = Boolean(e.target.closest('#sheet-handle-area'));
       // テキスト入力・カラーピッカー・スワイプ行アクション・並び替えハンドル・下部保存バー操作中の誤爆を防止

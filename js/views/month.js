@@ -26,13 +26,17 @@ import { navigateTo } from '../core/router.js';
 import {
   aggregateByCategory,
   dom,
-  getCategoriesByType,
   getCategoryMap,
   state,
   summarizeTransactions,
 } from '../core/state.js';
 import { closeOpenSwipeRow } from '../core/swipe-row.js';
 import { openTransactionSheet } from '../sheets/tx-add-sheet.js';
+import {
+  getActiveMonthFilterCount,
+  openMonthFilterSheet,
+  sanitizeMonthFilterState,
+} from '../sheets/tx-filter-sheet.js';
 
 export function renderMonthView(route) {
   const { year, month, yearMonth, fiscalYear } = route;
@@ -82,44 +86,8 @@ export function renderMonthView(route) {
   const agg = aggregateByCategory(monthTxs, chartType);
   const catMap = getCategoryMap();
 
-  // フィルター状態の整合性補正（存在しないカテゴリや種別不整合をリセット）
-  if (state.monthFilterCategoryId !== 'all') {
-    const selectedFilterCat = catMap.get(state.monthFilterCategoryId);
-    if (
-      !selectedFilterCat ||
-      (state.monthFilterType !== 'all' &&
-        selectedFilterCat.type !== state.monthFilterType)
-    ) {
-      state.monthFilterCategoryId = 'all';
-    }
-  }
-
-  // カテゴリフィルター選択肢（種別フィルターに応じて絞り込み・お気に入りを★付き優先表示）
-  const buildFilterCatOptionsHtml = () => {
-    const opts = ['<option value="all">全カテゴリ</option>'];
-    const orderFilterCats = (cats) =>
-      state.favCatPinTop
-        ? [...cats.filter((c) => c.favorite), ...cats.filter((c) => !c.favorite)]
-        : cats;
-    const expCats = orderFilterCats(getCategoriesByType('expense'));
-    const incCats = orderFilterCats(getCategoriesByType('income'));
-    const renderOpt = (c) =>
-      `<option value="${escapeHtml(c.id)}" ${state.monthFilterCategoryId === c.id ? 'selected' : ''}>${c.favorite ? '★ ' : ''}${escapeHtml(c.name)}</option>`;
-    if (state.monthFilterType === 'expense') {
-      opts.push(...expCats.map(renderOpt));
-    } else if (state.monthFilterType === 'income') {
-      opts.push(...incCats.map(renderOpt));
-    } else {
-      if (expCats.length) {
-        opts.push(`<optgroup label="支出">${expCats.map(renderOpt).join('')}</optgroup>`);
-      }
-      if (incCats.length) {
-        opts.push(`<optgroup label="収入">${incCats.map(renderOpt).join('')}</optgroup>`);
-      }
-    }
-    return opts.join('');
-  };
-  const filterCatOptionsHtml = buildFilterCatOptionsHtml();
+  // フィルター状態の整合性補正（削除済みカテゴリ・種別不整合を除外）
+  sanitizeMonthFilterState();
 
   const categoryBreakdownHtml = agg.items.length
     ? `
@@ -382,9 +350,7 @@ export function renderMonthView(route) {
         ? '金額：支出から順（降順）'
         : '金額：収入から順（昇順）';
 
-  const computeMonthTxListParts = () => {
-    const curSortBy = state.monthSortBy;
-    const curSortDir = state.monthSortDir;
+  const getFilteredMonthTxs = () => {
     const isAllScope = state.monthSearchScope === 'all';
     const activeCalDate =
       activeMonthTab === 'calendar' && !isAllScope ? state.monthSelectedDate : null;
@@ -394,29 +360,28 @@ export function renderMonthView(route) {
       ? rawQuery.toLowerCase().split(/[\s\u3000]+/).filter(Boolean)
       : [];
 
+    const selectedCatIdSet =
+      state.monthFilterCategoryIds.length > 0
+        ? new Set(state.monthFilterCategoryIds)
+        : null;
+
     const filteredTxs = sourceTxs.filter((tx) => {
       if (activeCalDate && tx.date !== activeCalDate) {
         return false;
       }
-      if (state.monthFilterType !== 'all' && tx.type !== state.monthFilterType) {
-        return false;
-      }
-      if (state.monthFilterFlag === 'flagged' && !tx.flagged) {
-        return false;
-      }
-      if (state.monthFilterFlag === 'unflagged' && tx.flagged) {
-        return false;
-      }
-      if (state.monthFilterFlag === 'fixed' && !isTransactionFixedCost(tx)) {
-        return false;
-      }
-      if (state.monthFilterFlag === 'nonfixed' && isTransactionFixedCost(tx)) {
-        return false;
-      }
       if (
-        state.monthFilterCategoryId !== 'all' &&
-        tx.categoryId !== state.monthFilterCategoryId
+        state.monthFilterTypes.length > 0 &&
+        !state.monthFilterTypes.includes(tx.type)
       ) {
+        return false;
+      }
+      if (state.monthFilterFlagged && !tx.flagged) {
+        return false;
+      }
+      if (state.monthFilterFixedCost && !isTransactionFixedCost(tx)) {
+        return false;
+      }
+      if (selectedCatIdSet && !selectedCatIdSet.has(tx.categoryId)) {
         return false;
       }
       if (!matchesSearch(tx, searchTerms)) {
@@ -424,6 +389,28 @@ export function renderMonthView(route) {
       }
       return true;
     });
+
+    return {
+      isAllScope,
+      activeCalDate,
+      sourceTxs,
+      rawQuery,
+      searchTerms,
+      filteredTxs,
+    };
+  };
+
+  const computeMonthTxListParts = () => {
+    const curSortBy = state.monthSortBy;
+    const curSortDir = state.monthSortDir;
+    const {
+      isAllScope,
+      activeCalDate,
+      sourceTxs,
+      rawQuery,
+      searchTerms,
+      filteredTxs,
+    } = getFilteredMonthTxs();
 
     const sortedTxs = [...filteredTxs].sort((a, b) => {
       if (curSortBy === 'amount') {
@@ -451,9 +438,10 @@ export function renderMonthView(route) {
     });
 
     const hasOtherFilter =
-      state.monthFilterType !== 'all' ||
-      state.monthFilterFlag !== 'all' ||
-      state.monthFilterCategoryId !== 'all' ||
+      state.monthFilterTypes.length > 0 ||
+      state.monthFilterFlagged ||
+      state.monthFilterFixedCost ||
+      state.monthFilterCategoryIds.length > 0 ||
       searchTerms.length > 0 ||
       isAllScope;
 
@@ -587,10 +575,94 @@ export function renderMonthView(route) {
 
     return {
       hasActiveFilter,
+      matchCount: sortedTxs.length,
       countText,
       headingText,
       bodyHtml: `${summaryBarHtml}${txListHtml}${loadMoreHtml}`,
     };
+  };
+
+  const renderFilterBarInnerHtml = (hasAnyFilter) => {
+    const popupCount = getActiveMonthFilterCount();
+    const activeChips = [];
+
+    if (state.monthFilterTypes.includes('expense')) {
+      activeChips.push(`
+        <button type="button" class="tx-active-chip tx-active-chip--expense" data-remove-filter="type:expense" aria-label="支出の絞り込みを解除">
+          <span>支出</span>
+          ${renderUiIcon('close', 'tx-active-chip__close')}
+        </button>
+      `);
+    }
+    if (state.monthFilterTypes.includes('income')) {
+      activeChips.push(`
+        <button type="button" class="tx-active-chip tx-active-chip--income" data-remove-filter="type:income" aria-label="収入の絞り込みを解除">
+          <span>収入</span>
+          ${renderUiIcon('close', 'tx-active-chip__close')}
+        </button>
+      `);
+    }
+    if (state.monthFilterFlagged) {
+      activeChips.push(`
+        <button type="button" class="tx-active-chip tx-active-chip--flag" data-remove-filter="attr:flagged" aria-label="フラグの絞り込みを解除">
+          ${renderUiIcon('flagFilled', 'tx-active-chip__icon')}
+          <span>フラグ</span>
+          ${renderUiIcon('close', 'tx-active-chip__close')}
+        </button>
+      `);
+    }
+    if (state.monthFilterFixedCost) {
+      activeChips.push(`
+        <button type="button" class="tx-active-chip tx-active-chip--fixed" data-remove-filter="attr:fixedCost" aria-label="固定費の絞り込みを解除">
+          ${renderUiIcon('repeat', 'tx-active-chip__icon')}
+          <span>固定費</span>
+          ${renderUiIcon('close', 'tx-active-chip__close')}
+        </button>
+      `);
+    }
+    for (const catId of state.monthFilterCategoryIds) {
+      const cat = catMap.get(catId);
+      if (!cat) continue;
+      activeChips.push(`
+        <button
+          type="button"
+          class="tx-active-chip tx-active-chip--cat"
+          data-remove-filter="cat:${escapeHtml(cat.id)}"
+          aria-label="${escapeHtml(cat.name)}の絞り込みを解除"
+        >
+          <span
+            class="tx-active-chip__cat-icon"
+            style="background:${hexToRgba(cat.color, 0.16)}; color:${escapeHtml(cat.color)}"
+          >${renderCategoryIcon(cat.iconId, 'tx-active-chip__cat-svg')}</span>
+          <span>${escapeHtml(cat.name)}</span>
+          ${renderUiIcon('close', 'tx-active-chip__close')}
+        </button>
+      `);
+    }
+
+    return `
+      <button
+        type="button"
+        class="tx-filter-trigger ${popupCount > 0 ? 'is-active' : ''}"
+        id="tx-filter-open-btn"
+        aria-haspopup="dialog"
+      >
+        ${renderUiIcon('filter', 'tx-filter-trigger__svg')}
+        <span>絞り込み</span>
+        ${
+          popupCount > 0
+            ? `<span class="tx-filter-trigger__badge tabular-nums">${popupCount}</span>`
+            : ''
+        }
+      </button>
+      ${activeChips.join('')}
+      <button
+        type="button"
+        class="tx-filter-reset-btn"
+        id="tx-filter-reset-btn"
+        ${hasAnyFilter ? '' : 'hidden'}
+      >解除</button>
+    `;
   };
 
   const sortBy = state.monthSortBy;
@@ -744,49 +816,8 @@ export function renderMonthView(route) {
           </div>
         </div>
 
-        <div class="tx-filter-bar" aria-label="明細フィルター">
-          <label class="tx-filter-pill ${state.monthFilterType !== 'all' ? 'is-active' : ''}">
-            <span class="sr-only">収入・支出フィルター</span>
-            <select id="tx-filter-type" class="tx-filter-pill__select" aria-label="収入・支出フィルター">
-              <option value="all" ${state.monthFilterType === 'all' ? 'selected' : ''}>収支: すべて</option>
-              <option value="expense" ${state.monthFilterType === 'expense' ? 'selected' : ''}>支出のみ</option>
-              <option value="income" ${state.monthFilterType === 'income' ? 'selected' : ''}>収入のみ</option>
-            </select>
-          </label>
-
-          <label class="tx-filter-pill tx-filter-pill--flag ${state.monthFilterFlag !== 'all' ? 'is-active' : ''} ${state.monthFilterFlag === 'fixed' || state.monthFilterFlag === 'nonfixed' ? 'is-fixed' : ''}">
-            <span class="tx-filter-pill__icon" aria-hidden="true">
-              ${renderUiIcon(
-                state.monthFilterFlag === 'fixed' || state.monthFilterFlag === 'nonfixed'
-                  ? 'repeat'
-                  : state.monthFilterFlag === 'flagged'
-                    ? 'flagFilled'
-                    : 'flag',
-                'tx-filter-pill__svg'
-              )}
-            </span>
-            <select id="tx-filter-flag" class="tx-filter-pill__select" aria-label="フラグ・固定費フィルター">
-              <option value="all" ${state.monthFilterFlag === 'all' ? 'selected' : ''}>フラグ: すべて</option>
-              <option value="flagged" ${state.monthFilterFlag === 'flagged' ? 'selected' : ''}>フラグあり</option>
-              <option value="unflagged" ${state.monthFilterFlag === 'unflagged' ? 'selected' : ''}>フラグなし</option>
-              <option value="fixed" ${state.monthFilterFlag === 'fixed' ? 'selected' : ''}>固定費のみ</option>
-              <option value="nonfixed" ${state.monthFilterFlag === 'nonfixed' ? 'selected' : ''}>固定費以外</option>
-            </select>
-          </label>
-
-          <label class="tx-filter-pill tx-filter-pill--cat ${state.monthFilterCategoryId !== 'all' ? 'is-active' : ''}">
-            <span class="sr-only">カテゴリフィルター</span>
-            <select id="tx-filter-category" class="tx-filter-pill__select" aria-label="カテゴリフィルター">
-              ${filterCatOptionsHtml}
-            </select>
-          </label>
-
-          <button
-            type="button"
-            class="tx-filter-reset-btn"
-            id="tx-filter-reset-btn"
-            ${initialParts.hasActiveFilter ? '' : 'hidden'}
-          >解除</button>
+        <div class="tx-filter-bar" id="tx-filter-bar" aria-label="明細フィルター">
+          ${renderFilterBarInnerHtml(initialParts.hasActiveFilter)}
         </div>
 
         <div id="month-tx-list-slot" class="tx-list-slot">
@@ -833,14 +864,13 @@ export function renderMonthView(route) {
   }
 
   const searchInputEl = document.getElementById('tx-search-input');
-  const filterTypeEl = document.getElementById('tx-filter-type');
-  const filterFlagEl = document.getElementById('tx-filter-flag');
-  const filterCategoryEl = document.getElementById('tx-filter-category');
+  const filterBarEl = document.getElementById('tx-filter-bar');
   const sortDirBtnEl = document.getElementById('month-sort-dir-btn');
   const listSlotEl = document.getElementById('month-tx-list-slot');
   let searchDebounceTimer = null;
 
   const syncMonthFilterAndSortUi = () => {
+    sanitizeMonthFilterState();
     dom.main.querySelectorAll('[data-tx-sort]').forEach((el) => {
       const active = el.getAttribute('data-tx-sort') === state.monthSortBy;
       el.classList.toggle('is-active', active);
@@ -865,40 +895,16 @@ export function renderMonthView(route) {
       const clearBtn = dom.main.querySelector('[data-clear-input="tx-search-input"]');
       if (clearBtn) clearBtn.hidden = !state.monthSearchQuery;
     }
-    if (filterTypeEl) {
-      filterTypeEl.value = state.monthFilterType;
-      filterTypeEl.closest('.tx-filter-pill')?.classList.toggle(
-        'is-active',
-        state.monthFilterType !== 'all'
-      );
-    }
-    if (filterFlagEl) {
-      filterFlagEl.value = state.monthFilterFlag;
-      const flagPill = filterFlagEl.closest('.tx-filter-pill');
-      if (flagPill) {
-        const isFixedMode =
-          state.monthFilterFlag === 'fixed' || state.monthFilterFlag === 'nonfixed';
-        flagPill.classList.toggle('is-active', state.monthFilterFlag !== 'all');
-        flagPill.classList.toggle('is-fixed', isFixedMode);
-        const flagIcon = flagPill.querySelector('.tx-filter-pill__icon');
-        if (flagIcon) {
-          flagIcon.innerHTML = renderUiIcon(
-            isFixedMode
-              ? 'repeat'
-              : state.monthFilterFlag === 'flagged'
-                ? 'flagFilled'
-                : 'flag',
-            'tx-filter-pill__svg'
-          );
-        }
-      }
-    }
-    if (filterCategoryEl) {
-      filterCategoryEl.value = state.monthFilterCategoryId;
-      filterCategoryEl.closest('.tx-filter-pill')?.classList.toggle(
-        'is-active',
-        state.monthFilterCategoryId !== 'all'
-      );
+    if (filterBarEl) {
+      const isAllScope = state.monthSearchScope === 'all';
+      const activeCalDate =
+        activeMonthTab === 'calendar' && !isAllScope ? state.monthSelectedDate : null;
+      const hasAnyFilter =
+        getActiveMonthFilterCount() > 0 ||
+        Boolean((state.monthSearchQuery || '').trim()) ||
+        isAllScope ||
+        Boolean(activeCalDate);
+      filterBarEl.innerHTML = renderFilterBarInnerHtml(hasAnyFilter);
     }
   };
 
@@ -907,16 +913,14 @@ export function renderMonthView(route) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
     }
-    state.monthFilterType = 'all';
-    state.monthFilterFlag = 'all';
-    state.monthFilterCategoryId = 'all';
+    state.monthFilterTypes = [];
+    state.monthFilterFlagged = false;
+    state.monthFilterFixedCost = false;
+    state.monthFilterCategoryIds = [];
     state.monthSearchQuery = '';
     state.monthSearchScope = 'month';
     state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
     state.monthSelectedDate = null;
-    if (filterCategoryEl) {
-      filterCategoryEl.innerHTML = buildFilterCatOptionsHtml();
-    }
     syncMonthFilterAndSortUi();
     syncCalendarSelectedUi();
     updateMonthTxListSection();
@@ -1271,43 +1275,49 @@ export function renderMonthView(route) {
     });
   });
 
-  // フィルター操作（カレンダーやグラフを再構築せずリストのみ部分更新）
-  if (filterTypeEl) {
-    filterTypeEl.addEventListener('change', (e) => {
-      state.monthFilterType = e.target.value;
-      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
-      if (state.monthFilterCategoryId !== 'all') {
-        const c = getCategoryMap().get(state.monthFilterCategoryId);
-        if (!c || (state.monthFilterType !== 'all' && c.type !== state.monthFilterType)) {
-          state.monthFilterCategoryId = 'all';
+  // フィルター操作（絞り込みポップアップ起動・適用中チップの個別解除・全体解除）
+  if (filterBarEl) {
+    filterBarEl.addEventListener('click', (e) => {
+      if (e.target.closest('#tx-filter-open-btn')) {
+        openMonthFilterSheet({
+          onUpdate: () => {
+            if (!filterBarEl.isConnected) return;
+            syncMonthFilterAndSortUi();
+            updateMonthTxListSection();
+          },
+          getMatchCount: () => getFilteredMonthTxs().filteredTxs.length,
+        });
+        return;
+      }
+
+      if (e.target.closest('#tx-filter-reset-btn')) {
+        resetMonthFilters();
+        return;
+      }
+
+      const removeBtn = e.target.closest('[data-remove-filter]');
+      if (removeBtn) {
+        const spec = removeBtn.getAttribute('data-remove-filter') || '';
+        const sepIdx = spec.indexOf(':');
+        if (sepIdx > 0) {
+          const kind = spec.slice(0, sepIdx);
+          const val = spec.slice(sepIdx + 1);
+          if (kind === 'type') {
+            state.monthFilterTypes = state.monthFilterTypes.filter((t) => t !== val);
+          } else if (kind === 'attr' && val === 'flagged') {
+            state.monthFilterFlagged = false;
+          } else if (kind === 'attr' && val === 'fixedCost') {
+            state.monthFilterFixedCost = false;
+          } else if (kind === 'cat') {
+            state.monthFilterCategoryIds = state.monthFilterCategoryIds.filter(
+              (id) => id !== val
+            );
+          }
+          state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+          syncMonthFilterAndSortUi();
+          updateMonthTxListSection();
         }
       }
-      if (filterCategoryEl) {
-        filterCategoryEl.innerHTML = buildFilterCatOptionsHtml();
-      }
-      syncMonthFilterAndSortUi();
-      updateMonthTxListSection();
     });
   }
-
-  if (filterFlagEl) {
-    filterFlagEl.addEventListener('change', (e) => {
-      state.monthFilterFlag = e.target.value;
-      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
-      syncMonthFilterAndSortUi();
-      updateMonthTxListSection();
-    });
-  }
-
-  if (filterCategoryEl) {
-    filterCategoryEl.addEventListener('change', (e) => {
-      state.monthFilterCategoryId = e.target.value;
-      state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
-      syncMonthFilterAndSortUi();
-      updateMonthTxListSection();
-    });
-  }
-
-  const resetFilterBtn = document.getElementById('tx-filter-reset-btn');
-  if (resetFilterBtn) resetFilterBtn.addEventListener('click', resetMonthFilters);
 }

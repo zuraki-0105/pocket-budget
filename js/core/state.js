@@ -10,7 +10,7 @@ import {
   getAllTransactions,
 } from '../db.js';
 import { buildBackupJson } from '../export.js';
-import { formatPercent, getTodayParts } from '../utils.js';
+import { formatPercent, getTodayParts, hasAmountValue } from '../utils.js';
 import {
   APP_VERSION,
   CAT_FAV_ONLY_KEY,
@@ -140,9 +140,10 @@ export function applyThemeMode(mode = state.themeMode) {
 export function resetTransientViewFilters() {
   state.monthSelectedCategoryId = null;
   state.monthSelectedDate = null;
-  state.monthFilterType = 'all';
-  state.monthFilterFlag = 'all';
-  state.monthFilterCategoryId = 'all';
+  state.monthFilterTypes = [];
+  state.monthFilterFlagged = false;
+  state.monthFilterFixedCost = false;
+  state.monthFilterCategoryIds = [];
   state.monthSearchQuery = '';
   state.monthSearchScope = 'month';
   state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
@@ -173,9 +174,10 @@ export const state = {
   monthSelectedDate: null,
   monthChartType: 'expense',
   monthSelectedCategoryId: null,
-  monthFilterType: 'all',
-  monthFilterFlag: 'all',
-  monthFilterCategoryId: 'all',
+  monthFilterTypes: [],
+  monthFilterFlagged: false,
+  monthFilterFixedCost: false,
+  monthFilterCategoryIds: [],
   monthSearchQuery: '',
   monthSearchScope: 'month',
   monthListLimit: MONTH_ALL_SCOPE_PAGE_SIZE,
@@ -317,6 +319,12 @@ export function getSortedTemplates() {
   const baseIdx = new Map(base.map((t, i) => [t.id, i]));
   return [...base].sort((a, b) => {
     if (sortBy === 'amount') {
+      const aHas = hasAmountValue(a.amount);
+      const bHas = hasAmountValue(b.amount);
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      if (!aHas && !bHas) {
+        return (baseIdx.get(a.id) ?? 0) - (baseIdx.get(b.id) ?? 0);
+      }
       // 明細一覧と同一ルール（降順＝支出大→支出小→収入小→収入大）
       const aVal = a.type === 'expense' ? a.amount : -a.amount;
       const bVal = b.type === 'expense' ? b.amount : -b.amount;
