@@ -119,9 +119,6 @@ export function renderFoldersView() {
       <div class="stack-list">
         ${yearCardsHtml}
       </div>
-      <p class="settings-help settings-help--page">
-        右上の「＋ 追加」から任意の年度を追加できます。今年度以外のフォルダはゴミ箱アイコンから削除できます。
-      </p>
     </div>
   `;
 

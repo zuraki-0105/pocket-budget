@@ -17,6 +17,7 @@ import {
   generateId,
   getFiscalYear,
   parseDateString,
+  shiftDateString,
   validateAmount,
   validateMemo,
   validateTransactionName,
@@ -135,13 +136,31 @@ export function renderEditTransactionSheet(sheet) {
         </div>
         <div class="field-group">
           <label class="field-label" for="tx-date-input">日付</label>
-          <input
-            type="date"
-            id="tx-date-input"
-            class="text-input"
-            value="${escapeHtml(form.date)}"
-            required
-          >
+          <div class="date-stepper date-stepper--lg">
+            <button
+              type="button"
+              class="date-stepper__btn"
+              id="tx-edit-date-prev-btn"
+              data-edit-date-step="-1"
+              aria-label="前の日"
+              title="前の日"
+            >${renderUiIcon('chevronLeft', 'date-stepper__svg')}</button>
+            <input
+              type="date"
+              id="tx-date-input"
+              class="date-stepper__input tabular-nums"
+              value="${escapeHtml(form.date)}"
+              required
+            >
+            <button
+              type="button"
+              class="date-stepper__btn"
+              id="tx-edit-date-next-btn"
+              data-edit-date-step="1"
+              aria-label="次の日"
+              title="次の日"
+            >${renderUiIcon('chevronRight', 'date-stepper__svg')}</button>
+          </div>
           <p id="tx-edit-date-hint" class="${!dateParsed ? 'field-error' : 'field-hint'}" ${!dateParsed || differentMonthHint ? '' : 'hidden'}>${
             !dateParsed
               ? '有効な日付を選択してください'
@@ -183,6 +202,20 @@ export function renderEditTransactionSheet(sheet) {
         </span>
         <span class="flag-toggle-row__label">フラグを付ける</span>
         <span class="flag-toggle-row__state">${form.flagged ? 'ON' : 'OFF'}</span>
+      </button>
+
+      <!-- 固定費マーク設定 -->
+      <button
+        type="button"
+        class="fixed-toggle-row ${form.fixedCost ? 'is-active' : ''}"
+        id="tx-fixed-toggle-btn"
+        aria-pressed="${Boolean(form.fixedCost)}"
+      >
+        <span class="fixed-toggle-row__icon">
+          ${renderUiIcon('repeat', 'fixed-toggle-row__svg')}
+        </span>
+        <span class="fixed-toggle-row__label">固定費マークを付ける</span>
+        <span class="fixed-toggle-row__state">${form.fixedCost ? 'ON' : 'OFF'}</span>
       </button>
 
       <!-- 定型にも追加 -->
@@ -297,6 +330,15 @@ export function renderEditTransactionSheet(sheet) {
   };
   dateInput.addEventListener('change', handleEditDateUpdate);
   dateInput.addEventListener('input', handleEditDateUpdate);
+  dom.sheetContent.querySelectorAll('[data-edit-date-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const step = Number(btn.getAttribute('data-edit-date-step')) || 0;
+      const nextDate = shiftDateString(form.date, step);
+      if (!nextDate) return;
+      dateInput.value = nextDate;
+      handleEditDateUpdate();
+    });
+  });
 
   const memoInput = document.getElementById('tx-memo-input');
   const memoCount = document.getElementById('tx-memo-count');
@@ -321,6 +363,17 @@ export function renderEditTransactionSheet(sheet) {
     const stateEl = flagToggleBtn.querySelector('.flag-toggle-row__state');
     if (stateEl) stateEl.textContent = form.flagged ? 'ON' : 'OFF';
   });
+
+  const fixedToggleBtn = document.getElementById('tx-fixed-toggle-btn');
+  if (fixedToggleBtn) {
+    fixedToggleBtn.addEventListener('click', () => {
+      form.fixedCost = !form.fixedCost;
+      fixedToggleBtn.classList.toggle('is-active', form.fixedCost);
+      fixedToggleBtn.setAttribute('aria-pressed', String(form.fixedCost));
+      const stateEl = fixedToggleBtn.querySelector('.fixed-toggle-row__state');
+      if (stateEl) stateEl.textContent = form.fixedCost ? 'ON' : 'OFF';
+    });
+  }
 
   const editSaveTplBtn = document.getElementById('tx-edit-save-tpl-btn');
   if (editSaveTplBtn) {
@@ -377,6 +430,11 @@ export async function handleSaveTransaction(form) {
   };
   if (form.flagged) {
     record.flagged = true;
+  }
+  if (form.fixedCost) {
+    record.fixedCost = true;
+  } else if (form.isEdit && form.recurringId !== undefined) {
+    record.fixedCost = false;
   }
   if (form.isEdit && form.historyDeletedAt !== undefined) {
     record.historyDeletedAt = form.historyDeletedAt;

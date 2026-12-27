@@ -116,6 +116,34 @@ export function getTodayString() {
 }
 
 /**
+ * YYYY-MM-DD を指定日数だけ前後させたローカル日付文字列を返す
+ * 不正または空の場合は今日を基準とし、許可年範囲外（1900〜2199）は null を返す
+ * @param {string} dateStr
+ * @param {number} daysOffset
+ * @returns {string | null}
+ */
+export function shiftDateString(dateStr, daysOffset) {
+  const base = parseDateString(dateStr) || getTodayParts();
+  const d = new Date(base.year, base.month - 1, base.day + daysOffset);
+  const year = d.getFullYear();
+  if (year < 1900 || year > 2199) return null;
+  return formatDateString(year, d.getMonth() + 1, d.getDate());
+}
+
+/**
+ * 明細が固定費マーク付きかどうかを判定（旧バージョンの自動登録明細にも後方互換対応）
+ * - fixedCost が真偽値で明示されている場合はその値を優先
+ * - 未設定の場合は recurringId の有無で判定
+ * @param {object | null | undefined} tx
+ * @returns {boolean}
+ */
+export function isTransactionFixedCost(tx) {
+  if (!tx) return false;
+  if (typeof tx.fixedCost === 'boolean') return tx.fixedCost;
+  return Boolean(tx.recurringId);
+}
+
+/**
  * 前月を返す
  */
 export function getPrevYearMonth(year, month) {
@@ -462,11 +490,28 @@ export function evaluateAmountExpression(raw) {
 }
 
 /**
- * 金額文字列（または簡易電卓の計算式）を検証する（結果が 1〜999,999,999 の整数）
+ * 有効な金額（1〜999,999,999の整数）が設定されているか判定
  */
-export function validateAmount(raw) {
+export function hasAmountValue(amount) {
+  return (
+    typeof amount === 'number' &&
+    Number.isInteger(amount) &&
+    amount >= MIN_AMOUNT &&
+    amount <= MAX_AMOUNT
+  );
+}
+
+/**
+ * 金額文字列（または簡易電卓の計算式）を検証する（結果が 1〜999,999,999 の整数）
+ * @param {string} raw
+ * @param {{ allowEmpty?: boolean }} [options]
+ */
+export function validateAmount(raw, { allowEmpty = false } = {}) {
   const expr = normalizeAmountExpression(String(raw ?? ''));
   if (!expr) {
+    if (allowEmpty) {
+      return { valid: true, value: null, error: '', isExpression: false };
+    }
     return { valid: false, value: 0, error: '金額を入力してください', isExpression: false };
   }
   const evaluated = evaluateAmountExpression(expr);

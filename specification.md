@@ -210,6 +210,7 @@
 | `name` | string | 任意 | 明細の任意名（最大40文字、未入力時は `""`）。一覧では名前があるとき「カテゴリ名-名前」、未入力時はカテゴリ名のみを表示 |
 | `memo` | string | 任意 | 最大100文字（未入力時は `""`） |
 | `flagged` | boolean | 任意 | フラグ付き明細の場合 `true` |
+| `fixedCost` | boolean | 任意 | 固定費マーク付き明細の場合 `true`（未設定時は `recurringId` 有無で判定、自動生成明細で手動OFF時は `false`） |
 | `historyDeletedAt` | number | 任意 | 履歴タブから非表示にしたUnixタイムスタンプ（月別集計には影響しない） |
 | `recurringId` | string | 任意 | 固定費ルールから自動生成された場合のルールID |
 | `recurringYearMonth` | string | 任意 | 固定費ルールから自動生成された対象年月（`YYYY-MM`） |
@@ -239,7 +240,7 @@
 | :--- | :--- | :--- | :--- |
 | `id` | string | 必須 | 一意ID |
 | `type` | string | 必須 | `"expense"` または `"income"` |
-| `amount` | number | 必須 | 正の整数（`1`〜`999999999`） |
+| `amount` | number \| null | 任意 | 正の整数（`1`〜`999999999`）、未指定時は `null` |
 | `categoryId` | string | 必須 | `categories.id` への参照 |
 | `name` | string | 任意 | 定型明細の任意名（最大40文字、未入力時は `""`） |
 | `memo` | string | 任意 | 最大100文字（未入力時は `""`） |

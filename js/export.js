@@ -373,6 +373,9 @@ export function validateBackupJson(jsonText) {
     if (t.flagged !== undefined && typeof t.flagged !== 'boolean') {
       return { ok: false, error: `${label}のflaggedが真偽値ではありません。` };
     }
+    if (t.fixedCost !== undefined && typeof t.fixedCost !== 'boolean') {
+      return { ok: false, error: `${label}のfixedCostが真偽値ではありません。` };
+    }
     if (
       t.previousCategoryId !== undefined &&
       typeof t.previousCategoryId !== 'string'
@@ -408,6 +411,11 @@ export function validateBackupJson(jsonText) {
     };
     if (t.flagged === true) {
       cleanTx.flagged = true;
+    }
+    if (t.fixedCost === true) {
+      cleanTx.fixedCost = true;
+    } else if (t.fixedCost === false && t.recurringId !== undefined) {
+      cleanTx.fixedCost = false;
     }
     if (t.deletedAt !== undefined) {
       cleanTx.deletedAt = t.deletedAt;
@@ -450,11 +458,13 @@ export function validateBackupJson(jsonText) {
       if (tpl.type !== 'expense' && tpl.type !== 'income') {
         return { ok: false, error: `${label}の種別（type）が不正です。` };
       }
+      const hasTplAmount = tpl.amount !== null && tpl.amount !== undefined;
       if (
-        typeof tpl.amount !== 'number' ||
-        !Number.isInteger(tpl.amount) ||
-        tpl.amount < MIN_AMOUNT ||
-        tpl.amount > MAX_AMOUNT
+        hasTplAmount &&
+        (typeof tpl.amount !== 'number' ||
+          !Number.isInteger(tpl.amount) ||
+          tpl.amount < MIN_AMOUNT ||
+          tpl.amount > MAX_AMOUNT)
       ) {
         return {
           ok: false,
@@ -541,7 +551,7 @@ export function validateBackupJson(jsonText) {
       const cleanTpl = {
         id: cleanTplId,
         type: tpl.type,
-        amount: tpl.amount,
+        amount: hasTplAmount ? tpl.amount : null,
         categoryId: cleanTplCatId,
         name: tplName,
         memo: tplMemo,

@@ -17,6 +17,7 @@ import {
   formatTransactionDisplayTitle,
   getPrevYearMonth,
   getTodayParts,
+  hasAmountValue,
   hexToRgba,
   parseYearMonth,
   resolveRecurringDateInMonth,
@@ -254,6 +255,7 @@ export function renderRecurringView() {
               const displayTitle = formatTransactionDisplayTitle(catName, tpl.name);
               const amountClass = tpl.type === 'income' ? 'is-income' : 'is-expense';
               const amountPrefix = tpl.type === 'income' ? '+' : '-';
+              const hasAmt = hasAmountValue(tpl.amount);
 
               return `
                 <div
@@ -305,7 +307,11 @@ export function renderRecurringView() {
                               : ''
                           }
                         </span>
-                        <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>
+                        ${
+                          hasAmt
+                            ? `<span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>`
+                            : ''
+                        }
                       </button>
                       <button
                         type="button"
@@ -338,9 +344,6 @@ export function renderRecurringView() {
       <div class="page-container">
         ${tabsHtml}
         ${tplListHtml}
-        <p class="settings-help settings-help--page">
-          行をタップで編集、右端の三本線を長押しで並び替えできます（並び順は収支追加画面の「定型」タブにも反映されます）。左スワイプで編集・ゴミ箱移動ができます。
-        </p>
       </div>
     `;
 
@@ -553,7 +556,7 @@ export function renderRecurringView() {
       ${listHtml}
 
       <p class="settings-help settings-help--page">
-        指定日を迎えた起動時に自動で1回だけ明細へ登録されます（「毎月末日」指定時は28〜31日へ自動調整）。行の左スワイプで編集・削除ができ、右のスイッチで一時停止できます。
+        指定日を迎えた起動時に自動で1回だけ明細へ登録されます（「毎月末日」指定時は28〜31日へ自動調整）。
       </p>
     </div>
   `;

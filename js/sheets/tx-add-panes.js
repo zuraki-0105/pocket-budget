@@ -10,6 +10,7 @@ import {
   escapeHtml,
   formatCurrency,
   formatTransactionDisplayTitle,
+  hasAmountValue,
   hexToRgba,
   validateMemo,
   validateTransactionName,
@@ -28,7 +29,7 @@ import {
   saveStringPref,
   state,
 } from '../core/state.js';
-import { renderClearableInputHtml } from '../core/ui-feedback.js';
+import { focusWithoutScroll, renderClearableInputHtml } from '../core/ui-feedback.js';
 import {
   openTemplateFormInSheet,
   syncAddSheetFooter,
@@ -100,6 +101,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             amountRaw: tf.amountRaw,
             calcOpen: Boolean(tf.calcOpen),
             showInitialError: Boolean(tf.amountRaw),
+            allowEmpty: true,
           })}
 
           ${renderCategoryPickerSectionHtml({
@@ -182,6 +184,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
           tf.calcOpen = open;
         },
         onChange: () => syncAddSheetSaveButtonState(),
+        allowEmpty: true,
       });
 
       bindCategoryPickerSection(paneEl, {
@@ -265,6 +268,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                 const displayTitle = formatTransactionDisplayTitle(catName, tpl.name);
                 const amountClass = tpl.type === 'income' ? 'is-income' : 'is-expense';
                 const amountPrefix = tpl.type === 'income' ? '+' : '-';
+                const hasAmt = hasAmountValue(tpl.amount);
 
                 return `
                   <div
@@ -315,7 +319,11 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                                 : ''
                             }
                           </span>
-                          <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>
+                          ${
+                            hasAmt
+                              ? `<span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>`
+                              : ''
+                          }
                         </button>
                         <button
                           type="button"
@@ -392,11 +400,12 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             (c) => c.id === tpl.categoryId && c.type === tpl.type
           );
           // タブは遷移せず、定型タブ内でそのまま編集可能な入力フォームへ切替
+          const hasAmt = hasAmountValue(tpl.amount);
           sheet.templateMode = 'pick';
           sheet.templatePick = {
             sourceId: tpl.id,
             type: tpl.type,
-            amountRaw: String(tpl.amount),
+            amountRaw: hasAmt ? String(tpl.amount) : '',
             calcOpen: false,
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tpl.type],
             name: tpl.name || '',
@@ -404,6 +413,12 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
           };
           renderAddSheetPane('templates', { resetScroll: true });
           syncAddSheetFooter();
+          if (!hasAmt) {
+            requestAnimationFrame(() => {
+              const amountEl = document.getElementById('tx-amount-input-template');
+              focusWithoutScroll(amountEl);
+            });
+          }
         });
       }
     }

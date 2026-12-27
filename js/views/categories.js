@@ -537,10 +537,6 @@ export function renderCategoriesView() {
       <div class="card card--list reorderable-list" id="cat-manage-list" data-reorder-scope="category">
         ${rowsHtml}
       </div>
-
-      <p class="settings-help settings-help--page">
-        行をタップで編集、右端の三本線を長押しで並び替えできます。左スワイプでお気に入り登録・削除ができ、お気に入りカテゴリは収支入力時に優先表示・絞り込みできます。「未分類」は削除や名称変更ができません。
-      </p>
     </div>
   `;
 

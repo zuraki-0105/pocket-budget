@@ -15,6 +15,7 @@ import {
   generateId,
   getNextYearMonth,
   getTodayParts,
+  hasAmountValue,
   resolveRecurringDateInMonth,
   validateAmount,
   validateMemo,
@@ -65,7 +66,10 @@ export function openTemplateSheet(existingTemplate = null) {
     order: isEdit ? existingTemplate.order : undefined,
     previousCategoryId: isEdit ? existingTemplate.previousCategoryId : undefined,
     type,
-    amountRaw: isEdit ? String(existingTemplate.amount) : '',
+    amountRaw:
+      isEdit && hasAmountValue(existingTemplate.amount)
+        ? String(existingTemplate.amount)
+        : '',
     calcOpen: false,
     categoryId: validCat,
     name: isEdit ? existingTemplate.name || '' : '',
@@ -87,7 +91,7 @@ export function openTemplateSheet(existingTemplate = null) {
 export function renderTemplateSheetContent() {
   if (!state.sheet || state.sheet.mode !== 'template') return;
   const { form } = state.sheet;
-  const av = validateAmount(form.amountRaw);
+  const av = validateAmount(form.amountRaw, { allowEmpty: true });
   const nv = validateTransactionName(form.name);
   const mv = validateMemo(form.memo);
   const canSave = av.valid && nv.valid && mv.valid;
@@ -124,6 +128,7 @@ export function renderTemplateSheetContent() {
         amountRaw: form.amountRaw,
         calcOpen: Boolean(form.calcOpen),
         showInitialError: Boolean(form.amountRaw),
+        allowEmpty: true,
       })}
 
       ${renderCategoryPickerSectionHtml({
@@ -195,7 +200,7 @@ export function renderTemplateSheetContent() {
 
   const saveBtn = document.getElementById('tpl-sheet-save-btn');
   const syncValidation = () => {
-    const curAv = validateAmount(form.amountRaw);
+    const curAv = validateAmount(form.amountRaw, { allowEmpty: true });
     const curNv = validateTransactionName(form.name);
     const curMv = validateMemo(form.memo);
     const nameErrEl = document.getElementById('tpl-sheet-name-error');
@@ -227,6 +232,7 @@ export function renderTemplateSheetContent() {
       form.calcOpen = open;
     },
     onChange: syncValidation,
+    allowEmpty: true,
   });
 
   bindCategoryPickerSection(dom.sheetContent, {

@@ -30,7 +30,7 @@ import { renderBackupView } from '../views/backup.js';
 import { abortCategoryReorder, renderCategoriesView } from '../views/categories.js';
 import { renderChangelogView } from '../views/changelog.js';
 import { renderFolderYearView, renderFoldersView } from '../views/folders.js';
-import { renderGuideView } from '../views/guide.js';
+import { cleanupGuideScrollSpy, renderGuideView } from '../views/guide.js';
 import { renderMonthView } from '../views/month.js';
 import { renderRecurringView } from '../views/recurring.js';
 import { renderSettingsView } from '../views/settings.js';
@@ -167,6 +167,7 @@ export function handleHashChange() {
   closeOpenSwipeRow({ immediate: true });
   cancelPendingSwipeRowDeletes();
   abortCategoryReorder();
+  cleanupGuideScrollSpy();
   let transition = pendingSwipe ? 'swipe' : getTransitionKind(prev, parsed);
   if (SLIDE_KINDS.has(transition) && !canAnimatePageSlides()) transition = 'fade';
   // 旧画面は描画前に保持（スクロール位置そのままの見た目）

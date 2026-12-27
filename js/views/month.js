@@ -17,6 +17,7 @@ import {
   getPrevYearMonth,
   getTodayParts,
   hexToRgba,
+  isTransactionFixedCost,
   parseDateString,
 } from '../utils.js';
 import { CALENDAR_DATE_HOLD_MS, MONTH_ALL_SCOPE_PAGE_SIZE } from '../core/constants.js';
@@ -180,6 +181,7 @@ export function renderMonthView(route) {
     const amountClass = tx.type === 'income' ? 'is-income' : 'is-expense';
     const amountPrefix = tx.type === 'income' ? '+' : '-';
     const isFlagged = Boolean(tx.flagged);
+    const isFixedCost = isTransactionFixedCost(tx);
     const subParts = [];
     if (showFullDate) subParts.push(tx.date.replace(/-/g, '/'));
     else if (showDateSub) subParts.push(formatMonthDateLabel(tx.date));
@@ -234,6 +236,11 @@ export function renderMonthView(route) {
                     ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
                     : ''
                 }
+                ${
+                  isFixedCost
+                    ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
+                    : ''
+                }
               </span>
               ${
                 subLine
@@ -255,18 +262,19 @@ export function renderMonthView(route) {
 
   const activeMonthTab = state.monthMainTab === 'chart' ? 'chart' : 'calendar';
 
-  // カレンダー用：日別集計マップ（収入・支出・件数・フラグ有無）
+  // カレンダー用：日別集計マップ（収入・支出・件数・フラグ／固定費有無）
   const daySummaryMap = new Map();
   for (const tx of monthTxs) {
     let entry = daySummaryMap.get(tx.date);
     if (!entry) {
-      entry = { income: 0, expense: 0, count: 0, hasFlag: false };
+      entry = { income: 0, expense: 0, count: 0, hasFlag: false, hasFixedCost: false };
       daySummaryMap.set(tx.date, entry);
     }
     if (tx.type === 'income') entry.income += tx.amount;
     else entry.expense += tx.amount;
     entry.count += 1;
     if (tx.flagged) entry.hasFlag = true;
+    if (isTransactionFixedCost(tx)) entry.hasFixedCost = true;
   }
 
   const buildCalendarCardHtml = () => {
@@ -302,7 +310,15 @@ export function renderMonthView(route) {
           aria-label="${escapeHtml(ariaParts.join(' '))}"
         >
           <span class="cal-cell__day tabular-nums">${day}</span>
-          ${ds?.hasFlag ? '<span class="cal-cell__flag-dot" aria-hidden="true"></span>' : ''}
+          ${
+            ds?.hasFlag || ds?.hasFixedCost
+              ? `<span class="cal-cell__dots" aria-hidden="true">${
+                  ds.hasFlag ? '<span class="cal-cell__flag-dot"></span>' : ''
+                }${
+                  ds.hasFixedCost ? '<span class="cal-cell__fixed-dot"></span>' : ''
+                }</span>`
+              : ''
+          }
           <span class="cal-cell__amounts tabular-nums">
             ${expText ? `<span class="cal-cell__amt is-expense">${escapeHtml(expText)}</span>` : ''}
             ${incText ? `<span class="cal-cell__amt is-income">${escapeHtml(incText)}</span>` : ''}
@@ -389,6 +405,12 @@ export function renderMonthView(route) {
         return false;
       }
       if (state.monthFilterFlag === 'unflagged' && tx.flagged) {
+        return false;
+      }
+      if (state.monthFilterFlag === 'fixed' && !isTransactionFixedCost(tx)) {
+        return false;
+      }
+      if (state.monthFilterFlag === 'nonfixed' && isTransactionFixedCost(tx)) {
         return false;
       }
       if (
@@ -732,14 +754,23 @@ export function renderMonthView(route) {
             </select>
           </label>
 
-          <label class="tx-filter-pill tx-filter-pill--flag ${state.monthFilterFlag !== 'all' ? 'is-active' : ''}">
+          <label class="tx-filter-pill tx-filter-pill--flag ${state.monthFilterFlag !== 'all' ? 'is-active' : ''} ${state.monthFilterFlag === 'fixed' || state.monthFilterFlag === 'nonfixed' ? 'is-fixed' : ''}">
             <span class="tx-filter-pill__icon" aria-hidden="true">
-              ${renderUiIcon(state.monthFilterFlag === 'flagged' ? 'flagFilled' : 'flag', 'tx-filter-pill__svg')}
+              ${renderUiIcon(
+                state.monthFilterFlag === 'fixed' || state.monthFilterFlag === 'nonfixed'
+                  ? 'repeat'
+                  : state.monthFilterFlag === 'flagged'
+                    ? 'flagFilled'
+                    : 'flag',
+                'tx-filter-pill__svg'
+              )}
             </span>
-            <select id="tx-filter-flag" class="tx-filter-pill__select" aria-label="フラグフィルター">
+            <select id="tx-filter-flag" class="tx-filter-pill__select" aria-label="フラグ・固定費フィルター">
               <option value="all" ${state.monthFilterFlag === 'all' ? 'selected' : ''}>フラグ: すべて</option>
               <option value="flagged" ${state.monthFilterFlag === 'flagged' ? 'selected' : ''}>フラグあり</option>
               <option value="unflagged" ${state.monthFilterFlag === 'unflagged' ? 'selected' : ''}>フラグなし</option>
+              <option value="fixed" ${state.monthFilterFlag === 'fixed' ? 'selected' : ''}>固定費のみ</option>
+              <option value="nonfixed" ${state.monthFilterFlag === 'nonfixed' ? 'selected' : ''}>固定費以外</option>
             </select>
           </label>
 
@@ -845,11 +876,18 @@ export function renderMonthView(route) {
       filterFlagEl.value = state.monthFilterFlag;
       const flagPill = filterFlagEl.closest('.tx-filter-pill');
       if (flagPill) {
+        const isFixedMode =
+          state.monthFilterFlag === 'fixed' || state.monthFilterFlag === 'nonfixed';
         flagPill.classList.toggle('is-active', state.monthFilterFlag !== 'all');
+        flagPill.classList.toggle('is-fixed', isFixedMode);
         const flagIcon = flagPill.querySelector('.tx-filter-pill__icon');
         if (flagIcon) {
           flagIcon.innerHTML = renderUiIcon(
-            state.monthFilterFlag === 'flagged' ? 'flagFilled' : 'flag',
+            isFixedMode
+              ? 'repeat'
+              : state.monthFilterFlag === 'flagged'
+                ? 'flagFilled'
+                : 'flag',
             'tx-filter-pill__svg'
           );
         }

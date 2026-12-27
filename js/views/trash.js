@@ -20,6 +20,7 @@ import {
   formatCurrency,
   formatDateTimeLabel,
   formatTransactionDisplayTitle,
+  hasAmountValue,
   hexToRgba,
 } from '../utils.js';
 import { TRASH_RETENTION_DAYS, TRASH_RETENTION_MS } from '../core/constants.js';
@@ -252,6 +253,7 @@ export function renderTrashView() {
             const displayTitle = formatTransactionDisplayTitle(catName, tpl.name);
             const amountClass = tpl.type === 'income' ? 'is-income' : 'is-expense';
             const amountPrefix = tpl.type === 'income' ? '+' : '-';
+            const hasAmt = hasAmountValue(tpl.amount);
             const deletedLabel = formatSafeDeletedAtLabel(tpl.deletedAt);
             const remainMeta = formatTrashRemainingMeta(tpl.deletedAt);
 
@@ -267,7 +269,11 @@ export function renderTrashView() {
                   <div class="trash-item__body">
                     <div class="trash-item__title-row">
                       <span class="trash-item__title">${escapeHtml(displayTitle)}</span>
-                      <span class="trash-item__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>
+                      ${
+                        hasAmt
+                          ? `<span class="trash-item__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>`
+                          : ''
+                      }
                     </div>
                     ${
                       tpl.memo

@@ -3,10 +3,21 @@
  */
 
 import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import { prefersReducedMotion } from '../core/page-transition.js';
 import { navigateTo } from '../core/router.js';
 import { dom, state } from '../core/state.js';
 
+let activeGuideScrollCleanup = null;
+
+export function cleanupGuideScrollSpy() {
+  if (activeGuideScrollCleanup) {
+    activeGuideScrollCleanup();
+    activeGuideScrollCleanup = null;
+  }
+}
+
 export function renderGuideView() {
+  cleanupGuideScrollSpy();
   const activeTab = state.guideTab === 'backup' ? 'backup' : 'usage';
 
   dom.header.innerHTML = `
@@ -36,11 +47,11 @@ export function renderGuideView() {
       : [
           { id: 'guide-add', label: '記録する' },
           { id: 'guide-shortcuts', label: '定型・履歴・固定費' },
-          { id: 'guide-list', label: '検索・スワイプ' },
+          { id: 'guide-list', label: '検索・絞り込み' },
           { id: 'guide-charts', label: 'カレンダー・年間' },
           { id: 'guide-category', label: 'カテゴリ' },
           { id: 'guide-trash', label: 'ゴミ箱' },
-          { id: 'guide-nav', label: '画面操作' },
+          { id: 'guide-nav', label: '画面・テーマ' },
           { id: 'guide-home', label: 'ホーム画面' },
         ];
 
@@ -84,7 +95,7 @@ export function renderGuideView() {
         </div>
       </div>
       <p class="guide-card__text">
-        画面下部の共通バーで <strong>今日／昨日</strong> のワンタップ切替や <strong>フラグ</strong> 設定ができます。別の月の日付を選ぶと、その月に自動で振り分けられます。
+        画面下部の共通バーでは日付欄の <strong>左右矢印</strong> で日付を1日ずつ前後でき、その横で <strong>フラグ</strong>・<strong>固定費マーク</strong> の設定ができます。別の月の日付を選ぶと、その月に自動で振り分けられます。
       </p>
     </article>
 
@@ -112,9 +123,9 @@ export function renderGuideView() {
       </div>
       <ul class="info-list">
         <li><strong>入力／定型／履歴の切替:</strong> 収支追加シート上部のタブ、または左右スワイプで切り替えられます。</li>
-        <li><strong>定型タブ:</strong> タップするとタブ移動せずその場で金額やメモを調整して保存できます。右端の <strong>三本線長押し</strong> で並び替え、<strong>手動／登録／金額</strong> の昇順・降順切替に対応しています。</li>
+        <li><strong>定型タブ:</strong> タップするとタブ移動せずその場で金額やメモを調整して保存できます。<strong>金額を空欄のまま定型登録</strong>することもでき、使うときに金額だけ入力して素早く記録できます。右端の <strong>三本線長押し</strong> で並び替え、<strong>手動／登録／金額</strong> の昇順・降順切替に対応しています。</li>
         <li><strong>履歴タブ:</strong> 過去の明細をタップして再利用できます。<strong>日付順</strong> に加え、日付によらず端末に保存した順の <strong>記録順</strong> でも並べ替えられます。左スワイプで定型登録・履歴削除ができます。</li>
-        <li><strong>固定費の毎月自動登録:</strong> 「設定 → 固定費・定型管理」で家賃・サブスク・給与などを毎月 1〜30 日・末日指定で登録すると、指定日以降の起動時に自動で明細へ追加されます（一時停止や当月一括登録にも対応）。</li>
+        <li><strong>固定費の毎月自動登録:</strong> 「設定 → 固定費・定型管理」で家賃・サブスク・給与などを毎月 1〜30 日・末日指定で登録すると、指定日以降の起動時に自動で明細へ追加され <strong>固定費マーク</strong> が付きます。一時停止・当月一括登録に加え、一時停止から再開する際は未反映の過去分を登録するか選択できます。</li>
       </ul>
     </article>
 
@@ -135,9 +146,9 @@ export function renderGuideView() {
         <span class="guide-diagram__caption">← 左へスワイプでフラグ・ゴミ箱を表示（振り切ると即ゴミ箱へ移動）</span>
       </div>
       <ul class="info-list">
-        <li><strong>名前検索:</strong> 明細一覧の検索ボックスで名前・カテゴリ名・メモをリアルタイム検索できます。右のタブで <strong>「この月」／「全期間」</strong> を切り替えられます。</li>
-        <li><strong>並び替え・フィルター:</strong> 日付順／金額順（昇順・降順）および収支・フラグ・カテゴリで絞り込みできます。</li>
-        <li><strong>編集と削除:</strong> 明細をタップで編集画面を開きます。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
+        <li><strong>名前検索:</strong> 明細一覧の検索ボックスで名前・カテゴリ名・メモをリアルタイム検索できます。右のタブで <strong>「この月」／「全期間」</strong> を切り替えられます（全期間で件数が多いときは「さらに表示」で段階的に読み込めます）。</li>
+        <li><strong>並び替え・絞り込み:</strong> 日付順／金額順（昇順・降順）および種別・フラグ（固定費含む）・カテゴリで絞り込みできます。</li>
+        <li><strong>編集と削除:</strong> 明細をタップで編集画面を開きます（フラグ・固定費マークの切替も可能です）。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
       </ul>
       <figure class="guide-figure">
         <img
@@ -156,7 +167,7 @@ export function renderGuideView() {
       <h2 class="guide-card__title">カレンダー・グラフ・年度まとめ</h2>
       <ul class="info-list">
         <li><strong>カレンダー／グラフ切替:</strong> 月別ページ上部で「カレンダー」と「グラフ（円グラフ・カテゴリ別内訳）」を切り替えられます。初期表示は「設定 → 表示設定」で変更できます。</li>
-        <li><strong>日付タップで明細表示:</strong> カレンダーの日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細を追加できます。</li>
+        <li><strong>日付タップで明細表示:</strong> カレンダーの日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細を追加できます。フラグ付きや固定費の明細がある日には小さなドットが表示されます。</li>
         <li><strong>日付長押しですぐ記録:</strong> カレンダーの日付を長押しすると、その日付が自動で入力された記録画面が直接開きます。</li>
       </ul>
       <figure class="guide-figure">
@@ -257,10 +268,11 @@ export function renderGuideView() {
       </p>
     </article>
 
-    <!-- 7. タブ内の右スライド戻りと更新通知 -->
+    <!-- 7. 画面操作・外観テーマ・更新通知 -->
     <article class="card guide-card" id="guide-nav">
-      <h2 class="guide-card__title">画面の右スライド戻りとアプリ更新</h2>
+      <h2 class="guide-card__title">画面操作・外観テーマ・アプリ更新</h2>
       <ul class="info-list">
+        <li><strong>外観テーマ（ダークモード）:</strong> 「設定 → 表示設定 → 外観テーマ」から <strong>ライト／ダーク／端末に合わせる</strong> を切り替えられます。</li>
         <li><strong>右スライドで前の画面へ戻る:</strong> フォルダの年度別画面や設定のサブ画面では、左上の戻るボタンだけでなく <strong>画面を右へスライド</strong> してもアプリ内で前の画面に戻れます。</li>
         <li><strong>バージョン更新通知:</strong> 新しい更新データが届くと設定タブと「バージョン履歴」に <strong>赤い通知マーク</strong> が点灯し、データを保持したまま最新版へ更新できます。</li>
         <li><strong>データ容量の確認:</strong> 設定画面の「この端末のデータ」およびバックアップ画面で現在の保存容量を確認できます。</li>
@@ -394,7 +406,7 @@ export function renderGuideView() {
       <ul class="info-list">
         <li><strong>自動で同じファイルへ上書き:</strong> 明細・カテゴリ・定型・固定費を変更すると約 2.5 秒後に <code>backup.json</code> へ自動で上書き保存します（毎回ファイルを手動保存する手間が不要）。</li>
         <li><strong>オフライン耐性:</strong> 電波がない場所での入力も「未同期」として記憶し、オンライン復帰時・アプリ再表示時に自動で送信します。</li>
-        <li><strong>安全設計:</strong> 公開リポジトリへの誤保存をブロックし、トークンはバックアップ JSON には一切含まれません。また家計簿初期化時は空データで上書きしないよう自動同期を自動で OFF にします。</li>
+        <li><strong>安全設計・競合保護:</strong> 送信前に非公開リポジトリか再検証し、トークンはバックアップ JSON には一切含まれません。別端末から先に更新されていた場合は競合を検知して自動上書きを停止・通知するため、誤上書きを防ぎます。また家計簿初期化時は自動同期を自動で OFF にします。</li>
       </ul>
     </article>
 
@@ -496,8 +508,8 @@ export function renderGuideView() {
         <li><strong>「あとで」を選んだ場合:</strong> 設定タブとバックアップ画面に「更新あり」マークが残り、好きなタイミングでワンタップ取得できます。</li>
       </ul>
       <div class="guide-callout guide-callout--warn">
-        <strong>複数端末で使うときの注意点</strong>
-        <p>差分マージではなくファイル全体を上書きする仕組みのため、同時入力すると後から保存した端末のデータで上書きされます。メイン端末のみ <strong>自動同期 ON</strong> にし、サブ端末は <strong>自動同期 OFF</strong> にして閲覧時に取り込む運用が安全です。</p>
+        <strong>複数端末で使うときのポイント</strong>
+        <p>別端末で先に更新があった場合は競合を検知して自動上書きを止める保護機能がありますが、差分マージではないため同時編集は避けるのが安全です。メイン端末のみ <strong>自動同期 ON</strong> にし、サブ端末は <strong>自動同期 OFF</strong> にして起動時通知から取り込む運用をおすすめします。</p>
       </div>
     </article>
 
@@ -582,7 +594,7 @@ export function renderGuideView() {
           ${navItems
             .map(
               (item, idx) => `
-              <button type="button" class="filter-chip guide-toc__chip ${idx === 0 ? 'is-active' : ''}" data-guide-jump="${item.id}">
+              <button type="button" class="filter-chip guide-toc__chip ${idx === 0 ? 'is-active' : ''}" data-guide-jump="${item.id}" ${idx === 0 ? 'aria-current="location"' : ''}>
                 ${item.label}
               </button>
             `
@@ -615,21 +627,143 @@ export function renderGuideView() {
     });
   }
 
-  dom.main.querySelectorAll('[data-guide-jump]').forEach((chip) => {
+  const stickyEl = document.getElementById('guide-sticky-nav');
+  const tocRowEl = stickyEl?.querySelector('.guide-toc') || null;
+  const jumpChips = [...dom.main.querySelectorAll('[data-guide-jump]')];
+  const chipMap = new Map(
+    jumpChips.map((chip) => [chip.getAttribute('data-guide-jump'), chip])
+  );
+  const sections = navItems
+    .map((item) => document.getElementById(item.id))
+    .filter(Boolean);
+
+  let currentActiveId = sections[0]?.id || null;
+  let lockedJumpId = null;
+  let jumpLockTimer = null;
+  let scrollRafId = null;
+
+  const getStickyJumpOffset = () =>
+    (dom.header ? dom.header.offsetHeight : 56) +
+    (stickyEl ? stickyEl.offsetHeight : 92) +
+    12;
+
+  const scrollChipIntoView = (chip) => {
+    if (!tocRowEl || !chip) return;
+    const rowRect = tocRowEl.getBoundingClientRect();
+    const chipRect = chip.getBoundingClientRect();
+    const pad = 16;
+    if (chipRect.left >= rowRect.left + pad && chipRect.right <= rowRect.right - pad) {
+      return;
+    }
+    const chipCenter =
+      chipRect.left - rowRect.left + tocRowEl.scrollLeft + chipRect.width / 2;
+    const targetLeft = Math.max(0, chipCenter - tocRowEl.clientWidth / 2);
+    tocRowEl.scrollTo({
+      left: targetLeft,
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  };
+
+  const setActiveJumpChip = (targetId, { autoScrollChip = true } = {}) => {
+    if (!targetId || targetId === currentActiveId) return;
+    currentActiveId = targetId;
+    jumpChips.forEach((chip) => {
+      const isActive = chip.getAttribute('data-guide-jump') === targetId;
+      chip.classList.toggle('is-active', isActive);
+      if (isActive) chip.setAttribute('aria-current', 'location');
+      else chip.removeAttribute('aria-current');
+    });
+    if (autoScrollChip) {
+      scrollChipIntoView(chipMap.get(targetId));
+    }
+  };
+
+  const clearJumpLock = () => {
+    lockedJumpId = null;
+    if (jumpLockTimer) {
+      clearTimeout(jumpLockTimer);
+      jumpLockTimer = null;
+    }
+  };
+
+  const updateActiveSectionFromScroll = () => {
+    scrollRafId = null;
+    if (!stickyEl || !stickyEl.isConnected) {
+      cleanupGuideScrollSpy();
+      return;
+    }
+    if (lockedJumpId || sections.length === 0) return;
+
+    if (window.scrollY <= 4) {
+      setActiveJumpChip(sections[0].id);
+      return;
+    }
+
+    const docEl = document.documentElement;
+    const maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
+    if (maxScroll > 0 && window.scrollY >= maxScroll - 24) {
+      setActiveJumpChip(sections[sections.length - 1].id);
+      return;
+    }
+
+    const activationLine = getStickyJumpOffset() + 20;
+    let nextId = sections[0].id;
+    for (const sec of sections) {
+      if (sec.getBoundingClientRect().top <= activationLine) {
+        nextId = sec.id;
+      } else {
+        break;
+      }
+    }
+    setActiveJumpChip(nextId);
+  };
+
+  const scheduleScrollSync = () => {
+    if (scrollRafId !== null) return;
+    scrollRafId = requestAnimationFrame(updateActiveSectionFromScroll);
+  };
+
+  const onUserManualScrollIntent = () => {
+    if (!lockedJumpId) return;
+    clearJumpLock();
+    scheduleScrollSync();
+  };
+
+  window.addEventListener('scroll', scheduleScrollSync, { passive: true });
+  window.addEventListener('resize', scheduleScrollSync, { passive: true });
+  window.addEventListener('wheel', onUserManualScrollIntent, { passive: true });
+  window.addEventListener('touchmove', onUserManualScrollIntent, { passive: true });
+
+  activeGuideScrollCleanup = () => {
+    clearJumpLock();
+    if (scrollRafId !== null) {
+      cancelAnimationFrame(scrollRafId);
+      scrollRafId = null;
+    }
+    window.removeEventListener('scroll', scheduleScrollSync);
+    window.removeEventListener('resize', scheduleScrollSync);
+    window.removeEventListener('wheel', onUserManualScrollIntent);
+    window.removeEventListener('touchmove', onUserManualScrollIntent);
+  };
+
+  jumpChips.forEach((chip) => {
     chip.addEventListener('click', () => {
       const targetId = chip.getAttribute('data-guide-jump');
       const targetEl = document.getElementById(targetId);
-      dom.main.querySelectorAll('[data-guide-jump]').forEach((el) => {
-        el.classList.toggle('is-active', el === chip);
-      });
+      clearJumpLock();
+      setActiveJumpChip(targetId, { autoScrollChip: true });
       if (targetEl) {
-        const stickyEl = document.getElementById('guide-sticky-nav');
-        const offset =
-          (dom.header ? dom.header.offsetHeight : 56) +
-          (stickyEl ? stickyEl.offsetHeight : 92) +
-          12;
+        lockedJumpId = targetId;
+        jumpLockTimer = window.setTimeout(
+          clearJumpLock,
+          prefersReducedMotion() ? 100 : 750
+        );
+        const offset = getStickyJumpOffset();
         const y = targetEl.getBoundingClientRect().top + window.scrollY - offset;
-        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+        window.scrollTo({
+          top: Math.max(0, y),
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        });
       }
     });
   });

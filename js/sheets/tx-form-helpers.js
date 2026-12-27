@@ -11,7 +11,6 @@ import {
   evaluateAmountExpression,
   formatAmountInputDisplay,
   formatCurrency,
-  formatDateString,
   getContrastIconColor,
   hasAmountOperator,
   hexToRgba,
@@ -39,12 +38,6 @@ export const sheetPagerState = {
   suppressClickUntil: 0,
   lastTouchTime: 0,
 };
-
-export function getOffsetLocalDateString(daysOffset) {
-  const now = new Date();
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysOffset);
-  return formatDateString(d.getFullYear(), d.getMonth() + 1, d.getDate());
-}
 
 /**
  * 収支入力・編集のカテゴリ選択向けに表示リストを生成（お気に入り優先／絞り込み対応）
@@ -110,10 +103,7 @@ export function renderCategoryPickerSectionHtml({
   return `
     <div class="sheet-section" data-cat-picker-section="${escapeHtml(key)}">
       <div class="field-label-row cat-picker-head">
-        <span class="field-label-group">
-          <span class="field-label">カテゴリ</span>
-          <span class="cat-picker-hint">長押しで編集</span>
-        </span>
+        <span class="field-label">カテゴリ</span>
         ${favControlsHtml}
       </div>
       <div class="cat-grid" role="radiogroup" aria-label="カテゴリ選択（長押しで編集）">
@@ -174,8 +164,9 @@ export function renderAmountFieldWithCalcHtml({
   amountRaw,
   calcOpen = false,
   showInitialError = false,
+  allowEmpty = false,
 }) {
-  const av = validateAmount(amountRaw);
+  const av = validateAmount(amountRaw, { allowEmpty });
   const formattedVal = formatAmountInputDisplay(amountRaw);
   const showPreview = av.isExpression && av.valid;
   const inputId = `tx-amount-input-${key}`;
@@ -235,7 +226,7 @@ export function renderAmountFieldWithCalcHtml({
 
 export function bindAmountFieldWithCalc(
   scopeEl,
-  { key, getValue, setValue, getCalcOpen, setCalcOpen, onChange }
+  { key, getValue, setValue, getCalcOpen, setCalcOpen, onChange, allowEmpty = false }
 ) {
   const wrapEl = scopeEl.querySelector(`[data-amount-wrap="${key}"]`);
   if (!wrapEl) return;
@@ -279,7 +270,7 @@ export function bindAmountFieldWithCalc(
 
   const syncVisual = (showErrorWhenEmpty = false) => {
     const raw = getValue();
-    const av = validateAmount(raw);
+    const av = validateAmount(raw, { allowEmpty });
     if (clearBtn) {
       clearBtn.hidden = !raw;
     }

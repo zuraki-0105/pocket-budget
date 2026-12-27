@@ -173,6 +173,7 @@ export async function processDueRecurringRules({
           fiscalYear: getFiscalYear(parsed.year, parsed.month),
           name: (rule.name || '').trim(),
           memo: (rule.memo || '').trim(),
+          fixedCost: true,
           recurringId: rule.id,
           recurringYearMonth: ym,
           createdAt: txNow,

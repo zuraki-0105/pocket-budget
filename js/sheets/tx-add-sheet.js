@@ -5,12 +5,13 @@
 import { SYSTEM_CATEGORY_IDS, isQuotaExceededError, putTemplate } from '../db.js';
 import { renderUiIcon } from '../icons.js';
 import {
-  escapeHtml,
   formatDateString,
   generateId,
   getTodayParts,
-  getTodayString,
+  hasAmountValue,
+  isTransactionFixedCost,
   parseDateString,
+  shiftDateString,
   validateAmount,
   validateMemo,
   validateTransactionName,
@@ -34,7 +35,6 @@ import {
   createEmptyAddDraft,
   getActiveAddDraft,
   getDisplayCategoriesForPicker,
-  getOffsetLocalDateString,
   sheetPagerState,
 } from './tx-form-helpers.js';
 import {
@@ -91,6 +91,7 @@ export function openTransactionSheet(existingTx) {
       name: existingTx.name || '',
       memo: existingTx.memo || '',
       flagged: Boolean(existingTx.flagged),
+      fixedCost: isTransactionFixedCost(existingTx),
       saveAsTemplate: false,
     };
     state.sheet = { mode: 'transaction', isEdit: true, form };
@@ -105,6 +106,7 @@ export function openTransactionSheet(existingTx) {
       defaultDate,
       date: defaultDate,       // 3タブ共通の日付（定型・履歴選択でも上書きしない）
       flagged: false,
+      fixedCost: false,
       manualForm: createEmptyAddDraft('expense'),
       templateMode: 'list',    // 'list' | 'pick' | 'create' | 'edit'
       templatePick: null,
@@ -145,7 +147,10 @@ export function openTemplateFormInSheet(existingTemplate = null) {
     order: isEdit ? existingTemplate.order : undefined,
     previousCategoryId: isEdit ? existingTemplate.previousCategoryId : undefined,
     type,
-    amountRaw: isEdit ? String(existingTemplate.amount) : '',
+    amountRaw:
+      isEdit && hasAmountValue(existingTemplate.amount)
+        ? String(existingTemplate.amount)
+        : '',
     calcOpen: false,
     categoryId: validCat,
     name: isEdit ? existingTemplate.name || '' : '',
@@ -326,7 +331,7 @@ export function syncAddSheetSaveButtonState() {
     const btn = document.getElementById('tpl-save-btn');
     if (btn && tf) {
       btn.disabled = !(
-        validateAmount(tf.amountRaw).valid &&
+        validateAmount(tf.amountRaw, { allowEmpty: true }).valid &&
         validateTransactionName(tf.name).valid &&
         validateMemo(tf.memo).valid
       );
@@ -363,7 +368,7 @@ export function syncAddSheetFooter() {
   ) {
     const tf = sheet.templateForm;
     const canSaveTpl =
-      validateAmount(tf.amountRaw).valid &&
+      validateAmount(tf.amountRaw, { allowEmpty: true }).valid &&
       validateTransactionName(tf.name).valid &&
       validateMemo(tf.memo).valid;
     const tplSaveLabel = tf.isEdit ? '定型を更新' : '定型を登録';
@@ -401,8 +406,6 @@ export function syncAddSheetFooter() {
 
   const draft = getActiveAddDraft(sheet);
   const dateParsed = parseDateString(sheet.date);
-  const todayStr = getTodayString();
-  const yesterdayStr = getOffsetLocalDateString(-1);
 
   let hintText = '';
   let hintIsError = false;
@@ -438,35 +441,49 @@ export function syncAddSheetFooter() {
       <div class="sheet-dock__date-row">
         <div class="sheet-dock__date-wrap">
           <label class="sheet-dock__date-label" for="tx-date-input">日付</label>
-          <input
-            type="date"
-            id="tx-date-input"
-            class="text-input sheet-dock__date-input tabular-nums"
-            required
-          >
+          <div class="date-stepper">
+            <button
+              type="button"
+              class="date-stepper__btn"
+              id="tx-date-prev-btn"
+              data-date-step="-1"
+              aria-label="前の日"
+              title="前の日"
+            >${renderUiIcon('chevronLeft', 'date-stepper__svg')}</button>
+            <input
+              type="date"
+              id="tx-date-input"
+              class="date-stepper__input tabular-nums"
+              required
+            >
+            <button
+              type="button"
+              class="date-stepper__btn"
+              id="tx-date-next-btn"
+              data-date-step="1"
+              aria-label="次の日"
+              title="次の日"
+            >${renderUiIcon('chevronRight', 'date-stepper__svg')}</button>
+          </div>
         </div>
-        <div class="sheet-dock__quick">
+        <div class="sheet-dock__marks">
           <button
             type="button"
-            class="dock-chip"
-            id="dock-date-today-btn"
-            data-dock-date="${escapeHtml(todayStr)}"
-          >今日</button>
+            class="dock-flag-btn"
+            id="tx-flag-toggle-btn"
+            aria-pressed="false"
+            aria-label="フラグを切り替え"
+            title="フラグ"
+          ></button>
           <button
             type="button"
-            class="dock-chip"
-            id="dock-date-yesterday-btn"
-            data-dock-date="${escapeHtml(yesterdayStr)}"
-          >昨日</button>
+            class="dock-fixed-btn"
+            id="tx-fixed-toggle-btn"
+            aria-pressed="false"
+            aria-label="固定費マークを切り替え"
+            title="固定費"
+          ></button>
         </div>
-        <button
-          type="button"
-          class="dock-flag-btn"
-          id="tx-flag-toggle-btn"
-          aria-pressed="false"
-          aria-label="フラグを切り替え"
-          title="フラグ"
-        ></button>
       </div>
       <p id="tx-dock-hint" class="field-hint sheet-dock__hint" hidden></p>
       <button
@@ -486,11 +503,14 @@ export function syncAddSheetFooter() {
     dateEl.addEventListener('change', handleDateUpdate);
     dateEl.addEventListener('input', handleDateUpdate);
 
-    dock.querySelectorAll('[data-dock-date]').forEach((btn) => {
+    dock.querySelectorAll('[data-date-step]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cur = state.sheet;
         if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
-        cur.date = btn.getAttribute('data-dock-date');
+        const step = Number(btn.getAttribute('data-date-step')) || 0;
+        const nextDate = shiftDateString(cur.date, step);
+        if (!nextDate) return;
+        cur.date = nextDate;
         syncAddSheetFooter();
       });
     });
@@ -499,6 +519,13 @@ export function syncAddSheetFooter() {
       const cur = state.sheet;
       if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
       cur.flagged = !cur.flagged;
+      syncAddSheetFooter();
+    });
+
+    document.getElementById('tx-fixed-toggle-btn').addEventListener('click', () => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+      cur.fixedCost = !cur.fixedCost;
       syncAddSheetFooter();
     });
 
@@ -516,6 +543,7 @@ export function syncAddSheetFooter() {
         memo: activeDraft.memo,
         date: cur.date,
         flagged: cur.flagged,
+        fixedCost: cur.fixedCost,
         saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
       });
     });
@@ -524,17 +552,6 @@ export function syncAddSheetFooter() {
   const dateInput = document.getElementById('tx-date-input');
   if (dateInput && dateInput.value !== sheet.date) {
     dateInput.value = sheet.date;
-  }
-
-  const todayBtn = document.getElementById('dock-date-today-btn');
-  if (todayBtn) {
-    todayBtn.setAttribute('data-dock-date', todayStr);
-    todayBtn.classList.toggle('is-active', sheet.date === todayStr);
-  }
-  const yesterdayBtn = document.getElementById('dock-date-yesterday-btn');
-  if (yesterdayBtn) {
-    yesterdayBtn.setAttribute('data-dock-date', yesterdayStr);
-    yesterdayBtn.classList.toggle('is-active', sheet.date === yesterdayStr);
   }
 
   const flagBtn = document.getElementById('tx-flag-toggle-btn');
@@ -548,6 +565,17 @@ export function syncAddSheetFooter() {
         sheet.flagged ? 'flagFilled' : 'flag',
         'dock-flag-btn__svg'
       );
+    }
+  }
+
+  const fixedBtn = document.getElementById('tx-fixed-toggle-btn');
+  if (fixedBtn) {
+    const fixedStr = String(Boolean(sheet.fixedCost));
+    fixedBtn.classList.toggle('is-active', Boolean(sheet.fixedCost));
+    fixedBtn.setAttribute('aria-pressed', fixedStr);
+    if (fixedBtn.getAttribute('data-fixed-rendered') !== fixedStr) {
+      fixedBtn.setAttribute('data-fixed-rendered', fixedStr);
+      fixedBtn.innerHTML = renderUiIcon('repeat', 'dock-fixed-btn__svg');
     }
   }
 
@@ -772,7 +800,7 @@ export function setupSheetPagerGestures() {
 }
 
 export async function handleSaveTemplate(tf) {
-  const av = validateAmount(tf.amountRaw);
+  const av = validateAmount(tf.amountRaw, { allowEmpty: true });
   const nv = validateTransactionName(tf.name);
   const mv = validateMemo(tf.memo);
   if (!av.valid || !nv.valid || !mv.valid) return;
