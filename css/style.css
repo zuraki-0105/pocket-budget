@@ -7582,6 +7582,12 @@ html[data-theme="dark"] .tx-edit-mode-btn.is-active {
   padding: 16px;
 }
 
+.receipt-viewer__stage.is-swipeable {
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .receipt-viewer__stage.is-zoomed {
   display: block;
   overflow: auto;
@@ -7596,9 +7602,14 @@ html[data-theme="dark"] .tx-edit-mode-btn.is-active {
   height: auto;
   object-fit: contain;
   border-radius: 6px;
-  cursor: zoom-in;
   display: block;
   margin: 0 auto;
+  transition: transform 220ms var(--ease-ios), opacity 220ms var(--ease-ios);
+  will-change: transform, opacity;
+}
+
+.receipt-viewer__img.is-dragging {
+  transition: none;
 }
 
 .receipt-viewer__img.is-zoomed {
@@ -7606,7 +7617,6 @@ html[data-theme="dark"] .tx-edit-mode-btn.is-active {
   max-height: none;
   width: 185%;
   height: auto;
-  cursor: zoom-out;
 }
 
 .receipt-viewer__arrow {

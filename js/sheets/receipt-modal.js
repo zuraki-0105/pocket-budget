@@ -15,6 +15,7 @@ import {
   warpReceiptCanvas,
 } from '../receipt-scanner.js';
 import { escapeHtml, formatByteSize } from '../utils.js';
+import { prefersReducedMotion } from '../core/page-transition.js';
 import { dom } from '../core/state.js';
 import {
   focusWithoutScroll,
@@ -656,24 +657,37 @@ export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = nul
     let zoomed = false;
     let disposed = false;
 
+    let activeMouseCleanup = null;
+
+    const clearMouseListeners = () => {
+      if (activeMouseCleanup) {
+        activeMouseCleanup();
+        activeMouseCleanup = null;
+      }
+    };
+
+    const goToRelative = (delta) => {
+      if (list.length <= 1) return;
+      index = (index + delta + list.length) % list.length;
+      zoomed = false;
+      renderViewer({ slideFrom: delta > 0 ? 'right' : 'left' });
+    };
+
     const onKeyDown = (e) => {
       if (disposed) return;
       if (!dom.dialogOverlay.hidden) return;
       if (e.key === 'ArrowLeft' && list.length > 1) {
         e.preventDefault();
-        index = (index - 1 + list.length) % list.length;
-        zoomed = false;
-        renderViewer();
+        goToRelative(-1);
       } else if (e.key === 'ArrowRight' && list.length > 1) {
         e.preventDefault();
-        index = (index + 1) % list.length;
-        zoomed = false;
-        renderViewer();
+        goToRelative(1);
       }
     };
 
     const cleanup = () => {
       disposed = true;
+      clearMouseListeners();
       document.removeEventListener('keydown', onKeyDown);
     };
 
@@ -693,7 +707,8 @@ export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = nul
       }
     });
 
-    const renderViewer = () => {
+    const renderViewer = ({ slideFrom = null } = {}) => {
+      clearMouseListeners();
       const current = list[index];
       if (!current) {
         finalizeActiveModal(undefined);
@@ -701,7 +716,7 @@ export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = nul
       }
 
       const titleLabel =
-        list.length > 1 ? `レシート (${index + 1} / ${list.length})` : 'レシート写真';
+        list.length > 1 ? `写真 (${index + 1} / ${list.length})` : '写真';
       const metaParts = [];
       if (current.width && current.height) {
         metaParts.push(`${current.width} × ${current.height} px`);
@@ -709,6 +724,7 @@ export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = nul
       if (current.size) {
         metaParts.push(formatByteSize(current.size));
       }
+      const fallbackMeta = list.length > 1 ? '左右スワイプで写真を切替' : '';
 
       dom.receiptModal.innerHTML = `
         <div class="receipt-viewer">
@@ -731,12 +747,13 @@ export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = nul
             </div>
           </div>
 
-          <div class="receipt-viewer__stage ${zoomed ? 'is-zoomed' : ''}" id="receipt-viewer-stage">
+          <div class="receipt-viewer__stage ${zoomed ? 'is-zoomed' : ''} ${list.length > 1 && !zoomed ? 'is-swipeable' : ''}" id="receipt-viewer-stage">
             <img
               src="${escapeHtml(current.url)}"
               alt="レシート写真"
               class="receipt-viewer__img ${zoomed ? 'is-zoomed' : ''}"
               id="receipt-viewer-img"
+              draggable="false"
             >
             ${
               list.length > 1
@@ -747,7 +764,7 @@ export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = nul
           </div>
 
           <div class="receipt-viewer__footer">
-            <span class="receipt-viewer__meta">${escapeHtml(metaParts.join(' ・ ') || 'タップで拡大 / 等倍切替')}</span>
+            <span class="receipt-viewer__meta">${escapeHtml(metaParts.join(' ・ ') || fallbackMeta)}</span>
             <button type="button" class="receipt-viewer__zoom-btn" id="receipt-viewer-zoom-btn">
               ${zoomed ? '全体表示' : '拡大表示'}
             </button>
@@ -756,25 +773,154 @@ export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = nul
       `;
 
       const closeBtn = document.getElementById('receipt-viewer-close-btn');
+      const stageEl = document.getElementById('receipt-viewer-stage');
+      const imgEl = document.getElementById('receipt-viewer-img');
+
       closeBtn?.addEventListener('click', () => finalizeActiveModal(undefined));
 
-      const toggleZoom = () => {
+      document.getElementById('receipt-viewer-zoom-btn')?.addEventListener('click', () => {
         zoomed = !zoomed;
         renderViewer();
-      };
-      document.getElementById('receipt-viewer-img')?.addEventListener('click', toggleZoom);
-      document.getElementById('receipt-viewer-zoom-btn')?.addEventListener('click', toggleZoom);
+      });
 
       document.getElementById('receipt-viewer-prev')?.addEventListener('click', () => {
-        index = (index - 1 + list.length) % list.length;
-        zoomed = false;
-        renderViewer();
+        goToRelative(-1);
       });
       document.getElementById('receipt-viewer-next')?.addEventListener('click', () => {
-        index = (index + 1) % list.length;
-        zoomed = false;
-        renderViewer();
+        goToRelative(1);
       });
+
+      // スライドイン演出（切替直後）
+      if (slideFrom && imgEl && !prefersReducedMotion()) {
+        const offset = slideFrom === 'right' ? 36 : -36;
+        imgEl.classList.add('is-dragging');
+        imgEl.style.transform = `translate3d(${offset}px, 0, 0)`;
+        imgEl.style.opacity = '0.25';
+        requestAnimationFrame(() => {
+          if (!imgEl.isConnected) return;
+          imgEl.classList.remove('is-dragging');
+          imgEl.style.transform = '';
+          imgEl.style.opacity = '';
+        });
+      }
+
+      // 複数枚＆非ズーム時：左右スワイプで写真を切替（タッチ＋マウス対応）
+      if (list.length > 1 && !zoomed && stageEl && imgEl) {
+        let swipe = null;
+
+        const beginSwipe = (x, y) => {
+          swipe = {
+            startX: x,
+            startY: y,
+            dx: 0,
+            mode: 'pending',
+            width: stageEl.clientWidth || 360,
+            samples: [{ x, t: performance.now() }],
+          };
+        };
+
+        const moveSwipe = (x, y, ev) => {
+          if (!swipe || swipe.mode === 'ignored') return;
+          const dx = x - swipe.startX;
+          const dy = y - swipe.startY;
+          if (swipe.mode === 'pending') {
+            if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+            if (Math.abs(dx) <= Math.abs(dy) * 1.15) {
+              swipe.mode = 'ignored';
+              return;
+            }
+            swipe.mode = 'dragging';
+            imgEl.classList.add('is-dragging');
+          }
+          if (ev && ev.cancelable) ev.preventDefault();
+          swipe.dx = dx;
+          const now = performance.now();
+          swipe.samples.push({ x, t: now });
+          while (swipe.samples.length > 2 && now - swipe.samples[0].t > 100) {
+            swipe.samples.shift();
+          }
+          imgEl.style.transform = `translate3d(${dx}px, 0, 0)`;
+          imgEl.style.opacity = String(
+            Math.max(0.4, 1 - Math.abs(dx) / (swipe.width * 1.35))
+          );
+        };
+
+        const endSwipe = (cancelled = false) => {
+          const s = swipe;
+          swipe = null;
+          if (!s || s.mode !== 'dragging') return;
+
+          imgEl.classList.remove('is-dragging');
+
+          let velocity = 0;
+          const samples = s.samples;
+          if (samples.length >= 2 && performance.now() - samples[samples.length - 1].t <= 100) {
+            const dt = samples[samples.length - 1].t - samples[0].t;
+            if (dt > 0) {
+              velocity = (samples[samples.length - 1].x - samples[0].x) / dt;
+            }
+          }
+
+          const threshold = Math.max(48, s.width * 0.22);
+          const fast = Math.abs(velocity) >= 0.35;
+          if (!cancelled && (s.dx <= -threshold || (fast && velocity < 0 && s.dx < -20))) {
+            goToRelative(1);
+            return;
+          }
+          if (!cancelled && (s.dx >= threshold || (fast && velocity > 0 && s.dx > 20))) {
+            goToRelative(-1);
+            return;
+          }
+
+          imgEl.style.transform = '';
+          imgEl.style.opacity = '';
+        };
+
+        stageEl.addEventListener(
+          'touchstart',
+          (e) => {
+            if (e.touches.length !== 1) {
+              endSwipe(true);
+              return;
+            }
+            if (e.target.closest('.receipt-viewer__arrow')) return;
+            beginSwipe(e.touches[0].clientX, e.touches[0].clientY);
+          },
+          { passive: true }
+        );
+
+        stageEl.addEventListener(
+          'touchmove',
+          (e) => {
+            if (!swipe) return;
+            if (e.touches.length !== 1) {
+              endSwipe(true);
+              return;
+            }
+            moveSwipe(e.touches[0].clientX, e.touches[0].clientY, e);
+          },
+          { passive: false }
+        );
+
+        stageEl.addEventListener('touchend', () => endSwipe(false), { passive: true });
+        stageEl.addEventListener('touchcancel', () => endSwipe(true), { passive: true });
+
+        stageEl.addEventListener('mousedown', (e) => {
+          if (e.button !== 0 || e.target.closest('.receipt-viewer__arrow')) return;
+          beginSwipe(e.clientX, e.clientY);
+          const onMouseMove = (me) => moveSwipe(me.clientX, me.clientY, me);
+          const onMouseUp = () => {
+            clearMouseListeners();
+            endSwipe(false);
+          };
+          window.addEventListener('mousemove', onMouseMove);
+          window.addEventListener('mouseup', onMouseUp);
+          activeMouseCleanup = () => {
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+          };
+        });
+      }
 
       document.getElementById('receipt-viewer-download-btn')?.addEventListener('click', () => {
         const ext = current.ext || (current.mimeType === 'image/webp' ? 'webp' : 'jpg');

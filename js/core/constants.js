@@ -5,13 +5,22 @@
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.0.1';
 
 export const CHANGELOG_ENTRIES = [
   {
-    version: '3.0.0',
+    version: '3.0.1',
     date: '2026-12-29',
     tag: '最新',
+    title: '写真登録の修正',
+    items: [
+      '写真周りの軽微な問題の修正',
+    ],
+  },
+  {
+    version: '3.0.0',
+    date: '2026-12-29',
+    tag: '',
     title: 'レシート写真登録機能を追加',
     items: [
       'カメラ撮影や写真選択で明細にレシート写真を紐づけ可能に',
