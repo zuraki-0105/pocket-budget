@@ -297,7 +297,7 @@ export function renderSettingsView() {
           </div>
 
           <label class="settings-row settings-row--static settings-row--toggle" for="continuous-keep-cat-checkbox">
-            <span class="settings-row__icon settings-row__icon--teal">${renderUiIcon('repeat', 'settings-row__svg')}</span>
+            <span class="settings-row__icon settings-row__icon--green">${renderUiIcon('continuous', 'settings-row__svg')}</span>
             <span class="settings-row__body">
               <span class="settings-row__label">連続入力でカテゴリを引き継ぐ</span>
             </span>
