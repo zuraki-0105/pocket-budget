@@ -787,6 +787,7 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
           type="file"
           id="tx-receipt-library-input-${key}"
           accept="image/*"
+          multiple
           hidden
         >
       </div>
@@ -1095,28 +1096,58 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
     renderReceiptThumbs();
   };
 
-  const handleSelectedFile = async (file) => {
-    if (!file) return;
-    if (getDraftReceiptCount(draft) >= MAX_RECEIPTS_PER_TX) {
+  let selectingFiles = false;
+
+  const handleSelectedFiles = async (fileList) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0 || selectingFiles) return;
+
+    const remaining = MAX_RECEIPTS_PER_TX - getDraftReceiptCount(draft);
+    if (remaining <= 0) {
       showToast(`写真は1明細につき最大${MAX_RECEIPTS_PER_TX}枚まで添付できます`, 'info');
       return;
     }
-    const result = await openReceiptCropModal(file);
-    if (!result || !result.blob) return;
-    if (!thumbsEl.isConnected) return;
 
-    const url = URL.createObjectURL(result.blob);
-    draft.pendingReceipts.push({
-      tempId: generateId('rcpt'),
-      blob: result.blob,
-      mimeType: result.mimeType,
-      ext: result.ext,
-      width: result.width,
-      height: result.height,
-      size: result.size,
-      url,
-    });
-    renderReceiptThumbs();
+    const targets = files.slice(0, remaining);
+    if (files.length > remaining) {
+      showToast(
+        `上限（最大${MAX_RECEIPTS_PER_TX}枚）のため先頭${targets.length}枚を取り込みます`,
+        'info',
+        3200
+      );
+    }
+
+    selectingFiles = true;
+    try {
+      const total = targets.length;
+      for (let i = 0; i < total; i += 1) {
+        if (!thumbsEl.isConnected) break;
+        const result = await openReceiptCropModal(targets[i], {
+          batchIndex: i + 1,
+          batchTotal: total,
+        });
+        if (!result || !result.blob) {
+          // キャンセル時は残りの連続取り込みを終了（それまでに確定した写真は保持）
+          break;
+        }
+        if (!thumbsEl.isConnected) break;
+
+        const url = URL.createObjectURL(result.blob);
+        draft.pendingReceipts.push({
+          tempId: generateId('rcpt'),
+          blob: result.blob,
+          mimeType: result.mimeType,
+          ext: result.ext,
+          width: result.width,
+          height: result.height,
+          size: result.size,
+          url,
+        });
+        renderReceiptThumbs();
+      }
+    } finally {
+      selectingFiles = false;
+    }
   };
 
   cameraBtn?.addEventListener('click', () => {
@@ -1132,15 +1163,15 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
   });
 
   cameraInput?.addEventListener('change', () => {
-    const file = cameraInput.files?.[0] || null;
+    const files = Array.from(cameraInput.files || []);
     cameraInput.value = '';
-    handleSelectedFile(file);
+    handleSelectedFiles(files);
   });
 
   libraryInput?.addEventListener('change', () => {
-    const file = libraryInput.files?.[0] || null;
+    const files = Array.from(libraryInput.files || []);
     libraryInput.value = '';
-    handleSelectedFile(file);
+    handleSelectedFiles(files);
   });
 
   thumbsEl.addEventListener('click', (e) => {

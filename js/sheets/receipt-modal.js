@@ -92,12 +92,16 @@ function isQuadSelfIntersecting(corners) {
  * 選択画像から四隅自動認識→手動微調整→台形補正プレビュー確認を行い、圧縮済み Blob 情報を返す
  * キャンセル時は null を返す
  * @param {File | Blob} file
+ * @param {{ batchIndex?: number, batchTotal?: number }} [options]
  * @returns {Promise<{ blob: Blob, mimeType: string, ext: string, width: number, height: number, size: number, filterMode: string } | null>}
  */
-export function openReceiptCropModal(file) {
+export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = {}) {
   if (activeModalSession) {
     finalizeActiveModal(activeModalSession.cancelValue ?? null);
   }
+
+  const batchSuffix =
+    batchTotal > 1 && batchIndex >= 1 ? ` (${batchIndex}/${batchTotal})` : '';
 
   return new Promise((resolve) => {
     const previousFocus = capturePreviousFocus();
@@ -150,7 +154,7 @@ export function openReceiptCropModal(file) {
           <div class="receipt-crop__header">
             <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">キャンセル</button>
             <div class="receipt-crop__title-group">
-              <h2 id="receipt-modal-title" class="receipt-crop__title">レシートを読み込み中</h2>
+              <h2 id="receipt-modal-title" class="receipt-crop__title">${escapeHtml(`読み込み中${batchSuffix}`)}</h2>
             </div>
             <span class="receipt-crop__nav-spacer" aria-hidden="true"></span>
           </div>
@@ -176,7 +180,7 @@ export function openReceiptCropModal(file) {
           <div class="receipt-crop__header">
             <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">キャンセル</button>
             <div class="receipt-crop__title-group">
-              <h2 id="receipt-modal-title" class="receipt-crop__title">範囲を調整</h2>
+              <h2 id="receipt-modal-title" class="receipt-crop__title">${escapeHtml(`範囲を調整${batchSuffix}`)}</h2>
             </div>
             <button type="button" class="receipt-crop__nav-btn receipt-crop__nav-btn--primary" id="receipt-crop-next-btn">次へ</button>
           </div>
@@ -570,7 +574,7 @@ export function openReceiptCropModal(file) {
           <div class="receipt-crop__header">
             <button type="button" class="receipt-crop__nav-btn" id="receipt-preview-back-btn">戻る</button>
             <div class="receipt-crop__title-group">
-              <h2 id="receipt-modal-title" class="receipt-crop__title">仕上がりを確認</h2>
+              <h2 id="receipt-modal-title" class="receipt-crop__title">${escapeHtml(`仕上がりを確認${batchSuffix}`)}</h2>
             </div>
             <button type="button" class="receipt-crop__nav-btn receipt-crop__nav-btn--primary" id="receipt-preview-save-btn" disabled>登録する</button>
           </div>
