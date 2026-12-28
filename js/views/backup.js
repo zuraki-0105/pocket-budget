@@ -40,6 +40,7 @@ import {
   dom,
   getAvailableFiscalYears,
   getLocalDataByteSize,
+  getLocalReceiptStats,
   reloadMemoryState,
   resetTransientViewFilters,
   state,
@@ -129,7 +130,7 @@ export function renderBackupView() {
           ${ghStatusBadgeHtml}
         </div>
         <p class="settings-help">
-          非公開リポジトリ上の同じ JSON ファイルへ毎回自動で上書き保存します。設定情報とトークンはこの端末内だけに保存され、バックアップデータには含まれません。
+          非公開リポジトリ上の同じ JSON ファイルへ毎回自動で上書き保存します。レシート写真は同リポジトリ内の <code>receipts/</code> フォルダへ差分同期されます。設定情報とトークンはこの端末内だけに保存され、バックアップデータには含まれません。
         </p>
         ${githubGuideHtml}
         <form id="github-config-form" class="github-form" novalidate>
@@ -335,6 +336,7 @@ export function renderBackupView() {
     `;
 
   const availableYears = getAvailableFiscalYears();
+  const receiptStats = getLocalReceiptStats();
   if (
     state.csvExportRange !== 'all' &&
     !availableYears.includes(Number(state.csvExportRange))
@@ -395,7 +397,7 @@ export function renderBackupView() {
             <input type="file" id="import-json-input" accept=".json,application/json" hidden>
           </div>
           <p class="settings-help">
-            カテゴリ・全期間の明細・定型明細・固定費ルール・ゴミ箱を1つのJSONファイルに保存します。復元時は現在のデータをすべて上書きします。
+            カテゴリ・全期間の明細・定型明細・固定費ルール・ゴミ箱を1つのJSONファイルに保存します。復元時は現在のデータをすべて上書きします。※レシート写真本体は容量節約のため手動JSONには含まれません（GitHub自動バックアップ時は別ファイルとして同期されます）。
           </p>
         </div>
       </section>
@@ -437,6 +439,10 @@ export function renderBackupView() {
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">カテゴリ数</span>
             <span class="settings-meta-row__val tabular-nums">${state.categories.length}件</span>
+          </div>
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">レシート写真</span>
+            <span class="settings-meta-row__val tabular-nums">${receiptStats.count.toLocaleString('ja-JP')}枚${receiptStats.count > 0 ? `（${escapeHtml(formatByteSize(receiptStats.bytes))}）` : ''}</span>
           </div>
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">データ容量</span>
@@ -687,7 +693,8 @@ export function renderBackupView() {
         state.allCategories,
         state.allTransactions,
         state.allTemplates,
-        state.allRecurringRules
+        state.allRecurringRules,
+        state.receiptMetas
       );
       showToast(`${filename} を保存しました`, 'success');
       renderBackupView();

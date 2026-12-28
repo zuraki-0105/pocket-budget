@@ -212,6 +212,7 @@
 | `flagged` | boolean | 任意 | フラグ付き明細の場合 `true` |
 | `fixedCost` | boolean | 任意 | 固定費マーク付き明細の場合 `true`（未設定時は `recurringId` 有無で判定、自動生成明細で手動OFF時は `false`） |
 | `dayOrder` | number | 任意 | 同一日付内の手動並び替え順（昇順整数、編集モードでドラッグ並び替え時に付与） |
+| `receiptIds` | string[] | 任意 | 紐づくレシート写真ID配列（`receipts` ストア参照、最大5枚） |
 | `historyDeletedAt` | number | 任意 | 履歴タブから非表示にしたUnixタイムスタンプ（月別集計には影響しない） |
 | `recurringId` | string | 任意 | 固定費ルールから自動生成された場合のルールID |
 | `recurringYearMonth` | string | 任意 | 固定費ルールから自動生成された対象年月（`YYYY-MM`） |
@@ -273,6 +274,24 @@
 | `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
 | `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
 
+### 6.5 `receipts` ストア（v4追加・レシート・切符写真）
+* `keyPath: "id"` / インデックス: `transactionId`
+* 明細に紐づけるレシートや切符の写真（長辺最大 1200px、WebP 優先・非対応環境は JPEG 圧縮 `Blob`）をトランザクション本体と分離保存し、通常起動・集計の高速性を維持する。
+* 明細のゴミ箱移動時は保持し、明細の完全削除・30日自動削除・ゴミ箱を空にする・初期化時に連動削除する。GitHub 自動バックアップ連携時は `backup.json` には軽量なメタ情報のみ含め、画像実体は同リポジトリ内の `receipts/<id>.<ext>` へ差分同期する。
+
+| フィールド | 型 | 必須 | 制約・説明 |
+| :--- | :--- | :--- | :--- |
+| `id` | string | 必須 | 一意ID（英数字・`_`・`-`） |
+| `transactionId` | string | 必須 | 紐づく `transactions.id` |
+| `mimeType` | string | 必須 | `"image/webp"` または `"image/jpeg"` |
+| `ext` | string | 必須 | `"webp"` または `"jpg"` |
+| `width` | number | 任意 | 補正後画像の幅（px） |
+| `height` | number | 任意 | 補正後画像の高さ（px） |
+| `size` | number | 任意 | 圧縮後ファイルサイズ（bytes） |
+| `blob` | Blob | 必須 | 圧縮済み画像バイナリ |
+| `createdAt` | number | 必須 | 作成Unixタイムスタンプ（ミリ秒） |
+| `updatedAt` | number | 必須 | 更新Unixタイムスタンプ（ミリ秒） |
+
 ## 7. 推奨ディレクトリ構成
 
 ```text
@@ -292,6 +311,7 @@
     ├── db/                     # IndexedDB データアクセス層（機能別）
     │   ├── connection.js       # 接続・マイグレーション・初期シード・トランザクション基盤
     │   ├── records.js          # 明細・カテゴリ・定型・固定費の基本 CRUD
+    │   ├── receipts.js         # レシート写真 Blob の読み書き・削除
     │   └── trash.js            # ゴミ箱管理・期限自動削除・一括復元・初期化
     ├── core/                   # アプリ基盤モジュール
     │   ├── constants.js        # バージョン情報・履歴・定数・カラーパレット
@@ -321,12 +341,14 @@
     │   ├── tx-add-sheet.js     # 収支追加シート本体・フッター・スワイプページャー
     │   ├── tx-edit-sheet.js    # 明細編集・保存・削除
     │   ├── tx-filter-sheet.js  # 月別明細の絞り込みポップアップ
+    │   ├── receipt-modal.js    # レシート四隅手動調整モーダル（ルーペ付き）＆拡大ビューア
     │   ├── category-sheet.js   # カテゴリ作成・編集シート
     │   └── recurring-sheet.js  # 定型明細・固定費ルール作成/編集シート
     ├── icons.js                # 内蔵SVGアイコン定義集（160種）
     ├── charts.js               # 自前SVGグラフ描画（円グラフ・棒グラフ）
     ├── export.js               # JSONバリデーション/復元・BOM付きCSVエクスポート
-    ├── github-sync.js          # GitHub 非公開リポジトリ通信（Contents/Blob API）
+    ├── github-sync.js          # GitHub 非公開リポジトリ通信（Contents/Blob API・receipts差分同期）
+    ├── receipt-scanner.js      # 四隅自動認識・3x3ホモグラフィ台形補正・画質補正＆圧縮
     └── utils.js                # 年度計算・日付処理・通貨フォーマット・電卓評価・検証
 ```
 

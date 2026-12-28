@@ -78,13 +78,14 @@ PC のローカル IP アドレスを `ipconfig` で確認し、スマホのブ�
 ├── js/
 │   ├── app.js          # エントリーポイント（初期化・イベント結線・起動）
 │   ├── db.js           # IndexedDB 互換バレル
-│   ├── db/             # IndexedDB 層（connection / records / trash）
+│   ├── db/             # IndexedDB 層（connection / records / receipts / trash）
 │   ├── core/           # アプリ基盤（constants / state / router / page-transition / swipe-row / bottom-sheet / pwa / ui-feedback / github-sync-controller / recurring-engine）
 │   ├── views/          # 各画面ビュー（month / folders / annual / settings / backup / guide / changelog / trash / categories / recurring）
-│   ├── sheets/         # 入力・編集ボトムシート・ポップアップ（tx-form-helpers / tx-add-panes / tx-add-sheet / tx-edit-sheet / tx-filter-sheet / category-sheet / recurring-sheet）
+│   ├── sheets/         # 入力・編集ボトムシート・ポップアップ（tx-form-helpers / tx-add-panes / tx-add-sheet / tx-edit-sheet / tx-filter-sheet / receipt-modal / category-sheet / recurring-sheet）
 │   ├── charts.js       # 自前 SVG グラフ（円グラフ・棒グラフ）
 │   ├── export.js       # JSON バックアップ/復元・BOM 付き CSV 出力
-│   ├── github-sync.js  # GitHub 非公開リポジトリ通信（Contents/Blob API）
+│   ├── github-sync.js  # GitHub 非公開リポジトリ通信（Contents/Blob API・receipts 差分同期）
+│   ├── receipt-scanner.js # レシート四隅自動認識・台形補正・画質補正＆圧縮
 │   ├── icons.js        # 内蔵 SVG アイコン定義
 │   └── utils.js        # 日付・年度計算・電卓式評価・バリデーション
 ├── icons/              # PWA アプリアイコン

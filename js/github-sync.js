@@ -183,6 +183,44 @@ function base64ToUtf8(base64) {
 }
 
 /**
+ * Blob を安全に Base64 エンコード
+ */
+async function blobToBase64(blob) {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Base64 文字列から Blob を生成
+ */
+function base64ToBlob(base64, mimeType = 'image/jpeg') {
+  const cleaned = String(base64 || '').replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType || 'image/jpeg' });
+}
+
+/**
+ * バックアップ JSON パスに対応するレシート格納ディレクトリ（同一親フォルダ配下の receipts）を返す
+ */
+export function getGithubReceiptsDir(backupPath = DEFAULT_PATH) {
+  const norm = normalizeRepoFilePath(backupPath);
+  const idx = norm.lastIndexOf('/');
+  if (idx < 0) return 'receipts';
+  const parent = norm.slice(0, idx);
+  return parent ? `${parent}/receipts` : 'receipts';
+}
+
+/**
  * リポジトリ内のファイルパスをURLエンコード（スラッシュは区切りとして保持）
  */
 function encodeContentsPath(path) {
@@ -604,5 +642,219 @@ export async function downloadBackupFromGithub(config) {
     jsonText: base64ToUtf8(blobData.content),
     sha: meta.sha,
     size: Number(blobData.size) || meta.size,
+  };
+}
+
+/**
+ * レシート画像の差分送信前に、Private設定および backup.json の競合を事前検証する
+ */
+export async function verifyBackupSyncConflict(
+  config,
+  { expectedSha = null, forceOverwrite = false } = {}
+) {
+  await verifyPrivateRepository(config);
+  const meta = await fetchRemoteFileMeta(config);
+  if (!forceOverwrite && meta.exists && meta.sha) {
+    if (!expectedSha || meta.sha !== expectedSha) {
+      const updatedAt = await fetchLatestCommitDate(config);
+      const err = new Error(
+        'GitHub 上のバックアップが別の端末などから更新されているため、上書きを中止しました。'
+      );
+      err.isConflict = true;
+      err.remoteSha = meta.sha;
+      err.remoteSize = meta.size || 0;
+      err.remoteUpdatedAt = updatedAt;
+      throw err;
+    }
+  }
+  return meta;
+}
+
+/**
+ * GitHub 上の receipts/ フォルダ内の画像ファイル一覧を取得する（未作成時は空を返す）
+ */
+export async function listGithubReceiptFiles(config) {
+  const dir = getGithubReceiptsDir(config.path);
+  const encodedDir = encodeContentsPath(dir);
+  const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${encodedDir}?ref=${encodeURIComponent(config.branch)}`;
+
+  const res = await githubFetch(url, {
+    method: 'GET',
+    headers: buildHeaders(config.token),
+  });
+
+  const byId = new Map();
+  const byName = new Map();
+  const files = [];
+
+  if (res.status === 404) {
+    return { dir, files, byId, byName };
+  }
+  if (!res.ok) {
+    throw await createGithubApiError(res);
+  }
+
+  const data = await res.json();
+  if (!Array.isArray(data)) {
+    return { dir, files, byId, byName };
+  }
+
+  for (const item of data) {
+    if (!item || item.type !== 'file' || typeof item.name !== 'string') continue;
+    const match = /^([A-Za-z0-9_-]{1,80})\.(webp|jpg|jpeg|png)$/i.exec(item.name);
+    if (!match) continue;
+    const receiptId = match[1];
+    const ext = match[2].toLowerCase();
+    const entry = {
+      name: item.name,
+      path: item.path || `${dir}/${item.name}`,
+      sha: item.sha || null,
+      size: Number(item.size) || 0,
+      receiptId,
+      ext,
+    };
+    files.push(entry);
+    byId.set(receiptId, entry);
+    byName.set(item.name, entry);
+  }
+
+  return { dir, files, byId, byName };
+}
+
+/**
+ * レシート画像1枚を GitHub の receipts/<id>.<ext> へアップロードする（直列実行前提）
+ */
+export async function uploadReceiptFileToGithub(
+  config,
+  receiptRecord,
+  { existingSha = null } = {}
+) {
+  if (!receiptRecord || !receiptRecord.id || !(receiptRecord.blob instanceof Blob)) {
+    throw new Error('アップロード対象のレシート画像データが不正です。');
+  }
+  const safeId = String(receiptRecord.id).trim();
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(safeId)) {
+    throw new Error('レシートIDの形式が不正です。');
+  }
+  const rawExt = String(
+    receiptRecord.ext || (receiptRecord.mimeType === 'image/webp' ? 'webp' : 'jpg')
+  ).toLowerCase();
+  const ext = ['webp', 'jpg', 'jpeg', 'png'].includes(rawExt) ? rawExt : 'jpg';
+
+  const dir = getGithubReceiptsDir(config.path);
+  const filePath = `${dir}/${safeId}.${ext}`;
+  const encodedPath = encodeContentsPath(filePath);
+  const putUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${encodedPath}`;
+  const encodedContent = await blobToBase64(receiptRecord.blob);
+
+  const body = {
+    message: `chore(receipt): add receipt ${safeId}`,
+    content: encodedContent,
+    branch: config.branch,
+  };
+  if (existingSha) {
+    body.sha = existingSha;
+  }
+
+  const res = await githubFetch(putUrl, {
+    method: 'PUT',
+    headers: buildHeaders(config.token, true),
+    body: JSON.stringify(body),
+  });
+
+  // 同IDファイルが既に存在する場合は不変データのため冪等成功とみなす
+  if (res.status === 422 && !existingSha) {
+    return { path: filePath, sha: null, skipped: true };
+  }
+
+  if (!res.ok) {
+    throw await createGithubApiError(res);
+  }
+
+  const result = await res.json();
+  return {
+    path: filePath,
+    sha: result?.content?.sha || null,
+    skipped: false,
+  };
+}
+
+/**
+ * GitHub 上の不要なレシート画像1枚を削除する
+ */
+export async function deleteReceiptFileFromGithub(config, filePath, sha) {
+  if (!filePath || !sha) return false;
+  const encodedPath = encodeContentsPath(filePath);
+  const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${encodedPath}`;
+  const res = await githubFetch(url, {
+    method: 'DELETE',
+    headers: buildHeaders(config.token, true),
+    body: JSON.stringify({
+      message: `chore(receipt): remove unused receipt ${filePath.split('/').pop() || ''}`,
+      sha,
+      branch: config.branch,
+    }),
+  });
+  if (res.status === 404) return true;
+  if (!res.ok) {
+    throw await createGithubApiError(res);
+  }
+  return true;
+}
+
+/**
+ * GitHub 上のレシート画像1枚を Blob としてダウンロードする（存在しない場合は null）
+ */
+export async function downloadReceiptFileFromGithub(
+  config,
+  filePath,
+  mimeType = 'image/jpeg'
+) {
+  const encodedPath = encodeContentsPath(filePath);
+  const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(config.branch)}`;
+  const res = await githubFetch(url, {
+    method: 'GET',
+    headers: buildHeaders(config.token),
+  });
+
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    throw await createGithubApiError(res);
+  }
+
+  const data = await res.json();
+  if (!data || Array.isArray(data) || data.type !== 'file') {
+    return null;
+  }
+
+  if (typeof data.content === 'string' && data.content.length > 0 && data.encoding === 'base64') {
+    const blob = base64ToBlob(data.content, mimeType);
+    return {
+      blob,
+      sha: data.sha || null,
+      size: blob.size || Number(data.size) || 0,
+    };
+  }
+
+  if (!data.sha) return null;
+  const blobUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/git/blobs/${encodeURIComponent(data.sha)}`;
+  const blobRes = await githubFetch(blobUrl, {
+    method: 'GET',
+    headers: buildHeaders(config.token),
+  });
+  if (blobRes.status === 404) return null;
+  if (!blobRes.ok) {
+    throw await createGithubApiError(blobRes);
+  }
+  const blobData = await blobRes.json();
+  if (!blobData || typeof blobData.content !== 'string') return null;
+
+  const blob = base64ToBlob(blobData.content, mimeType);
+  return {
+    blob,
+    sha: data.sha,
+    size: blob.size || Number(blobData.size) || 0,
   };
 }

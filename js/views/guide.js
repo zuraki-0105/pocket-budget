@@ -93,9 +93,16 @@ export function renderGuideView() {
             <span>「今回の入力を定型にも追加」を ON にすると保存と同時に定型登録されます。</span>
           </div>
         </div>
+        <div class="guide-feature-pill">
+          <span class="guide-feature-pill__icon">${renderUiIcon('receipt', 'guide-feature-pill__svg')}</span>
+          <div class="guide-feature-pill__body">
+            <strong>レシート・切符写真</strong>
+            <span>カメラ撮影や写真選択で四隅を自動認識・台形補正し、拡大ルーペで微調整して最大5枚まで紐づけできます。</span>
+          </div>
+        </div>
       </div>
       <p class="guide-card__text">
-        画面下部の共通バーでは日付欄の <strong>左右矢印</strong> で日付を1日ずつ前後でき、その横で <strong>フラグ</strong>・<strong>固定費マーク</strong> の設定ができます。別の月の日付を選ぶと、その月に自動で振り分けられます。
+        タイトル横の <strong>連続</strong> トグルを ON にすると保存後も画面が閉じず続けて入力できます（設定の「詳細設定」でカテゴリ引き継ぎも設定可能）。画面下部の共通バーでは日付欄の <strong>左右矢印</strong> で日付を1日ずつ前後でき、その横で <strong>フラグ</strong>・<strong>固定費マーク</strong> の設定ができます。別の月の日付を選ぶと、その月に自動で振り分けられます。
       </p>
     </article>
 
@@ -147,8 +154,8 @@ export function renderGuideView() {
       </div>
       <ul class="info-list">
         <li><strong>名前検索:</strong> 明細一覧の検索ボックスで名前・カテゴリ名・メモをリアルタイム検索できます。右のタブで <strong>「この月」／「全期間」</strong> を切り替えられます（全期間で件数が多いときは「さらに表示」で段階的に読み込めます）。</li>
-        <li><strong>並び替え・絞り込み:</strong> 日付順／金額順（昇順・降順）の切替に加え、<strong>「絞り込み」ボタン</strong>から開くポップアップで収支（支出・収入）、フラグ・固定費、アイコン一覧からの複数カテゴリを選んで絞り込めます。適用中の条件は一覧上のチップから個別に解除できます。</li>
-        <li><strong>編集と削除:</strong> 明細をタップで編集画面を開きます（フラグ・固定費マークの切替も可能です）。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
+        <li><strong>並び替え・絞り込み・編集モード:</strong> 日付順／金額順（昇順・降順）の切替に加え、<strong>「絞り込み」ボタン</strong>から開くポップアップで収支（支出・収入）、フラグ・固定費、アイコン一覧からの複数カテゴリを選んで絞り込めます。右端の <strong>「編集」</strong> を ON にすると、同じ日付内の明細をドラッグで並び替えたり、1回の左スワイプで手軽にゴミ箱へ移動したりできます。</li>
+        <li><strong>編集と削除・レシート確認:</strong> 明細をタップで編集画面を開きます（フラグ・固定費マークの切替や添付レシートの拡大表示・保存・追加削除が可能です）。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
       </ul>
       <figure class="guide-figure">
         <img
@@ -404,7 +411,7 @@ export function renderGuideView() {
         </div>
       </div>
       <ul class="info-list">
-        <li><strong>自動で同じファイルへ上書き:</strong> 明細・カテゴリ・定型・固定費を変更すると約 2.5 秒後に <code>backup.json</code> へ自動で上書き保存します（毎回ファイルを手動保存する手間が不要）。</li>
+        <li><strong>自動で同じファイルへ上書き:</strong> 明細・カテゴリ・定型・固定費を変更すると約 2.5 秒後に <code>backup.json</code> へ自動で上書き保存します。レシート写真は同リポジトリ内の <code>receipts/</code> フォルダへ未送信分だけ差分同期され、完全削除した写真も自動整理されます。</li>
         <li><strong>オフライン耐性:</strong> 電波がない場所での入力も「未同期」として記憶し、オンライン復帰時・アプリ再表示時に自動で送信します。</li>
         <li><strong>安全設計・競合保護:</strong> 送信前に非公開リポジトリか再検証し、トークンはバックアップ JSON には一切含まれません。別端末から先に更新されていた場合は競合を検知して自動上書きを停止・通知するため、誤上書きを防ぎます。また家計簿初期化時は自動同期を自動で OFF にします。</li>
       </ul>

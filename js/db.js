@@ -5,6 +5,7 @@
 export {
   DbUnavailableError,
   STORE_CATEGORIES,
+  STORE_RECEIPTS,
   STORE_RECURRING,
   STORE_TEMPLATES,
   STORE_TRANSACTIONS,
@@ -52,3 +53,14 @@ export {
   restoreTemplateFromTrash,
   restoreTransactionFromTrash,
 } from './db/trash.js';
+
+export {
+  getAllReceiptMetas,
+  getAllReceipts,
+  getReceiptById,
+  getReceiptsByIds,
+  getReceiptsByTransactionId,
+  putReceipt,
+  putReceiptsBatch,
+  removeReceiptsBatch,
+} from './db/receipts.js';

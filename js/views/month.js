@@ -250,6 +250,11 @@ export function renderMonthView(route) {
           <span class="tx-row__title-row">
             <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
             ${
+              Array.isArray(tx.receiptIds) && tx.receiptIds.length > 0
+                ? `<span class="tx-receipt-badge" aria-label="レシート写真 ${tx.receiptIds.length}枚">${renderUiIcon('receipt', 'tx-receipt-badge__svg')}${tx.receiptIds.length > 1 ? `<span class="tx-receipt-badge__count tabular-nums">${tx.receiptIds.length}</span>` : ''}</span>`
+                : ''
+            }
+            ${
               isFlagged
                 ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
                 : ''

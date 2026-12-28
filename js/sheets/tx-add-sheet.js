@@ -35,6 +35,7 @@ import {
   createEmptyAddDraft,
   getActiveAddDraft,
   getDisplayCategoriesForPicker,
+  revokeDraftReceiptUrls,
   sheetPagerState,
 } from './tx-form-helpers.js';
 import {
@@ -95,6 +96,10 @@ export function openTransactionSheet(existingTx) {
       flagged: Boolean(existingTx.flagged),
       fixedCost: isTransactionFixedCost(existingTx),
       saveAsTemplate: false,
+      receiptIds: Array.isArray(existingTx.receiptIds) ? [...existingTx.receiptIds] : [],
+      pendingReceipts: [],
+      removedReceiptIds: [],
+      loadedReceiptMap: new Map(),
     };
     state.sheet = { mode: 'transaction', isEdit: true, form };
   } else {
@@ -564,6 +569,9 @@ export function syncAddSheetFooter() {
         flagged: cur.flagged,
         fixedCost: cur.fixedCost,
         saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
+        receiptIds: activeDraft.receiptIds || [],
+        pendingReceipts: activeDraft.pendingReceipts || [],
+        removedReceiptIds: activeDraft.removedReceiptIds || [],
       });
     });
   }
@@ -628,6 +636,7 @@ export function resetAddSheetForContinuousEntry(savedForm, { createdTemplate = f
   sheet.fixedCost = false;
 
   if (sheet.tab === 'manual') {
+    revokeDraftReceiptUrls(sheet.manualForm);
     if (state.continuousKeepCategory && savedForm) {
       const keepType = savedForm.type === 'income' ? 'income' : 'expense';
       const validCat = state.categories.find(
@@ -644,6 +653,10 @@ export function resetAddSheetForContinuousEntry(savedForm, { createdTemplate = f
         name: '',
         memo: '',
         saveAsTemplate: false,
+        receiptIds: [],
+        pendingReceipts: [],
+        removedReceiptIds: [],
+        loadedReceiptMap: new Map(),
       };
     } else {
       sheet.manualForm = createEmptyAddDraft('expense');
@@ -664,6 +677,7 @@ export function resetAddSheetForContinuousEntry(savedForm, { createdTemplate = f
   }
 
   if (sheet.tab === 'templates') {
+    revokeDraftReceiptUrls(sheet.templatePick);
     sheet.templateMode = 'list';
     sheet.templatePick = null;
     renderAddSheetPane('templates', { resetScroll: true });
@@ -675,6 +689,7 @@ export function resetAddSheetForContinuousEntry(savedForm, { createdTemplate = f
   }
 
   if (sheet.tab === 'history') {
+    revokeDraftReceiptUrls(sheet.historyPick);
     sheet.historyPick = null;
     renderAddSheetPane('history', { resetScroll: true });
     if (createdTemplate && sheet.renderedPanes?.has('templates')) {

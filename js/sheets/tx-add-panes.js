@@ -45,6 +45,7 @@ import {
   renderCategoryPickerSectionHtml,
   renderInlineTxEditorHtml,
   renderTagPickerFieldHtml,
+  revokeDraftReceiptUrls,
 } from './tx-form-helpers.js';
 import { bindTemplateSortControls, renderTemplateSortControlsHtml } from '../views/recurring.js';
 
@@ -257,6 +258,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
       `;
       paneEl.innerHTML = renderInlineTxEditorHtml(sheet.templatePick, 'template', bannerHtml);
       document.getElementById('tpl-pick-back-btn').addEventListener('click', () => {
+        revokeDraftReceiptUrls(sheet.templatePick);
         sheet.templateMode = 'list';
         sheet.templatePick = null;
         renderAddSheetPane('templates', { resetScroll: true });
@@ -444,6 +446,10 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tpl.type],
             name: tpl.name || '',
             memo: tpl.memo || '',
+            receiptIds: [],
+            pendingReceipts: [],
+            removedReceiptIds: [],
+            loadedReceiptMap: new Map(),
           };
           renderAddSheetPane('templates', { resetScroll: true });
           syncAddSheetFooter();
@@ -470,6 +476,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
       `;
       paneEl.innerHTML = renderInlineTxEditorHtml(sheet.historyPick, 'history', bannerHtml);
       document.getElementById('hist-pick-back-btn').addEventListener('click', () => {
+        revokeDraftReceiptUrls(sheet.historyPick);
         sheet.historyPick = null;
         renderAddSheetPane('history', { resetScroll: true });
         syncAddSheetFooter();
@@ -713,6 +720,10 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             name: tx.name || '',
             memo: tx.memo || '',
             saveAsTemplate: false,
+            receiptIds: [],
+            pendingReceipts: [],
+            removedReceiptIds: [],
+            loadedReceiptMap: new Map(),
           };
           renderAddSheetPane('history', { resetScroll: true });
           syncAddSheetFooter();

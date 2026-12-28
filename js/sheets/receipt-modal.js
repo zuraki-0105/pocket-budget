@@ -1,0 +1,816 @@
+/**
+ * レシート写真の四隅手動調整モーダル（拡大ルーペ付き）＆全画面拡大ビューア
+ */
+
+import { renderUiIcon } from '../icons.js';
+import {
+  DEFAULT_RECEIPT_CORNERS,
+  FULL_RECEIPT_CORNERS,
+  cloneCorners,
+  detectReceiptCorners,
+  encodeReceiptCanvasToBlob,
+  loadReceiptImageCanvas,
+  orderCornersClockwise,
+  rotateCanvas90CW,
+  warpReceiptCanvas,
+} from '../receipt-scanner.js';
+import { escapeHtml, formatByteSize } from '../utils.js';
+import { dom } from '../core/state.js';
+import {
+  focusWithoutScroll,
+  showConfirmDialog,
+  showToast,
+  syncModalInertState,
+} from '../core/ui-feedback.js';
+
+const LOUPE_SIZE = 112;
+const LOUPE_ZOOM = 2.6;
+const HANDLE_HIT_RADIUS = 38;
+
+let activeModalSession = null;
+
+function finalizeActiveModal(resultValue = null) {
+  if (!activeModalSession) return;
+  const session = activeModalSession;
+  activeModalSession = null;
+
+  if (typeof session.cleanup === 'function') {
+    try {
+      session.cleanup();
+    } catch {
+      // 後片付け失敗は無視
+    }
+  }
+
+  dom.receiptOverlay.classList.remove('is-open');
+  dom.receiptOverlay.hidden = true;
+  dom.receiptModal.innerHTML = '';
+  syncModalInertState();
+
+  const prevFocus = session.previousFocus;
+  if (prevFocus && prevFocus.isConnected && !prevFocus.closest('[inert]')) {
+    focusWithoutScroll(prevFocus);
+  }
+
+  if (typeof session.resolve === 'function') {
+    session.resolve(resultValue);
+  }
+}
+
+export function isReceiptModalOpen() {
+  return Boolean(dom.receiptOverlay && !dom.receiptOverlay.hidden);
+}
+
+export function closeReceiptModal() {
+  if (!activeModalSession) return;
+  finalizeActiveModal(activeModalSession.cancelValue ?? null);
+}
+
+function capturePreviousFocus() {
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    (!dom.receiptOverlay || !dom.receiptOverlay.contains(active))
+  ) {
+    return active;
+  }
+  return null;
+}
+
+function isQuadSelfIntersecting(corners) {
+  const ccw = (a, b, c) => (c.y - a.y) * (b.x - a.x) > (b.y - a.y) * (c.x - a.x);
+  const segIntersect = (a, b, c, d) =>
+    ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+  return (
+    segIntersect(corners[0], corners[1], corners[2], corners[3]) ||
+    segIntersect(corners[1], corners[2], corners[3], corners[0])
+  );
+}
+
+/**
+ * 選択画像から四隅自動認識→手動微調整→台形補正プレビュー確認を行い、圧縮済み Blob 情報を返す
+ * キャンセル時は null を返す
+ * @param {File | Blob} file
+ * @returns {Promise<{ blob: Blob, mimeType: string, ext: string, width: number, height: number, size: number, filterMode: string } | null>}
+ */
+export function openReceiptCropModal(file) {
+  if (activeModalSession) {
+    finalizeActiveModal(activeModalSession.cancelValue ?? null);
+  }
+
+  return new Promise((resolve) => {
+    const previousFocus = capturePreviousFocus();
+    let workingCanvas = null;
+    let corners = cloneCorners(DEFAULT_RECEIPT_CORNERS);
+    let autoDetected = false;
+    let step = 'loading'; // 'loading' | 'crop' | 'preview'
+    let filterMode = 'enhanced';
+    let warpedCanvas = null;
+    let encodedResult = null;
+    let encodeSeq = 0;
+    let activeHandleIndex = -1;
+    let activePointerId = null;
+    let dragOffset = { x: 0, y: 0 };
+    let drawRect = { x: 0, y: 0, width: 1, height: 1 };
+    let disposed = false;
+
+    const onWindowResize = () => {
+      if (step === 'crop') {
+        renderCropCanvas();
+      }
+    };
+
+    const cleanup = () => {
+      disposed = true;
+      window.removeEventListener('resize', onWindowResize);
+      workingCanvas = null;
+      warpedCanvas = null;
+      encodedResult = null;
+    };
+
+    activeModalSession = {
+      resolve,
+      cleanup,
+      previousFocus,
+      cancelValue: null,
+    };
+
+    dom.receiptOverlay.hidden = false;
+    syncModalInertState();
+    requestAnimationFrame(() => {
+      if (!disposed) {
+        dom.receiptOverlay.classList.add('is-open');
+      }
+    });
+
+    const renderLoadingState = (message = '画像を読み込んで四隅を認識しています...') => {
+      dom.receiptModal.innerHTML = `
+        <div class="receipt-crop">
+          <div class="receipt-crop__header">
+            <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">キャンセル</button>
+            <div class="receipt-crop__title-group">
+              <h2 id="receipt-modal-title" class="receipt-crop__title">レシートを読み込み中</h2>
+            </div>
+            <span class="receipt-crop__nav-spacer" aria-hidden="true"></span>
+          </div>
+          <div class="receipt-crop__loading">
+            <div class="receipt-crop__spinner" aria-hidden="true"></div>
+            <p class="receipt-crop__loading-text">${escapeHtml(message)}</p>
+          </div>
+        </div>
+      `;
+      document
+        .getElementById('receipt-crop-cancel-btn')
+        ?.addEventListener('click', () => finalizeActiveModal(null));
+    };
+
+    const renderCropStep = () => {
+      step = 'crop';
+      const hintText = autoDetected
+        ? '四隅を自動認識しました（角をドラッグして微調整できます）'
+        : '四隅の丸をドラッグしてレシートの角に合わせてください';
+
+      dom.receiptModal.innerHTML = `
+        <div class="receipt-crop">
+          <div class="receipt-crop__header">
+            <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">キャンセル</button>
+            <div class="receipt-crop__title-group">
+              <h2 id="receipt-modal-title" class="receipt-crop__title">範囲を調整</h2>
+            </div>
+            <button type="button" class="receipt-crop__nav-btn receipt-crop__nav-btn--primary" id="receipt-crop-next-btn">次へ</button>
+          </div>
+          <p class="receipt-crop__hint" id="receipt-crop-hint">${escapeHtml(hintText)}</p>
+          <div class="receipt-crop__stage" id="receipt-crop-stage">
+            <canvas id="receipt-crop-canvas" class="receipt-crop__canvas"></canvas>
+            <canvas id="receipt-crop-loupe" class="receipt-crop__loupe" width="${LOUPE_SIZE}" height="${LOUPE_SIZE}" hidden aria-hidden="true"></canvas>
+          </div>
+          <div class="receipt-crop__toolbar">
+            <button type="button" class="receipt-crop__tool-btn" id="receipt-tool-rotate">
+              ${renderUiIcon('rotateCw', 'receipt-crop__tool-icon')}
+              <span>90°回転</span>
+            </button>
+            <button type="button" class="receipt-crop__tool-btn" id="receipt-tool-auto">
+              ${renderUiIcon('scan', 'receipt-crop__tool-icon')}
+              <span>自動認識</span>
+            </button>
+            <button type="button" class="receipt-crop__tool-btn" id="receipt-tool-full">
+              ${renderUiIcon('maximize', 'receipt-crop__tool-icon')}
+              <span>全体</span>
+            </button>
+          </div>
+        </div>
+      `;
+
+      const cancelBtn = document.getElementById('receipt-crop-cancel-btn');
+      const nextBtn = document.getElementById('receipt-crop-next-btn');
+      const rotateBtn = document.getElementById('receipt-tool-rotate');
+      const autoBtn = document.getElementById('receipt-tool-auto');
+      const fullBtn = document.getElementById('receipt-tool-full');
+      const canvas = document.getElementById('receipt-crop-canvas');
+
+      cancelBtn?.addEventListener('click', () => finalizeActiveModal(null));
+      nextBtn?.addEventListener('click', () => {
+        corners = orderCornersClockwise(corners);
+        renderPreviewStep();
+      });
+
+      rotateBtn?.addEventListener('click', () => {
+        if (!workingCanvas) return;
+        workingCanvas = rotateCanvas90CW(workingCanvas);
+        const res = detectReceiptCorners(workingCanvas);
+        corners = cloneCorners(res.corners);
+        autoDetected = res.detected;
+        const hintEl = document.getElementById('receipt-crop-hint');
+        if (hintEl) {
+          hintEl.textContent = autoDetected
+            ? '90°回転して四隅を再認識しました'
+            : '90°回転しました（角をドラッグして合わせてください）';
+        }
+        renderCropCanvas();
+      });
+
+      autoBtn?.addEventListener('click', () => {
+        if (!workingCanvas) return;
+        const res = detectReceiptCorners(workingCanvas);
+        corners = cloneCorners(res.corners);
+        autoDetected = res.detected;
+        const hintEl = document.getElementById('receipt-crop-hint');
+        if (hintEl) {
+          hintEl.textContent = autoDetected
+            ? '四隅を自動認識しました'
+            : '自動認識できなかったため初期枠を設定しました';
+        }
+        renderCropCanvas();
+      });
+
+      fullBtn?.addEventListener('click', () => {
+        corners = cloneCorners(FULL_RECEIPT_CORNERS);
+        autoDetected = false;
+        const hintEl = document.getElementById('receipt-crop-hint');
+        if (hintEl) {
+          hintEl.textContent = '写真全体を選択しています';
+        }
+        renderCropCanvas();
+      });
+
+      bindCropCanvasPointerEvents(canvas);
+      requestAnimationFrame(() => {
+        if (!disposed && step === 'crop') {
+          renderCropCanvas();
+          focusWithoutScroll(nextBtn);
+        }
+      });
+    };
+
+    const getCanvasPointFromEvent = (canvas, ev) => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ev.clientX - rect.left,
+        y: ev.clientY - rect.top,
+      };
+    };
+
+    const cornerToCanvasPos = (pt) => ({
+      x: drawRect.x + pt.x * drawRect.width,
+      y: drawRect.y + pt.y * drawRect.height,
+    });
+
+    const canvasPosToCorner = (cx, cy) => ({
+      x: Math.max(0, Math.min(1, (cx - drawRect.x) / Math.max(1, drawRect.width))),
+      y: Math.max(0, Math.min(1, (cy - drawRect.y) / Math.max(1, drawRect.height))),
+    });
+
+    const drawLoupe = (cornerPt, stageWidth) => {
+      const loupeCanvas = document.getElementById('receipt-crop-loupe');
+      if (!loupeCanvas || !workingCanvas) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelSize = Math.round(LOUPE_SIZE * dpr);
+      if (loupeCanvas.width !== pixelSize || loupeCanvas.height !== pixelSize) {
+        loupeCanvas.width = pixelSize;
+        loupeCanvas.height = pixelSize;
+      }
+
+      const handleScreenX = drawRect.x + cornerPt.x * drawRect.width;
+      const placeRight = handleScreenX < stageWidth * 0.5;
+      loupeCanvas.classList.toggle('is-right', placeRight);
+      loupeCanvas.classList.toggle('is-left', !placeRight);
+      loupeCanvas.hidden = false;
+
+      const ctx = loupeCanvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, LOUPE_SIZE, LOUPE_SIZE);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, 0, LOUPE_SIZE, LOUPE_SIZE);
+
+      const srcCenterX = cornerPt.x * workingCanvas.width;
+      const srcCenterY = cornerPt.y * workingCanvas.height;
+      const scaleX = workingCanvas.width / Math.max(1, drawRect.width);
+      const scaleY = workingCanvas.height / Math.max(1, drawRect.height);
+      const srcSampleW = (LOUPE_SIZE / LOUPE_ZOOM) * scaleX;
+      const srcSampleH = (LOUPE_SIZE / LOUPE_ZOOM) * scaleY;
+
+      const sx = srcCenterX - srcSampleW / 2;
+      const sy = srcCenterY - srcSampleH / 2;
+      ctx.drawImage(
+        workingCanvas,
+        sx,
+        sy,
+        srcSampleW,
+        srcSampleH,
+        0,
+        0,
+        LOUPE_SIZE,
+        LOUPE_SIZE
+      );
+
+      // ターゲット十字線
+      const half = LOUPE_SIZE / 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(half - 16, half);
+      ctx.lineTo(half + 16, half);
+      ctx.moveTo(half, half - 16);
+      ctx.lineTo(half, half + 16);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#0A84FF';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(half - 15, half);
+      ctx.lineTo(half + 15, half);
+      ctx.moveTo(half, half - 15);
+      ctx.lineTo(half, half + 15);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(half, half, 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const hideLoupe = () => {
+      const loupeCanvas = document.getElementById('receipt-crop-loupe');
+      if (loupeCanvas) loupeCanvas.hidden = true;
+    };
+
+    const renderCropCanvas = () => {
+      const stage = document.getElementById('receipt-crop-stage');
+      const canvas = document.getElementById('receipt-crop-canvas');
+      if (!stage || !canvas || !workingCanvas) return;
+
+      const rect = stage.getBoundingClientRect();
+      const cssW = Math.max(200, Math.floor(rect.width));
+      const cssH = Math.max(220, Math.floor(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      const padding = 20;
+      const availW = Math.max(100, cssW - padding * 2);
+      const availH = Math.max(100, cssH - padding * 2);
+      const scale = Math.min(availW / workingCanvas.width, availH / workingCanvas.height);
+      const imgW = workingCanvas.width * scale;
+      const imgH = workingCanvas.height * scale;
+      const imgX = (cssW - imgW) / 2;
+      const imgY = (cssH - imgH) / 2;
+      drawRect = { x: imgX, y: imgY, width: imgW, height: imgH };
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      // 元画像を描画
+      ctx.drawImage(workingCanvas, imgX, imgY, imgW, imgH);
+
+      const pts = corners.map(cornerToCanvasPos);
+      const intersecting = isQuadSelfIntersecting(corners);
+
+      // 四角形の外側に半透明暗幕
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+      ctx.beginPath();
+      ctx.rect(imgX, imgY, imgW, imgH);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[1].x, pts[1].y);
+      ctx.lineTo(pts[2].x, pts[2].y);
+      ctx.lineTo(pts[3].x, pts[3].y);
+      ctx.closePath();
+      ctx.fill('evenodd');
+      ctx.restore();
+
+      // 四角形の枠線（白縁＋青または赤）
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[1].x, pts[1].y);
+      ctx.lineTo(pts[2].x, pts[2].y);
+      ctx.lineTo(pts[3].x, pts[3].y);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.strokeStyle = intersecting ? '#FF453A' : '#0A84FF';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // 4隅のドラッグハンドル
+      for (let i = 0; i < pts.length; i += 1) {
+        const p = pts[i];
+        const isActive = i === activeHandleIndex;
+        const outerR = isActive ? 16 : 13;
+        const innerR = isActive ? 7 : 5.5;
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, outerR, 0, Math.PI * 2);
+        ctx.fillStyle = isActive
+          ? 'rgba(10, 132, 255, 0.34)'
+          : 'rgba(10, 132, 255, 0.2)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, innerR + 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, innerR, 0, Math.PI * 2);
+        ctx.fillStyle = intersecting ? '#FF453A' : '#0A84FF';
+        ctx.fill();
+      }
+
+      ctx.restore();
+
+      if (activeHandleIndex >= 0 && corners[activeHandleIndex]) {
+        drawLoupe(corners[activeHandleIndex], cssW);
+      } else {
+        hideLoupe();
+      }
+    };
+
+    const bindCropCanvasPointerEvents = (canvas) => {
+      if (!canvas) return;
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (activePointerId !== null) return;
+        const pos = getCanvasPointFromEvent(canvas, e);
+        let bestIdx = -1;
+        let bestDist = HANDLE_HIT_RADIUS;
+        for (let i = 0; i < corners.length; i += 1) {
+          const cp = cornerToCanvasPos(corners[i]);
+          const d = Math.hypot(pos.x - cp.x, pos.y - cp.y);
+          if (d <= bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx === -1) return;
+
+        e.preventDefault();
+        activeHandleIndex = bestIdx;
+        activePointerId = e.pointerId;
+        const cp = cornerToCanvasPos(corners[bestIdx]);
+        dragOffset = { x: cp.x - pos.x, y: cp.y - pos.y };
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // 未対応環境は無視
+        }
+        renderCropCanvas();
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (activePointerId !== e.pointerId || activeHandleIndex < 0) return;
+        e.preventDefault();
+        const pos = getCanvasPointFromEvent(canvas, e);
+        corners[activeHandleIndex] = canvasPosToCorner(
+          pos.x + dragOffset.x,
+          pos.y + dragOffset.y
+        );
+        renderCropCanvas();
+      });
+
+      const finishPointer = (e) => {
+        if (activePointerId !== e.pointerId) return;
+        activePointerId = null;
+        activeHandleIndex = -1;
+        hideLoupe();
+        renderCropCanvas();
+      };
+
+      canvas.addEventListener('pointerup', finishPointer);
+      canvas.addEventListener('pointercancel', finishPointer);
+    };
+
+    const updatePreviewFilter = async (mode) => {
+      filterMode = mode;
+      encodedResult = null;
+      const mySeq = ++encodeSeq;
+
+      const metaEl = document.getElementById('receipt-preview-meta');
+      const saveBtn = document.getElementById('receipt-preview-save-btn');
+      const previewImgCanvas = document.getElementById('receipt-preview-canvas');
+
+      if (saveBtn) saveBtn.disabled = true;
+      if (metaEl) metaEl.textContent = '補正処理中...';
+
+      dom.receiptModal.querySelectorAll('[data-receipt-filter]').forEach((btn) => {
+        const active = btn.getAttribute('data-receipt-filter') === mode;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+
+      await new Promise((r) => requestAnimationFrame(r));
+      if (disposed || mySeq !== encodeSeq || !workingCanvas) return;
+
+      try {
+        warpedCanvas = warpReceiptCanvas(workingCanvas, corners, {
+          filterMode,
+        });
+
+        if (previewImgCanvas) {
+          previewImgCanvas.width = warpedCanvas.width;
+          previewImgCanvas.height = warpedCanvas.height;
+          const pCtx = previewImgCanvas.getContext('2d');
+          pCtx.drawImage(warpedCanvas, 0, 0);
+        }
+
+        const encoded = await encodeReceiptCanvasToBlob(warpedCanvas);
+        if (disposed || mySeq !== encodeSeq) return;
+        encodedResult = {
+          ...encoded,
+          filterMode,
+        };
+        if (metaEl) {
+          const fmtLabel = encoded.ext === 'webp' ? 'WebP' : 'JPEG';
+          metaEl.textContent = `${encoded.width} × ${encoded.height} px ・ ${formatByteSize(encoded.size)} (${fmtLabel})`;
+        }
+        if (saveBtn) saveBtn.disabled = false;
+      } catch (err) {
+        if (disposed || mySeq !== encodeSeq) return;
+        if (metaEl) {
+          metaEl.textContent = err?.message || '補正処理に失敗しました。';
+        }
+        showToast('画像の補正に失敗しました', 'error');
+      }
+    };
+
+    const renderPreviewStep = () => {
+      step = 'preview';
+      dom.receiptModal.innerHTML = `
+        <div class="receipt-crop">
+          <div class="receipt-crop__header">
+            <button type="button" class="receipt-crop__nav-btn" id="receipt-preview-back-btn">戻る</button>
+            <div class="receipt-crop__title-group">
+              <h2 id="receipt-modal-title" class="receipt-crop__title">仕上がりを確認</h2>
+            </div>
+            <button type="button" class="receipt-crop__nav-btn receipt-crop__nav-btn--primary" id="receipt-preview-save-btn" disabled>登録する</button>
+          </div>
+          <div class="receipt-crop__preview-stage">
+            <canvas id="receipt-preview-canvas" class="receipt-crop__preview-canvas"></canvas>
+          </div>
+          <div class="receipt-crop__preview-footer">
+            <div class="receipt-crop__filter-bar" role="group" aria-label="画質モード">
+              <button type="button" class="receipt-crop__filter-btn ${filterMode === 'enhanced' ? 'is-active' : ''}" data-receipt-filter="enhanced" aria-pressed="${filterMode === 'enhanced'}">くっきり</button>
+              <button type="button" class="receipt-crop__filter-btn ${filterMode === 'original' ? 'is-active' : ''}" data-receipt-filter="original" aria-pressed="${filterMode === 'original'}">カラー</button>
+              <button type="button" class="receipt-crop__filter-btn ${filterMode === 'bw' ? 'is-active' : ''}" data-receipt-filter="bw" aria-pressed="${filterMode === 'bw'}">白黒</button>
+            </div>
+            <p class="receipt-crop__preview-meta" id="receipt-preview-meta">補正処理中...</p>
+          </div>
+        </div>
+      `;
+
+      document
+        .getElementById('receipt-preview-back-btn')
+        ?.addEventListener('click', () => {
+          encodeSeq += 1;
+          renderCropStep();
+        });
+
+      document
+        .getElementById('receipt-preview-save-btn')
+        ?.addEventListener('click', () => {
+          if (!encodedResult) return;
+          finalizeActiveModal(encodedResult);
+        });
+
+      dom.receiptModal.querySelectorAll('[data-receipt-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextMode = btn.getAttribute('data-receipt-filter') || 'enhanced';
+          if (nextMode === filterMode && encodedResult) return;
+          updatePreviewFilter(nextMode);
+        });
+      });
+
+      updatePreviewFilter(filterMode);
+    };
+
+    window.addEventListener('resize', onWindowResize);
+    renderLoadingState();
+
+    (async () => {
+      try {
+        const canvas = await loadReceiptImageCanvas(file);
+        if (disposed) return;
+        workingCanvas = canvas;
+        const detected = detectReceiptCorners(workingCanvas);
+        if (disposed) return;
+        corners = cloneCorners(detected.corners);
+        autoDetected = detected.detected;
+        renderCropStep();
+      } catch (err) {
+        if (disposed) return;
+        showToast(err?.message || '画像を読み込めませんでした', 'error', 4000);
+        finalizeActiveModal(null);
+      }
+    })();
+  });
+}
+
+/**
+ * 添付済みレシート写真を全画面で閲覧・拡大・保存・削除するモーダルを開く
+ * @param {Array<{ id: string, url: string, size?: number, width?: number, height?: number, ext?: string, mimeType?: string, blob?: Blob }>} items
+ * @param {number} [initialIndex]
+ * @param {{ onDelete?: (item: object) => Promise<boolean> | boolean }} [options]
+ */
+export function openReceiptViewerModal(items, initialIndex = 0, { onDelete = null } = {}) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return Promise.resolve();
+  }
+
+  if (activeModalSession) {
+    finalizeActiveModal(activeModalSession.cancelValue ?? null);
+  }
+
+  return new Promise((resolve) => {
+    const previousFocus = capturePreviousFocus();
+    const list = [...items];
+    let index = Math.max(0, Math.min(initialIndex, list.length - 1));
+    let zoomed = false;
+    let disposed = false;
+
+    const onKeyDown = (e) => {
+      if (disposed) return;
+      if (!dom.dialogOverlay.hidden) return;
+      if (e.key === 'ArrowLeft' && list.length > 1) {
+        e.preventDefault();
+        index = (index - 1 + list.length) % list.length;
+        zoomed = false;
+        renderViewer();
+      } else if (e.key === 'ArrowRight' && list.length > 1) {
+        e.preventDefault();
+        index = (index + 1) % list.length;
+        zoomed = false;
+        renderViewer();
+      }
+    };
+
+    const cleanup = () => {
+      disposed = true;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+
+    activeModalSession = {
+      resolve,
+      cleanup,
+      previousFocus,
+      cancelValue: undefined,
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    dom.receiptOverlay.hidden = false;
+    syncModalInertState();
+    requestAnimationFrame(() => {
+      if (!disposed) {
+        dom.receiptOverlay.classList.add('is-open');
+      }
+    });
+
+    const renderViewer = () => {
+      const current = list[index];
+      if (!current) {
+        finalizeActiveModal(undefined);
+        return;
+      }
+
+      const titleLabel =
+        list.length > 1 ? `レシート (${index + 1} / ${list.length})` : 'レシート写真';
+      const metaParts = [];
+      if (current.width && current.height) {
+        metaParts.push(`${current.width} × ${current.height} px`);
+      }
+      if (current.size) {
+        metaParts.push(formatByteSize(current.size));
+      }
+
+      dom.receiptModal.innerHTML = `
+        <div class="receipt-viewer">
+          <div class="receipt-viewer__header">
+            <button type="button" class="receipt-viewer__icon-btn" id="receipt-viewer-close-btn" aria-label="閉じる">
+              ${renderUiIcon('close', 'receipt-viewer__icon-svg')}
+            </button>
+            <h2 id="receipt-modal-title" class="receipt-viewer__title">${escapeHtml(titleLabel)}</h2>
+            <div class="receipt-viewer__header-actions">
+              <button type="button" class="receipt-viewer__icon-btn" id="receipt-viewer-download-btn" aria-label="端末へ保存" title="画像を保存">
+                ${renderUiIcon('download', 'receipt-viewer__icon-svg')}
+              </button>
+              ${
+                onDelete
+                  ? `<button type="button" class="receipt-viewer__icon-btn receipt-viewer__icon-btn--danger" id="receipt-viewer-delete-btn" aria-label="写真を削除" title="削除">
+                      ${renderUiIcon('trash', 'receipt-viewer__icon-svg')}
+                    </button>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="receipt-viewer__stage ${zoomed ? 'is-zoomed' : ''}" id="receipt-viewer-stage">
+            <img
+              src="${escapeHtml(current.url)}"
+              alt="レシート写真"
+              class="receipt-viewer__img ${zoomed ? 'is-zoomed' : ''}"
+              id="receipt-viewer-img"
+            >
+            ${
+              list.length > 1
+                ? `<button type="button" class="receipt-viewer__arrow receipt-viewer__arrow--prev" id="receipt-viewer-prev" aria-label="前の写真">${renderUiIcon('chevronLeft', 'receipt-viewer__arrow-svg')}</button>
+                   <button type="button" class="receipt-viewer__arrow receipt-viewer__arrow--next" id="receipt-viewer-next" aria-label="次の写真">${renderUiIcon('chevronRight', 'receipt-viewer__arrow-svg')}</button>`
+                : ''
+            }
+          </div>
+
+          <div class="receipt-viewer__footer">
+            <span class="receipt-viewer__meta">${escapeHtml(metaParts.join(' ・ ') || 'タップで拡大 / 等倍切替')}</span>
+            <button type="button" class="receipt-viewer__zoom-btn" id="receipt-viewer-zoom-btn">
+              ${zoomed ? '全体表示' : '拡大表示'}
+            </button>
+          </div>
+        </div>
+      `;
+
+      const closeBtn = document.getElementById('receipt-viewer-close-btn');
+      closeBtn?.addEventListener('click', () => finalizeActiveModal(undefined));
+
+      const toggleZoom = () => {
+        zoomed = !zoomed;
+        renderViewer();
+      };
+      document.getElementById('receipt-viewer-img')?.addEventListener('click', toggleZoom);
+      document.getElementById('receipt-viewer-zoom-btn')?.addEventListener('click', toggleZoom);
+
+      document.getElementById('receipt-viewer-prev')?.addEventListener('click', () => {
+        index = (index - 1 + list.length) % list.length;
+        zoomed = false;
+        renderViewer();
+      });
+      document.getElementById('receipt-viewer-next')?.addEventListener('click', () => {
+        index = (index + 1) % list.length;
+        zoomed = false;
+        renderViewer();
+      });
+
+      document.getElementById('receipt-viewer-download-btn')?.addEventListener('click', () => {
+        const ext = current.ext || (current.mimeType === 'image/webp' ? 'webp' : 'jpg');
+        const link = document.createElement('a');
+        link.href = current.url;
+        link.download = `receipt-${current.id || Date.now()}.${ext}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      });
+
+      document.getElementById('receipt-viewer-delete-btn')?.addEventListener('click', async () => {
+        if (!onDelete) return;
+        const ok = await showConfirmDialog({
+          title: '写真を削除',
+          message: 'このレシート写真を明細から外しますか？',
+          confirmLabel: '削除する',
+          cancelLabel: 'キャンセル',
+          destructive: true,
+        });
+        if (!ok || disposed) return;
+        const deleted = await onDelete(current);
+        if (deleted === false || disposed) return;
+        list.splice(index, 1);
+        if (list.length === 0) {
+          finalizeActiveModal(undefined);
+        } else {
+          index = Math.min(index, list.length - 1);
+          zoomed = false;
+          renderViewer();
+        }
+      });
+
+      focusWithoutScroll(closeBtn);
+    };
+
+    renderViewer();
+  });
+}

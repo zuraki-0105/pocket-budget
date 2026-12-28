@@ -18,9 +18,12 @@ import {
   parseYearMonth,
 } from './utils.js';
 
-export const BACKUP_SCHEMA_VERSION = 3;
-export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3]);
+export const BACKUP_SCHEMA_VERSION = 4;
+export const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3, 4]);
 export const LAST_BACKUP_STORAGE_KEY = 'kakeibo_last_backup_at';
+
+const SAFE_RECEIPT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const ALLOWED_RECEIPT_EXTS = new Set(['webp', 'jpg', 'jpeg', 'png']);
 
 /**
  * 最終JSONバックアップ日時を localStorage から取得
@@ -56,14 +59,36 @@ export function clearLastBackupAt() {
 }
 
 /**
- * バックアップJSON文字列を生成
+ * バックアップJSON文字列を生成（レシートは軽量メタ情報のみ含め、画像Blob本体は含めない）
  */
 export function buildBackupJson(
   categories,
   transactions,
   templates = [],
-  recurring = []
+  recurring = [],
+  receipts = []
 ) {
+  const cleanReceipts = Array.isArray(receipts)
+    ? receipts
+        .filter((r) => r && typeof r.id === 'string' && SAFE_RECEIPT_ID_RE.test(r.id))
+        .map((r) => ({
+          id: r.id,
+          transactionId: typeof r.transactionId === 'string' ? r.transactionId : '',
+          mimeType: typeof r.mimeType === 'string' ? r.mimeType : 'image/jpeg',
+          ext:
+            typeof r.ext === 'string' && ALLOWED_RECEIPT_EXTS.has(r.ext.toLowerCase())
+              ? r.ext.toLowerCase()
+              : r.mimeType === 'image/webp'
+                ? 'webp'
+                : 'jpg',
+          width: Number.isFinite(Number(r.width)) ? Math.max(0, Math.round(Number(r.width))) : 0,
+          height: Number.isFinite(Number(r.height)) ? Math.max(0, Math.round(Number(r.height))) : 0,
+          size: Number.isFinite(Number(r.size)) ? Math.max(0, Math.round(Number(r.size))) : 0,
+          createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : 0,
+          updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : 0,
+        }))
+    : [];
+
   const payload = {
     schemaVersion: BACKUP_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
@@ -71,6 +96,7 @@ export function buildBackupJson(
     transactions,
     templates,
     recurring,
+    receipts: cleanReceipts,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -82,9 +108,10 @@ export function downloadBackupJson(
   categories,
   transactions,
   templates = [],
-  recurring = []
+  recurring = [],
+  receipts = []
 ) {
-  const json = buildBackupJson(categories, transactions, templates, recurring);
+  const json = buildBackupJson(categories, transactions, templates, recurring, receipts);
   const filename = `kakeibo_backup_${getTodayString()}.json`;
   triggerBlobDownload(
     new Blob([json], { type: 'application/json;charset=utf-8' }),
@@ -400,6 +427,24 @@ export function validateBackupJson(jsonText) {
     ) {
       return { ok: false, error: `${label}の同日内表示順（dayOrder）が数値ではありません。` };
     }
+    let cleanReceiptIds = null;
+    if (t.receiptIds !== undefined) {
+      if (!Array.isArray(t.receiptIds)) {
+        return { ok: false, error: `${label}のレシートID一覧（receiptIds）が配列ではありません。` };
+      }
+      const seenRcpt = new Set();
+      cleanReceiptIds = [];
+      for (const rid of t.receiptIds) {
+        if (typeof rid !== 'string' || !SAFE_RECEIPT_ID_RE.test(rid.trim())) {
+          return { ok: false, error: `${label}のレシートID（${String(rid)}）が不正です。` };
+        }
+        const trimmedRid = rid.trim();
+        if (!seenRcpt.has(trimmedRid)) {
+          seenRcpt.add(trimmedRid);
+          cleanReceiptIds.push(trimmedRid);
+        }
+      }
+    }
 
     txIdSet.add(cleanTxId);
     const cleanTx = {
@@ -425,6 +470,9 @@ export function validateBackupJson(jsonText) {
     }
     if (t.dayOrder !== undefined) {
       cleanTx.dayOrder = t.dayOrder;
+    }
+    if (cleanReceiptIds && cleanReceiptIds.length > 0) {
+      cleanTx.receiptIds = cleanReceiptIds;
     }
     if (t.deletedAt !== undefined) {
       cleanTx.deletedAt = t.deletedAt;
@@ -743,12 +791,77 @@ export function validateBackupJson(jsonText) {
     }
   }
 
+  // レシートメタ情報検証（v1〜v3バックアップでは未定義のため空配列扱い）
+  const normalizedReceipts = [];
+  if (data.receipts !== undefined) {
+    if (!Array.isArray(data.receipts)) {
+      return { ok: false, error: 'レシートメタ情報（receipts）が配列ではありません。' };
+    }
+    const rcptIdSet = new Set();
+    for (let i = 0; i < data.receipts.length; i += 1) {
+      const r = data.receipts[i];
+      const label = `レシート[${i + 1}]`;
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        return { ok: false, error: `${label}の形式が不正です。` };
+      }
+      if (typeof r.id !== 'string' || !SAFE_RECEIPT_ID_RE.test(r.id.trim())) {
+        return { ok: false, error: `${label}のidが不正です。` };
+      }
+      const cleanId = r.id.trim();
+      if (rcptIdSet.has(cleanId)) {
+        return { ok: false, error: `レシートID「${cleanId}」が重複しています。` };
+      }
+      if (typeof r.transactionId !== 'string') {
+        return { ok: false, error: `${label}のtransactionIdが不正です。` };
+      }
+      const rawExt = typeof r.ext === 'string' ? r.ext.trim().toLowerCase() : 'jpg';
+      const ext = ALLOWED_RECEIPT_EXTS.has(rawExt) ? rawExt : 'jpg';
+      const mimeType =
+        typeof r.mimeType === 'string' && r.mimeType.startsWith('image/')
+          ? r.mimeType
+          : ext === 'webp'
+            ? 'image/webp'
+            : ext === 'png'
+              ? 'image/png'
+              : 'image/jpeg';
+
+      rcptIdSet.add(cleanId);
+      normalizedReceipts.push({
+        id: cleanId,
+        transactionId: r.transactionId.trim(),
+        mimeType,
+        ext,
+        width:
+          typeof r.width === 'number' && Number.isFinite(r.width) && r.width >= 0
+            ? Math.round(r.width)
+            : 0,
+        height:
+          typeof r.height === 'number' && Number.isFinite(r.height) && r.height >= 0
+            ? Math.round(r.height)
+            : 0,
+        size:
+          typeof r.size === 'number' && Number.isFinite(r.size) && r.size >= 0
+            ? Math.round(r.size)
+            : 0,
+        createdAt:
+          typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) && r.createdAt >= 0
+            ? r.createdAt
+            : 0,
+        updatedAt:
+          typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) && r.updatedAt >= 0
+            ? r.updatedAt
+            : 0,
+      });
+    }
+  }
+
   return {
     ok: true,
     categories: normalizedCategories,
     transactions: normalizedTransactions,
     templates: normalizedTemplates,
     recurring: normalizedRecurring,
+    receipts: normalizedReceipts,
   };
 }
 

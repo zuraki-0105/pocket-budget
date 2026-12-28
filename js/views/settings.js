@@ -33,6 +33,7 @@ import {
   applyThemeMode,
   dom,
   getLocalDataByteSize,
+  getLocalReceiptStats,
   hasPendingAppUpdate,
   hasUnreadChangelog,
   reloadMemoryState,
@@ -144,6 +145,7 @@ export function renderSettingsView() {
     trashedTotal > 0
       ? `明細 ${trashedTxCount}件・カテゴリ ${trashedCatCount}件・定型 ${trashedTplCount}件`
       : 'ゴミ箱は空です';
+  const receiptStats = getLocalReceiptStats();
   const appUrl = getAppShareUrl();
   const canWebShare = typeof navigator.share === 'function' && Boolean(appUrl);
   const pendingAppUpdate = hasPendingAppUpdate();
@@ -387,6 +389,10 @@ export function renderSettingsView() {
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">保存済み明細</span>
             <span class="settings-meta-row__val tabular-nums">${state.transactions.length.toLocaleString('ja-JP')}件</span>
+          </div>
+          <div class="settings-meta-row">
+            <span class="settings-meta-row__label">レシート写真</span>
+            <span class="settings-meta-row__val tabular-nums">${receiptStats.count.toLocaleString('ja-JP')}枚${receiptStats.count > 0 ? `（${escapeHtml(formatByteSize(receiptStats.bytes))}）` : ''}</span>
           </div>
           <div class="settings-meta-row">
             <span class="settings-meta-row__label">データ容量</span>

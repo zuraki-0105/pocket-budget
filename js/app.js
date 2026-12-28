@@ -43,6 +43,7 @@ import {
   setupInputClearButtons,
   trapFocusInContainer,
 } from './core/ui-feedback.js';
+import { closeReceiptModal } from './sheets/receipt-modal.js';
 import { openTransactionSheet, setupSheetPagerGestures } from './sheets/tx-add-sheet.js';
 import { setupCategoryDragReorder } from './views/categories.js';
 import { purgeExpiredTrashIfNeeded } from './views/trash.js';
@@ -162,6 +163,8 @@ function setupStaticInteractions() {
       if (!dom.dialogOverlay.hidden) {
         const hasChoiceCancel = Boolean(document.getElementById('dialog-choice-cancel-btn'));
         resolveDialog(hasChoiceCancel ? null : false);
+      } else if (!dom.receiptOverlay.hidden) {
+        closeReceiptModal();
       } else if (!dom.sheetOverlay.hidden) {
         closeBottomSheet();
       }
@@ -170,6 +173,8 @@ function setupStaticInteractions() {
     if (e.key === 'Tab') {
       if (!dom.dialogOverlay.hidden) {
         trapFocusInContainer(dom.dialogPanel, e);
+      } else if (!dom.receiptOverlay.hidden) {
+        trapFocusInContainer(dom.receiptModal, e);
       } else if (!dom.sheetOverlay.hidden) {
         trapFocusInContainer(dom.sheetPanel, e);
       }

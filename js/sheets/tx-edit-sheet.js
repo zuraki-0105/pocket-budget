@@ -6,8 +6,10 @@ import {
   SYSTEM_CATEGORY_IDS,
   isQuotaExceededError,
   moveTransactionToTrash,
+  putReceiptsBatch,
   putTemplate,
   putTransaction,
+  removeReceiptsBatch,
 } from '../db.js';
 import { renderUiIcon } from '../icons.js';
 import {
@@ -354,6 +356,40 @@ export async function handleSaveTransaction(form) {
     record.dayOrder = form.dayOrder;
   }
 
+  const removedReceiptIds =
+    form.isEdit && Array.isArray(form.removedReceiptIds)
+      ? Array.from(new Set(form.removedReceiptIds.filter((id) => typeof id === 'string' && id)))
+      : [];
+  const removedSet = new Set(removedReceiptIds);
+  const remainingExistingReceiptIds = Array.isArray(form.receiptIds)
+    ? form.receiptIds.filter((id) => typeof id === 'string' && id && !removedSet.has(id))
+    : [];
+
+  const newReceiptRecords = Array.isArray(form.pendingReceipts)
+    ? form.pendingReceipts
+        .filter((p) => p && p.blob instanceof Blob)
+        .map((p) => ({
+          id: p.tempId || generateId('rcpt'),
+          transactionId: record.id,
+          mimeType: p.mimeType || p.blob.type || 'image/jpeg',
+          ext: p.ext || (p.mimeType === 'image/webp' ? 'webp' : 'jpg'),
+          width: Number(p.width) || 0,
+          height: Number(p.height) || 0,
+          size: Number(p.size) || p.blob.size || 0,
+          blob: p.blob,
+          createdAt: now,
+          updatedAt: now,
+        }))
+    : [];
+
+  const finalReceiptIds = [
+    ...remainingExistingReceiptIds,
+    ...newReceiptRecords.map((r) => r.id),
+  ];
+  if (finalReceiptIds.length > 0) {
+    record.receiptIds = finalReceiptIds;
+  }
+
   const shouldAddTemplate = Boolean(form.saveAsTemplate);
   const templateRecord = shouldAddTemplate
     ? {
@@ -374,6 +410,7 @@ export async function handleSaveTransaction(form) {
   // 楽観的更新
   const snapshotTxs = state.allTransactions;
   const snapshotTpls = state.allTemplates;
+  const snapshotReceiptMetas = state.receiptMetas;
   if (form.isEdit) {
     state.allTransactions = state.allTransactions.map((t) =>
       t.id === record.id ? record : t
@@ -383,6 +420,23 @@ export async function handleSaveTransaction(form) {
   }
   if (templateRecord) {
     state.allTemplates = [templateRecord, ...state.allTemplates];
+  }
+  if (newReceiptRecords.length > 0 || removedReceiptIds.length > 0) {
+    const nextMetas = state.receiptMetas.filter((m) => !removedSet.has(m.id));
+    for (const r of newReceiptRecords) {
+      nextMetas.push({
+        id: r.id,
+        transactionId: r.transactionId,
+        mimeType: r.mimeType,
+        ext: r.ext,
+        width: r.width,
+        height: r.height,
+        size: r.size,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      });
+    }
+    state.receiptMetas = nextMetas;
   }
   syncDerivedLists();
 
@@ -422,10 +476,18 @@ export async function handleSaveTransaction(form) {
     showToast(form.isEdit ? '記録を更新しました' : '記録を保存しました', 'success');
   }
 
+  let receiptsSaved = false;
   let txSaved = false;
   try {
+    if (newReceiptRecords.length > 0) {
+      await putReceiptsBatch(newReceiptRecords, { silent: true });
+      receiptsSaved = true;
+    }
     await putTransaction(record);
     txSaved = true;
+    if (removedReceiptIds.length > 0) {
+      await removeReceiptsBatch(removedReceiptIds);
+    }
     if (templateRecord) {
       await putTemplate(templateRecord);
     }
@@ -433,7 +495,14 @@ export async function handleSaveTransaction(form) {
     console.error(err);
     // 失敗時はロールバック
     if (!txSaved) {
+      if (receiptsSaved && newReceiptRecords.length > 0) {
+        removeReceiptsBatch(
+          newReceiptRecords.map((r) => r.id),
+          { silent: true }
+        ).catch(() => {});
+      }
       state.allTransactions = snapshotTxs;
+      state.receiptMetas = snapshotReceiptMetas;
     }
     if (templateRecord) {
       state.allTemplates = snapshotTpls;

@@ -3,6 +3,7 @@
  */
 import {
   STORE_CATEGORIES,
+  STORE_RECEIPTS,
   STORE_RECURRING,
   STORE_TEMPLATES,
   STORE_TRANSACTIONS,
@@ -204,12 +205,20 @@ export async function putTransactionsBatch(records) {
 }
 
 /**
- * トランザクション削除
+ * トランザクション完全削除（紐付くレシート写真も同一トランザクションで削除）
  */
 export async function removeTransaction(id) {
   const db = await initDatabase();
-  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
-  tx.objectStore(STORE_TRANSACTIONS).delete(id);
+  const tx = db.transaction([STORE_TRANSACTIONS, STORE_RECEIPTS], 'readwrite');
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const receiptStore = tx.objectStore(STORE_RECEIPTS);
+  const linkedReceipts = await requestToPromise(
+    receiptStore.index('transactionId').getAll(id)
+  );
+  for (const r of linkedReceipts) {
+    receiptStore.delete(r.id);
+  }
+  txStore.delete(id);
   await transactionToPromise(tx);
   notifyDataMutated();
 }

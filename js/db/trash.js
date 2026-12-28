@@ -3,6 +3,7 @@
  */
 import {
   STORE_CATEGORIES,
+  STORE_RECEIPTS,
   STORE_RECURRING,
   STORE_TEMPLATES,
   STORE_TRANSACTIONS,
@@ -400,19 +401,21 @@ export async function purgeExpiredTrashItems(
 ) {
   const db = await initDatabase();
   const tx = db.transaction(
-    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING],
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING, STORE_RECEIPTS],
     'readwrite'
   );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
   const tplStore = tx.objectStore(STORE_TEMPLATES);
   const recStore = tx.objectStore(STORE_RECURRING);
+  const receiptStore = tx.objectStore(STORE_RECEIPTS);
 
-  const [allCats, allTxs, allTpls, allRecs] = await Promise.all([
+  const [allCats, allTxs, allTpls, allRecs, allReceipts] = await Promise.all([
     requestToPromise(catStore.getAll()),
     requestToPromise(txStore.getAll()),
     requestToPromise(tplStore.getAll()),
     requestToPromise(recStore.getAll()),
+    requestToPromise(receiptStore.getAll()),
   ]);
 
   const now = Date.now();
@@ -422,6 +425,7 @@ export async function purgeExpiredTrashItems(
     now - deletedAt >= retentionMs;
 
   const expiredCatIds = new Set();
+  const expiredTxIds = new Set();
   let purgedCategories = 0;
   let purgedTransactions = 0;
   let purgedTemplates = 0;
@@ -436,6 +440,7 @@ export async function purgeExpiredTrashItems(
 
   for (const item of allTxs) {
     if (isExpired(item.deletedAt)) {
+      expiredTxIds.add(item.id);
       txStore.delete(item.id);
       purgedTransactions += 1;
     } else if (
@@ -450,6 +455,14 @@ export async function purgeExpiredTrashItems(
         delete cleaned.previousCategoryId;
       }
       txStore.put(cleaned);
+    }
+  }
+
+  if (expiredTxIds.size > 0) {
+    for (const r of allReceipts) {
+      if (expiredTxIds.has(r.transactionId)) {
+        receiptStore.delete(r.id);
+      }
     }
   }
 
@@ -509,23 +522,26 @@ export async function purgeExpiredTrashItems(
 export async function emptyTrashAll() {
   const db = await initDatabase();
   const tx = db.transaction(
-    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING],
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING, STORE_RECEIPTS],
     'readwrite'
   );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
   const tplStore = tx.objectStore(STORE_TEMPLATES);
   const recStore = tx.objectStore(STORE_RECURRING);
+  const receiptStore = tx.objectStore(STORE_RECEIPTS);
 
-  const [allCats, allTxs, allTpls, allRecs] = await Promise.all([
+  const [allCats, allTxs, allTpls, allRecs, allReceipts] = await Promise.all([
     requestToPromise(catStore.getAll()),
     requestToPromise(txStore.getAll()),
     requestToPromise(tplStore.getAll()),
     requestToPromise(recStore.getAll()),
+    requestToPromise(receiptStore.getAll()),
   ]);
 
   let mutated = false;
   const trashedCatIds = new Set();
+  const deletedTxIds = new Set();
   for (const c of allCats) {
     if (c.deletedAt && !c.isSystem) {
       trashedCatIds.add(c.id);
@@ -537,6 +553,7 @@ export async function emptyTrashAll() {
   const now = Date.now();
   for (const item of allTxs) {
     if (item.deletedAt) {
+      deletedTxIds.add(item.id);
       txStore.delete(item.id);
       mutated = true;
     } else if (
@@ -552,6 +569,14 @@ export async function emptyTrashAll() {
       }
       txStore.put(cleaned);
       mutated = true;
+    }
+  }
+
+  if (deletedTxIds.size > 0) {
+    for (const r of allReceipts) {
+      if (deletedTxIds.has(r.transactionId)) {
+        receiptStore.delete(r.id);
+      }
     }
   }
 
@@ -617,15 +642,32 @@ export async function restoreAllData(
 ) {
   const db = await initDatabase();
   const tx = db.transaction(
-    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING],
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING, STORE_RECEIPTS],
     'readwrite'
   );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
   const tplStore = tx.objectStore(STORE_TEMPLATES);
   const recStore = tx.objectStore(STORE_RECURRING);
+  const receiptStore = tx.objectStore(STORE_RECEIPTS);
+
+  const referencedReceiptIds = new Set();
+  for (const record of transactions) {
+    if (Array.isArray(record.receiptIds)) {
+      for (const rid of record.receiptIds) {
+        if (rid) referencedReceiptIds.add(rid);
+      }
+    }
+  }
 
   try {
+    const existingReceipts = await requestToPromise(receiptStore.getAll());
+    for (const r of existingReceipts) {
+      if (!referencedReceiptIds.has(r.id)) {
+        receiptStore.delete(r.id);
+      }
+    }
+
     catStore.clear();
     txStore.clear();
     tplStore.clear();
@@ -656,24 +698,26 @@ export async function restoreAllData(
 }
 
 /**
- * 家計簿の全データを初期化（全明細・定型・固定費削除＋カテゴリを初期シードへ戻す）
+ * 家計簿の全データを初期化（全明細・定型・固定費・レシート写真削除＋カテゴリを初期シードへ戻す）
  * 単一の IndexedDB readwrite トランザクションで原子的に実行する
  */
 export async function resetAllData() {
   const db = await initDatabase();
   const tx = db.transaction(
-    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING],
+    [STORE_CATEGORIES, STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING, STORE_RECEIPTS],
     'readwrite'
   );
   const catStore = tx.objectStore(STORE_CATEGORIES);
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
   const tplStore = tx.objectStore(STORE_TEMPLATES);
   const recStore = tx.objectStore(STORE_RECURRING);
+  const receiptStore = tx.objectStore(STORE_RECEIPTS);
 
   try {
     txStore.clear();
     tplStore.clear();
     recStore.clear();
+    receiptStore.clear();
     catStore.clear();
     for (const cat of getInitialSeedCategories()) {
       catStore.put(cat);

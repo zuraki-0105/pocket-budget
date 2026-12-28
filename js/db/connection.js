@@ -1,10 +1,10 @@
 /**
- * IndexedDB 接続・スキーマ定義・初期シード・トランザクション基盤（PersonalKakeiboDB v3）
+ * IndexedDB 接続・スキーマ定義・初期シード・トランザクション基盤（PersonalKakeiboDB v4）
  */
 
 const DB_NAME = 'PersonalKakeiboDB';
 
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 export const STORE_CATEGORIES = 'categories';
 
@@ -13,6 +13,8 @@ export const STORE_TRANSACTIONS = 'transactions';
 export const STORE_TEMPLATES = 'templates';
 
 export const STORE_RECURRING = 'recurring';
+
+export const STORE_RECEIPTS = 'receipts';
 
 export const SYSTEM_CATEGORY_IDS = {
   expense: 'uncategorized_expense',
@@ -199,6 +201,17 @@ export async function initDatabase() {
         }
         if (!recStore.indexNames.contains('dayOfMonth')) {
           recStore.createIndex('dayOfMonth', 'dayOfMonth', { unique: false });
+        }
+
+        // receipts ストア（v4で追加：レシート・切符写真のバイナリBlob保管）
+        let receiptStore;
+        if (!database.objectStoreNames.contains(STORE_RECEIPTS)) {
+          receiptStore = database.createObjectStore(STORE_RECEIPTS, { keyPath: 'id' });
+        } else {
+          receiptStore = tx.objectStore(STORE_RECEIPTS);
+        }
+        if (!receiptStore.indexNames.contains('transactionId')) {
+          receiptStore.createIndex('transactionId', 'transactionId', { unique: false });
         }
       };
 

@@ -5,6 +5,7 @@
 import {
   SYSTEM_CATEGORY_IDS,
   getAllCategories,
+  getAllReceiptMetas,
   getAllRecurringRules,
   getAllTemplates,
   getAllTransactions,
@@ -160,6 +161,8 @@ export const state = {
   allTransactions: [],
   allTemplates: [],
   allRecurringRules: [],
+  receiptMetas: [],
+  receiptMetaMap: new Map(),
   categories: [],
   transactions: [],
   templates: [],
@@ -238,6 +241,8 @@ export function cacheDom() {
   dom.sheetPanel = document.getElementById('sheet-panel');
   dom.sheetHandleArea = document.getElementById('sheet-handle-area');
   dom.sheetContent = document.getElementById('sheet-content');
+  dom.receiptOverlay = document.getElementById('receipt-overlay');
+  dom.receiptModal = document.getElementById('receipt-modal');
   dom.dialogOverlay = document.getElementById('dialog-overlay');
   dom.dialogPanel = document.getElementById('dialog-panel');
   dom.dialogTitle = document.getElementById('dialog-title');
@@ -248,21 +253,25 @@ export function cacheDom() {
 }
 
 export async function reloadMemoryState() {
-  const [categories, transactions, templates, recurringRules] = await Promise.all([
-    getAllCategories(),
-    getAllTransactions(),
-    getAllTemplates(),
-    getAllRecurringRules(),
-  ]);
+  const [categories, transactions, templates, recurringRules, receiptMetas] =
+    await Promise.all([
+      getAllCategories(),
+      getAllTransactions(),
+      getAllTemplates(),
+      getAllRecurringRules(),
+      getAllReceiptMetas(),
+    ]);
   state.allCategories = sortCategories(categories);
   state.allTransactions = transactions;
   state.allTemplates = templates;
   state.allRecurringRules = recurringRules;
+  state.receiptMetas = receiptMetas;
   syncDerivedLists();
 }
 
 export function syncDerivedLists() {
   state.dataRevision += 1;
+  state.receiptMetaMap = new Map(state.receiptMetas.map((m) => [m.id, m]));
   state.categories = sortCategories(
     state.allCategories.filter((c) => !c.deletedAt)
   );
@@ -365,6 +374,14 @@ export function getCategoriesByType(type) {
 let cachedByteSizeRevision = -1;
 let cachedByteSizeValue = 0;
 
+export function getLocalReceiptStats() {
+  let bytes = 0;
+  for (const meta of state.receiptMetas) {
+    bytes += Number(meta.size) || 0;
+  }
+  return { count: state.receiptMetas.length, bytes };
+}
+
 export function getLocalDataByteSize() {
   if (cachedByteSizeRevision === state.dataRevision) {
     return cachedByteSizeValue;
@@ -374,12 +391,14 @@ export function getLocalDataByteSize() {
       state.allCategories,
       state.allTransactions,
       state.allTemplates,
-      state.allRecurringRules
+      state.allRecurringRules,
+      state.receiptMetas
     );
-    const bytes =
+    const jsonBytes =
       typeof TextEncoder !== 'undefined'
         ? new TextEncoder().encode(jsonText).length
         : new Blob([jsonText]).size;
+    const bytes = jsonBytes + getLocalReceiptStats().bytes;
     cachedByteSizeRevision = state.dataRevision;
     cachedByteSizeValue = bytes;
     return bytes;

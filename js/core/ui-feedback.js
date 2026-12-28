@@ -119,21 +119,29 @@ export function trapFocusInContainer(container, event) {
 
 export function syncModalInertState() {
   const dialogOpen = Boolean(dom.dialogOverlay && !dom.dialogOverlay.hidden);
+  const receiptOpen = Boolean(dom.receiptOverlay && !dom.receiptOverlay.hidden);
   const sheetOpen = Boolean(dom.sheetOverlay && !dom.sheetOverlay.hidden);
   const bgTargets = [dom.updateBanner, dom.header, dom.main, dom.fab, dom.bottomNav];
   for (const el of bgTargets) {
     if (!el) continue;
-    if (dialogOpen || sheetOpen) {
+    if (dialogOpen || receiptOpen || sheetOpen) {
       el.setAttribute('inert', '');
     } else {
       el.removeAttribute('inert');
     }
   }
   if (dom.sheetOverlay) {
-    if (dialogOpen) {
+    if (dialogOpen || receiptOpen) {
       dom.sheetOverlay.setAttribute('inert', '');
     } else {
       dom.sheetOverlay.removeAttribute('inert');
+    }
+  }
+  if (dom.receiptOverlay) {
+    if (dialogOpen) {
+      dom.receiptOverlay.setAttribute('inert', '');
+    } else {
+      dom.receiptOverlay.removeAttribute('inert');
     }
   }
 }

@@ -7,7 +7,7 @@ import { dom, state } from './state.js';
 import { closeOpenSwipeRow, swipeRowState } from './swipe-row.js';
 import { focusWithoutScroll, syncModalInertState } from './ui-feedback.js';
 import { restoreReturnSheet } from '../sheets/category-sheet.js';
-import { sheetPagerState } from '../sheets/tx-form-helpers.js';
+import { revokeSheetReceiptUrls, sheetPagerState } from '../sheets/tx-form-helpers.js';
 import {
   abortCategoryReorder,
   cancelCategoryReorderPending,
@@ -105,8 +105,10 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
   ) {
     document.activeElement.blur();
   }
+  const prevSheet = state.sheet;
   const onSheetClose =
-    typeof state.sheet?.onClose === 'function' ? state.sheet.onClose : null;
+    typeof prevSheet?.onClose === 'function' ? prevSheet.onClose : null;
+  revokeSheetReceiptUrls(prevSheet);
   state.sheet = null;
   if (onSheetClose && !immediate) {
     try {

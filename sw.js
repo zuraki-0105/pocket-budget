@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v34';
+const CACHE_NAME = 'kakeibo-shell-v35';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -9,11 +9,13 @@ const APP_SHELL_ASSETS = [
   './js/db.js',
   './js/db/connection.js',
   './js/db/records.js',
+  './js/db/receipts.js',
   './js/db/trash.js',
   './js/icons.js',
   './js/charts.js',
   './js/export.js',
   './js/github-sync.js',
+  './js/receipt-scanner.js',
   './js/utils.js',
   './js/core/constants.js',
   './js/core/state.js',
@@ -40,6 +42,7 @@ const APP_SHELL_ASSETS = [
   './js/sheets/tx-add-sheet.js',
   './js/sheets/tx-edit-sheet.js',
   './js/sheets/tx-filter-sheet.js',
+  './js/sheets/receipt-modal.js',
   './js/sheets/category-sheet.js',
   './js/sheets/recurring-sheet.js',
   './icons/icon-192.png',
