@@ -179,7 +179,6 @@ export function renderTransactionSheetContent() {
 
   // 既に3タブシェルが構築済みなら描画済みペインとフッターのみ差分更新（未開ペインは遅延維持）
   if (dom.sheetContent.querySelector('.sheet-add-shell')) {
-    updateAddSheetTabCounts();
     if (!sheet.renderedPanes) sheet.renderedPanes = new Set();
     sheet.renderedPanes.add(sheet.tab);
     for (const tabKey of sheet.renderedPanes) {
@@ -230,14 +229,14 @@ function renderAddTransactionShell(sheet) {
             aria-selected="${sheet.tab === 'templates'}"
             class="segmented__btn ${sheet.tab === 'templates' ? 'is-active' : ''}"
             data-add-tab="templates"
-          >定型${state.templates.length > 0 ? ` (${state.templates.length})` : ''}</button>
+          >${renderUiIcon('bookmark', 'segmented__icon')}<span>定型</span></button>
           <button
             type="button"
             role="tab"
             aria-selected="${sheet.tab === 'history'}"
             class="segmented__btn ${sheet.tab === 'history' ? 'is-active' : ''}"
             data-add-tab="history"
-          >履歴</button>
+          >${renderUiIcon('history', 'segmented__icon')}<span>履歴</span></button>
         </div>
       </div>
 
@@ -272,14 +271,6 @@ function renderAddTransactionShell(sheet) {
   sheet.renderedPanes = new Set([sheet.tab]);
   renderAddSheetPane(sheet.tab, { resetScroll: true });
   syncAddSheetFooter();
-}
-
-function updateAddSheetTabCounts() {
-  const tplTabBtn = dom.sheetContent.querySelector('[data-add-tab="templates"]');
-  if (tplTabBtn) {
-    tplTabBtn.textContent =
-      state.templates.length > 0 ? `定型 (${state.templates.length})` : '定型';
-  }
 }
 
 function setAddSheetTab(nextTab, { animate = true } = {}) {
@@ -856,7 +847,6 @@ export async function handleSaveTemplate(tf) {
   if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
     state.sheet.templateMode = 'list';
     state.sheet.templateForm = null;
-    updateAddSheetTabCounts();
     renderAddSheetPane('templates', { resetScroll: true });
     syncAddSheetFooter();
   } else if (fromStandaloneSheet) {
@@ -872,7 +862,6 @@ export async function handleSaveTemplate(tf) {
     state.allTemplates = snapshot;
     syncDerivedLists();
     if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
-      updateAddSheetTabCounts();
       renderAddSheetPane('templates', { preserveScroll: true });
       syncAddSheetFooter();
     } else if (fromStandaloneSheet) {

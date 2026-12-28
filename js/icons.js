@@ -1,5 +1,5 @@
 /**
- * 内蔵SVGアイコン定義集（全100種・外部CDN・アイコンフォント不使用）
+ * 内蔵SVGアイコン定義集（全160種・外部CDN・アイコンフォント不使用）
  * 統一ストロークデザイン（24x24, stroke-width: 1.9, round cap/join）
  */
 
@@ -83,6 +83,66 @@ export const CATEGORY_ICONS = [
     label: '自炊・料理',
     group: 'food',
     paths: '<path d="M6 14.5h12v4a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-4Z"/><path d="M6 14.5a3.5 3.5 0 0 1-.5-6.9 4.5 4.5 0 0 1 8.5-1.6 3.8 3.8 0 0 1 4 8.5"/><path d="M8.5 17.5h7"/>',
+  },
+  {
+    id: 'rice-ball',
+    label: 'おにぎり・和食',
+    group: 'food',
+    paths: '<path d="M12 4.5c2.2 0 7.5 8.2 7.5 12.2a3.3 3.3 0 0 1-3.3 3.3H7.8a3.3 3.3 0 0 1-3.3-3.3C4.5 12.7 9.8 4.5 12 4.5Z"/><path d="M8.5 20v-4.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1V20"/>',
+  },
+  {
+    id: 'burger',
+    label: 'ハンバーガー',
+    group: 'food',
+    paths: '<path d="M4 11a8 6.5 0 0 1 16 0H4Z"/><path d="M3.5 14.5h17"/><path d="M4.5 14.5v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2.5"/><path d="M9 8h.01"/><path d="M12 7h.01"/><path d="M15 8h.01"/>',
+  },
+  {
+    id: 'ice-cream',
+    label: 'アイス・デザート',
+    group: 'food',
+    paths: '<path d="M7.5 11.5L12 21l4.5-9.5"/><path d="M7 11.5a3 3 0 0 1 1-5.8 4 4 0 0 1 8 0 3 3 0 0 1 1 5.8H7Z"/>',
+  },
+  {
+    id: 'tea',
+    label: 'お茶・抹茶',
+    group: 'food',
+    paths: '<path d="M5 9.5h14v5a6 6 0 0 1-6 6h-2a6 6 0 0 1-6-6v-5Z"/><path d="M8 20.5h8"/><path d="M9 4.5c0 1.2 1 1.8 1 3"/><path d="M14 4.5c0 1.2 1 1.8 1 3"/>',
+  },
+  {
+    id: 'sushi',
+    label: '寿司・魚',
+    group: 'food',
+    paths: '<path d="M3.5 12c2.5-4 7-5.5 11.5-3.5 2.5 1.1 4.2 2.4 5.5 3.5-1.3 1.1-3 2.4-5.5 3.5-4.5 2-9 .5-11.5-3.5Z"/><path d="M3.5 12L2 9.5"/><path d="M3.5 12L2 14.5"/><circle cx="15.5" cy="11.5" r="0.9" fill="currentColor"/>',
+  },
+  {
+    id: 'meat',
+    label: '肉・焼肉',
+    group: 'food',
+    paths: '<path d="M15.5 5a5 5 0 0 1 3.5 8.5l-5.5 5.5a4.5 4.5 0 0 1-6.4-6.4l5.5-5.5A5 5 0 0 1 15.5 5Z"/><circle cx="15.5" cy="9.5" r="1.5"/>',
+  },
+  {
+    id: 'carrot',
+    label: '野菜・食材',
+    group: 'food',
+    paths: '<path d="M15.5 8.5c2 2 2 5 0 7L6.5 20c-.8.4-1.7-.5-1.3-1.3l4.5-9c2-2 5-2 5.8-1.2Z"/><path d="M15 8l3-4"/><path d="M16 9l4-1"/><path d="M14 7l-1-4"/><path d="M10.5 12.5l2 2"/>',
+  },
+  {
+    id: 'milk',
+    label: '乳製品・朝食',
+    group: 'food',
+    paths: '<path d="M8.5 3.5h7v2.5l2 3v10a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 19V9l2-3V3.5Z"/><path d="M6.5 9h11"/><path d="M14 9v11.5"/>',
+  },
+  {
+    id: 'cocktail',
+    label: 'カクテル・飲み会',
+    group: 'food',
+    paths: '<path d="M4.5 5h15L12 13.5 4.5 5Z"/><path d="M12 13.5V20.5"/><path d="M8.5 20.5h7"/><path d="M15.5 5l2.5-2.5"/>',
+  },
+  {
+    id: 'bento',
+    label: '弁当・テイクアウト',
+    group: 'food',
+    paths: '<rect x="3.5" y="6" width="17" height="12.5" rx="2.5"/><path d="M11 6v12.5"/><path d="M11 12.5h9.5"/><circle cx="7.2" cy="12.2" r="1.5"/>',
   },
 
   // =========================================================================
@@ -184,6 +244,60 @@ export const CATEGORY_ICONS = [
     group: 'life',
     paths: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
   },
+  {
+    id: 'washer',
+    label: '洗濯機・ランドリー',
+    group: 'life',
+    paths: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 7.5h16"/><circle cx="7.5" cy="5.2" r="0.7" fill="currentColor"/><circle cx="10.5" cy="5.2" r="0.7" fill="currentColor"/><circle cx="12" cy="14" r="4.2"/><path d="M9.5 14c1-1 2-1 2.5 0s1.5 1 2.5 0"/>',
+  },
+  {
+    id: 'lamp',
+    label: '照明・ライト',
+    group: 'life',
+    paths: '<path d="M8 4h8l2.5 7.5h-13L8 4Z"/><path d="M12 11.5V20"/><path d="M8.5 20h7"/><path d="M15 11.5v3"/>',
+  },
+  {
+    id: 'aircon',
+    label: '空調・冷暖房',
+    group: 'life',
+    paths: '<rect x="3" y="5" width="18" height="8" rx="2"/><path d="M6.5 10h11"/><path d="M8 16.5c0 1.2-1 2-1 3"/><path d="M12 16.5c0 1.2-1 2-1 3"/><path d="M16 16.5c0 1.2-1 2-1 3"/>',
+  },
+  {
+    id: 'fan',
+    label: '換気・扇風機',
+    group: 'life',
+    paths: '<circle cx="12" cy="12" r="2"/><path d="M12 10C10.5 6.5 12 4 14.5 4.5S16.5 9 13.8 11"/><path d="M14 12c3.5-1.5 6 0 5.5 2.5S15 16.5 13 13.8"/><path d="M12 14c1.5 3.5 0 6-2.5 5.5S7.5 15 10.2 13"/><path d="M10 12c-3.5 1.5-6 0-5.5-2.5S9 7.5 11 10.2"/>',
+  },
+  {
+    id: 'bed-single',
+    label: '寝具・布団',
+    group: 'life',
+    paths: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 11h16"/><rect x="7" y="6.5" width="10" height="2.5" rx="1"/>',
+  },
+  {
+    id: 'bath-tub',
+    label: 'バス用品・洗剤',
+    group: 'life',
+    paths: '<path d="M9.5 4.5h5"/><path d="M12 4.5V8"/><path d="M8.5 8h7l1 11a1.5 1.5 0 0 1-1.5 1.5H9A1.5 1.5 0 0 1 7.5 19l1-11Z"/><path d="M10 13.5h4"/>',
+  },
+  {
+    id: 'phone',
+    label: '電話・通話',
+    group: 'life',
+    paths: '<path d="M5.5 4h3.5l1.5 4-2 1.8a11 11 0 0 0 5.7 5.7l1.8-2 4 1.5v3.5a2 2 0 0 1-2.2 2A15.5 15.5 0 0 1 3.5 6.2 2 2 0 0 1 5.5 4Z"/>',
+  },
+  {
+    id: 'scissors-plant',
+    label: '観葉植物・緑',
+    group: 'life',
+    paths: '<path d="M7.5 14h9l-1 6.5h-7l-1-6.5Z"/><path d="M12 14V8"/><path d="M12 11c-3 0-5-2-5-5 3 0 5 2 5 5Z"/><path d="M12 9c3 0 5-2 5-5-3 0-5 2-5 5Z"/>',
+  },
+  {
+    id: 'box-storage',
+    label: '収納・保管',
+    group: 'life',
+    paths: '<rect x="3" y="4.5" width="18" height="4.5" rx="1"/><path d="M4.5 9v10a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/>',
+  },
 
   // =========================================================================
   // 交通・移動・旅行 (move)
@@ -260,6 +374,54 @@ export const CATEGORY_ICONS = [
     group: 'move',
     paths: '<path d="M12 21s7-6.2 7-11.5a7 7 0 1 0-14 0C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/>',
   },
+  {
+    id: 'taxi',
+    label: 'タクシー',
+    group: 'move',
+    paths: '<path d="M9.5 6V4h5v2"/><path d="M5 11l2-5h10l2 5"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/>',
+  },
+  {
+    id: 'subway',
+    label: '新幹線・特急',
+    group: 'move',
+    paths: '<path d="M4 16V8a4 4 0 0 1 4-4h6.5a5.5 5.5 0 0 1 5.1 3.5L21 11v5H4Z"/><path d="M4 11h17"/><path d="M3 19.5h18"/>',
+  },
+  {
+    id: 'motorcycle',
+    label: 'バイク・原付',
+    group: 'move',
+    paths: '<circle cx="6" cy="16.5" r="3"/><circle cx="18" cy="16.5" r="3"/><path d="M9 16.5h4.5l2.5-6h-5l-2 2.5"/><path d="M14 7.5h3.5l1 3"/>',
+  },
+  {
+    id: 'compass',
+    label: '旅行・散策',
+    group: 'move',
+    paths: '<circle cx="12" cy="12" r="9"/><path d="M15.8 8.2l-2 5.6-5.6 2 2-5.6 5.6-2Z"/>',
+  },
+  {
+    id: 'beach',
+    label: '海・リゾート',
+    group: 'move',
+    paths: '<path d="M4 11.5a8 8 0 0 1 15.5-2.5L4 11.5Z"/><path d="M12.5 10.2L15 20"/><path d="M3 20c3-1.5 6-1.5 9 0s6 1.5 9 0"/>',
+  },
+  {
+    id: 'bridge',
+    label: '高速・通行料',
+    group: 'move',
+    paths: '<path d="M3 15.5h18"/><path d="M5 15.5V7"/><path d="M19 15.5V7"/><path d="M5 8.5c4.5 5 9.5 5 14 0"/><path d="M8.5 11.5v4"/><path d="M12 12.2v3.3"/><path d="M15.5 11.5v4"/>',
+  },
+  {
+    id: 'passport',
+    label: '海外旅行・パスポート',
+    group: 'move',
+    paths: '<rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="10.5" r="3.5"/><path d="M8.5 10.5h7"/><path d="M12 7a5.5 5.5 0 0 1 0 7"/><path d="M9 17h6"/>',
+  },
+  {
+    id: 'walking',
+    label: '徒歩・お散歩',
+    group: 'move',
+    paths: '<circle cx="12.5" cy="4.5" r="1.8"/><path d="M9 11l3-2.5 2.5 2 3 1"/><path d="M12 8.5l-1 5.5-3 6"/><path d="M11 14l4 2.5 1.5 3.5"/>',
+  },
 
   // =========================================================================
   // 買物・ファッション・美容 (shop)
@@ -335,6 +497,54 @@ export const CATEGORY_ICONS = [
     label: 'バッグ・鞄',
     group: 'shop',
     paths: '<path d="M6 10a6 6 0 0 1 12 0v9a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-9Z"/><path d="M9.5 4.5V3.5a2.5 2.5 0 0 1 5 0v1"/><rect x="8.5" y="13" width="7" height="5" rx="1"/>',
+  },
+  {
+    id: 'lipstick',
+    label: '化粧品・メイク',
+    group: 'shop',
+    paths: '<rect x="8" y="13" width="8" height="8" rx="1.5"/><path d="M9.5 13V6.5L14.5 4v9"/>',
+  },
+  {
+    id: 'perfume',
+    label: '香水・フレグランス',
+    group: 'shop',
+    paths: '<rect x="9.5" y="3.5" width="5" height="3" rx="1"/><path d="M12 6.5V9"/><rect x="6" y="9" width="12" height="11.5" rx="3"/><rect x="9.5" y="12.5" width="5" height="4.5" rx="1"/>',
+  },
+  {
+    id: 'hat',
+    label: '帽子・ファッション',
+    group: 'shop',
+    paths: '<path d="M6.5 14.5a5.5 5.5 0 0 1 11 0"/><path d="M3 15.5c2.5 1.5 5.5 2 9 2s6.5-.5 9-2"/><path d="M6.5 13h11"/>',
+  },
+  {
+    id: 'ring',
+    label: '指輪・ジュエリー',
+    group: 'shop',
+    paths: '<circle cx="12" cy="14" r="6"/><path d="M9.5 7.5L12 4.5l2.5 3-2.5 1.5-2.5-1.5Z"/>',
+  },
+  {
+    id: 'handbag',
+    label: 'ハンドバッグ',
+    group: 'shop',
+    paths: '<path d="M4.5 9.5h15l-1 10a1.5 1.5 0 0 1-1.5 1.5H7a1.5 1.5 0 0 1-1.5-1.5l-1-10Z"/><path d="M8.5 9.5V7a3.5 3.5 0 0 1 7 0v2.5"/><path d="M9.5 14h5"/>',
+  },
+  {
+    id: 'coat',
+    label: 'クリーニング・衣類',
+    group: 'shop',
+    paths: '<path d="M12 4a2 2 0 1 1 2 2c0 1-2 1.5-2 3"/><path d="M12 9L3.5 15.5a1.5 1.5 0 0 0 .9 2.7h15.2a1.5 1.5 0 0 0 .9-2.7L12 9Z"/>',
+  },
+  {
+    id: 'barcode',
+    label: 'レジ・購入',
+    group: 'shop',
+    paths: '<path d="M4 6v12"/><path d="M8 6v12"/><path d="M11 6v12"/><path d="M15 6v12"/><path d="M18 6v12"/><path d="M20 6v12"/>',
+  },
+  {
+    id: 'coupon',
+    label: 'クーポン・割引',
+    group: 'shop',
+    paths: '<path d="M4 7a1.5 1.5 0 0 1 1.5-1.5h13A1.5 1.5 0 0 1 20 7v3a2 2 0 0 0 0 4v3a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17v-3a2 2 0 0 0 0-4V7Z"/><path d="M9.5 14.5l5-5"/><circle cx="9.5" cy="9.5" r="0.8" fill="currentColor"/><circle cx="14.5" cy="14.5" r="0.8" fill="currentColor"/>',
   },
 
   // =========================================================================
@@ -436,6 +646,66 @@ export const CATEGORY_ICONS = [
     group: 'hobby',
     paths: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2"/><path d="M12 19v2"/><path d="M3 12h2"/><path d="M19 12h2"/><path d="M5.6 5.6l1.5 1.5"/><path d="M16.9 16.9l1.5 1.5"/><path d="M18.4 5.6l-1.5 1.5"/><path d="M7.1 16.9l-1.5 1.5"/>',
   },
+  {
+    id: 'guitar',
+    label: '楽器・バンド',
+    group: 'hobby',
+    paths: '<path d="M19.5 4.5l-7 7"/><path d="M17 3.5l3.5 3.5"/><path d="M12.5 11.5c-1.8-1-4.2-.2-5 1.5-.6 1.2-2.2 1.8-2.8 3.2a3.5 3.5 0 0 0 4.9 4.7c1.4-.6 2-2.2 3.2-2.8 1.7-.8 2.5-3.2 1.5-5"/>',
+  },
+  {
+    id: 'soccer',
+    label: 'サッカー・球技',
+    group: 'hobby',
+    paths: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8l3.5 2.5-1.3 4h-4.4l-1.3-4L12 8Z"/><path d="M12 3.5V8"/><path d="M15.5 10.5l4.5-1"/><path d="M14.2 14.5l3 4"/><path d="M9.8 14.5l-3 4"/><path d="M8.5 10.5l-4.5-1"/>',
+  },
+  {
+    id: 'swim',
+    label: '水泳・プール',
+    group: 'hobby',
+    paths: '<circle cx="16" cy="7.5" r="2"/><path d="M6.5 13l4-3.5 3.5 2.5 3-1"/><path d="M3 17.5c2-1.3 4-1.3 6 0s4 1.3 6 0 4-1.3 6 0"/>',
+  },
+  {
+    id: 'book-open',
+    label: '勉強・参考書',
+    group: 'hobby',
+    paths: '<path d="M2.5 6.5A2.5 2.5 0 0 1 5 4h5a2.5 2.5 0 0 1 2 2.5v13a2 2 0 0 0-2-1.5H5a2.5 2.5 0 0 1-2.5-2.5v-9Z"/><path d="M21.5 6.5A2.5 2.5 0 0 0 19 4h-5a2.5 2.5 0 0 0-2 2.5v13a2 2 0 0 1 2-1.5h5a2.5 2.5 0 0 0 2.5-2.5v-9Z"/>',
+  },
+  {
+    id: 'school',
+    label: '学校・学費',
+    group: 'hobby',
+    paths: '<path d="M3 10.5L12 5l9 5.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-5h5v5"/><circle cx="12" cy="10.5" r="1.3"/>',
+  },
+  {
+    id: 'piano',
+    label: 'ピアノ・鍵盤',
+    group: 'hobby',
+    paths: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 5v8.5"/><path d="M12 5v8.5"/><path d="M16 5v8.5"/><path d="M9.2 13.5V19"/><path d="M14.8 13.5V19"/>',
+  },
+  {
+    id: 'tv-play',
+    label: '動画配信',
+    group: 'hobby',
+    paths: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9l5.5 3-5.5 3V9Z"/>',
+  },
+  {
+    id: 'puzzle',
+    label: 'ボードゲーム・パズル',
+    group: 'hobby',
+    paths: '<path d="M6 8h3.5a2 2 0 1 1 5 0H18v3.5a2 2 0 1 1 0 5V20H6v-3.5a2 2 0 1 0 0-5V8Z"/>',
+  },
+  {
+    id: 'fishing',
+    label: '釣り・アウトドア',
+    group: 'hobby',
+    paths: '<path d="M15 4v11.5a4 4 0 0 1-8 0v-2l2 2"/><circle cx="15" cy="4" r="1.5"/>',
+  },
+  {
+    id: 'snowflake',
+    label: 'スキー・冬レジャー',
+    group: 'hobby',
+    paths: '<path d="M12 3v18"/><path d="M4.2 7.5l15.6 9"/><path d="M19.8 7.5l-15.6 9"/><path d="M9.5 5.5L12 8l2.5-2.5"/><path d="M9.5 18.5L12 16l2.5 2.5"/>',
+  },
 
   // =========================================================================
   // 健康・医療・家族・人間関係 (health)
@@ -512,10 +782,100 @@ export const CATEGORY_ICONS = [
     group: 'health',
     paths: '<path d="M12 3l7.5 3v5.5c0 4.8-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.7-7.5-9.5V6L12 3Z"/><path d="M9 12l2 2 4-4"/>',
   },
+  {
+    id: 'hospital',
+    label: 'クリニック・入院',
+    group: 'health',
+    paths: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8"/><path d="M8 12h8"/>',
+  },
+  {
+    id: 'bandage',
+    label: '衛生用品・救急',
+    group: 'health',
+    paths: '<path d="M10.5 20.5a4.5 4.5 0 0 1-6.4-6.4l9.5-9.5a4.5 4.5 0 0 1 6.4 6.4l-9.5 9.5Z"/><path d="M8.5 10.5l5 5"/><path d="M10.5 8.5l5 5"/><circle cx="12" cy="12" r="0.8" fill="currentColor"/>',
+  },
+  {
+    id: 'eye-care',
+    label: '眼科・コンタクト',
+    group: 'health',
+    paths: '<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.8"/>',
+  },
+  {
+    id: 'dog',
+    label: '犬・ペット用品',
+    group: 'health',
+    paths: '<path d="M7 10V6.5L4.5 9.5c-.7.8-.5 2 .3 2.6L7 13.5V17a3 3 0 0 0 3 3h4a3 3 0 0 0 3-3v-3.5l2.2-1.4c.8-.6 1-1.8.3-2.6L17 6.5V10"/><circle cx="10" cy="13" r="0.8" fill="currentColor"/><circle cx="14" cy="13" r="0.8" fill="currentColor"/><path d="M11 16h2"/>',
+  },
+  {
+    id: 'cat',
+    label: '猫・ペット用品',
+    group: 'health',
+    paths: '<path d="M5.5 11.5V5.5l4 3h5l4-3v6a6.5 6.5 0 0 1-13 0Z"/><circle cx="9.5" cy="12.5" r="0.8" fill="currentColor"/><circle cx="14.5" cy="12.5" r="0.8" fill="currentColor"/><path d="M11 15l1 1 1-1"/>',
+  },
+  {
+    id: 'family',
+    label: '家族・仕送り',
+    group: 'health',
+    paths: '<circle cx="7" cy="7.5" r="2.2"/><path d="M3.5 19v-3a3.5 3.5 0 0 1 7 0v3"/><circle cx="17" cy="7.5" r="2.2"/><path d="M13.5 19v-3a3.5 3.5 0 0 1 7 0v3"/><circle cx="12" cy="11.5" r="1.7"/><path d="M9.5 19v-1.5a2.5 2.5 0 0 1 5 0V19"/>',
+  },
+  {
+    id: 'cake-party',
+    label: '誕生日・お祝い',
+    group: 'health',
+    paths: '<path d="M4.5 19.5l4-11 7 7-11 4Z"/><path d="M14 5l1.5 1.5"/><path d="M18 9l1.5 1.5"/><path d="M17.5 4.5l.5 2"/><path d="M10.5 11.5l2 2"/>',
+  },
 
   // =========================================================================
   // お金・仕事・手続き・その他 (money)
   // =========================================================================
+  {
+    id: 'expense',
+    label: '支出',
+    group: 'money',
+    paths: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+  },
+  {
+    id: 'income',
+    label: '収入',
+    group: 'money',
+    paths: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/>',
+  },
+  {
+    id: 'trending-down',
+    label: '支出・下落',
+    group: 'money',
+    paths: '<path d="M3 7l6 6 4-4 8 8"/><path d="M15 17h6v-6"/>',
+  },
+  {
+    id: 'banknote',
+    label: '現金・紙幣',
+    group: 'money',
+    paths: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 9.5v5"/><path d="M17.5 9.5v5"/>',
+  },
+  {
+    id: 'yen',
+    label: '円・お金',
+    group: 'money',
+    paths: '<path d="M7 4.5L12 11l5-6.5"/><path d="M12 11v9"/><path d="M8 13.5h8"/><path d="M8 17h8"/>',
+  },
+  {
+    id: 'safe',
+    label: '金庫・資産管理',
+    group: 'money',
+    paths: '<rect x="3.5" y="4" width="17" height="15" rx="2"/><circle cx="12" cy="11.5" r="3"/><path d="M12 8.5v6"/><path d="M9 11.5h6"/><path d="M6.5 19v1.5"/><path d="M17.5 19v1.5"/>',
+  },
+  {
+    id: 'handshake-biz',
+    label: 'フリーランス・請求',
+    group: 'money',
+    paths: '<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8"/><path d="M8 12.5h5"/><path d="M15 16l1.5 1.5 2.5-3"/>',
+  },
+  {
+    id: 'document',
+    label: '契約・書類',
+    group: 'money',
+    paths: '<path d="M6 3.5h8.5L19 8v12.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-16a1 1 0 0 1 1-1Z"/><path d="M14 3.5V8h5"/><path d="M8.5 12h7"/><path d="M8.5 16h5"/>',
+  },
   {
     id: 'briefcase',
     label: '給与・仕事',

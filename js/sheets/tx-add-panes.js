@@ -87,14 +87,14 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
               aria-selected="${tf.type === 'expense'}"
               class="segmented__btn segmented__btn--expense ${tf.type === 'expense' ? 'is-active' : ''}"
               data-tpl-type="expense"
-            >支出</button>
+            >${renderCategoryIcon('expense', 'segmented__icon')}<span>支出</span></button>
             <button
               type="button"
               role="tab"
               aria-selected="${tf.type === 'income'}"
               class="segmented__btn segmented__btn--income ${tf.type === 'income' ? 'is-active' : ''}"
               data-tpl-type="income"
-            >収入</button>
+            >${renderCategoryIcon('income', 'segmented__icon')}<span>収入</span></button>
           </div>
 
           ${renderAmountFieldWithCalcHtml({
@@ -116,7 +116,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
 
           <div class="field-group">
             <div class="field-label-row">
-              <label class="field-label" for="tpl-name-input">名前（任意・定型に保存）</label>
+              <label class="field-label" for="tpl-name-input">名前</label>
               <span id="tpl-name-count" class="char-count tabular-nums">${tf.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
             </div>
             ${renderClearableInputHtml(
@@ -136,7 +136,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
 
           <div class="field-group">
             <div class="field-label-row">
-              <label class="field-label" for="tpl-memo-input">メモ（任意・定型に保存）</label>
+              <label class="field-label" for="tpl-memo-input">メモ</label>
               <span id="tpl-memo-count" class="char-count tabular-nums">${tf.memo.length}/${MAX_MEMO_LENGTH}</span>
             </div>
             ${renderClearableInputHtml(

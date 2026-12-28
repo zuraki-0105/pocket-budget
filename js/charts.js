@@ -441,11 +441,7 @@ export function renderAnnualBarChart(container, options) {
         </div>
       </div>
     `
-    : `
-      <div class="bar-inspector bar-inspector--hint">
-        各月の棒をタップすると収入・支出・収支を表示します
-      </div>
-    `;
+    : '';
 
   container.innerHTML = `
     ${inspectorHtml}

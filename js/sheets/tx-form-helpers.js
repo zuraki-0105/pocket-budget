@@ -613,14 +613,14 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
           aria-selected="${draft.type === 'expense'}"
           class="segmented__btn segmented__btn--expense ${draft.type === 'expense' ? 'is-active' : ''}"
           data-editor-type="${key}:expense"
-        >支出</button>
+        >${renderCategoryIcon('expense', 'segmented__icon')}<span>支出</span></button>
         <button
           type="button"
           role="tab"
           aria-selected="${draft.type === 'income'}"
           class="segmented__btn segmented__btn--income ${draft.type === 'income' ? 'is-active' : ''}"
           data-editor-type="${key}:income"
-        >収入</button>
+        >${renderCategoryIcon('income', 'segmented__icon')}<span>収入</span></button>
       </div>
 
       ${renderAmountFieldWithCalcHtml({
@@ -641,7 +641,7 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
 
       <div class="field-group">
         <div class="field-label-row">
-          <label class="field-label" for="tx-name-input-${key}">名前（任意）</label>
+          <label class="field-label" for="tx-name-input-${key}">名前</label>
           <span id="tx-name-count-${key}" class="char-count tabular-nums">${draft.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
         </div>
         ${renderClearableInputHtml(
@@ -661,7 +661,7 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
 
       <div class="field-group">
         <div class="field-label-row">
-          <label class="field-label" for="tx-memo-input-${key}">メモ（任意）</label>
+          <label class="field-label" for="tx-memo-input-${key}">メモ</label>
           <span id="tx-memo-count-${key}" class="char-count tabular-nums">${draft.memo.length}/${MAX_MEMO_LENGTH}</span>
         </div>
         ${renderClearableInputHtml(
@@ -790,7 +790,7 @@ export function renderTagPickerFieldHtml({ key, flagged = false, fixedCost = fal
   const isFixed = Boolean(fixedCost);
   return `
     <div class="field-group" data-tag-picker="${escapeHtml(key)}">
-      <span class="field-label">タグ（任意）</span>
+      <span class="field-label">タグ</span>
       <div class="filter-option-grid">
         <button
           type="button"

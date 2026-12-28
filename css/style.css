@@ -714,7 +714,17 @@ body.is-swipe-view .app-header {
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   transition: background-color 150ms var(--ease-ios), color 150ms ease, box-shadow 150ms ease, transform 100ms var(--ease-ios);
+}
+
+.segmented__icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .segmented__btn:active {
@@ -1146,13 +1156,6 @@ path.donut-segment:focus-visible {
   border-radius: 12px;
   padding: 10px 12px;
   margin-bottom: 10px;
-}
-
-.bar-inspector--hint {
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  text-align: center;
-  padding: 12px;
 }
 
 .bar-inspector__head {

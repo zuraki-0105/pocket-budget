@@ -322,7 +322,7 @@
     │   ├── tx-filter-sheet.js  # 月別明細の絞り込みポップアップ
     │   ├── category-sheet.js   # カテゴリ作成・編集シート
     │   └── recurring-sheet.js  # 定型明細・固定費ルール作成/編集シート
-    ├── icons.js                # 内蔵SVGアイコン定義集（100種）
+    ├── icons.js                # 内蔵SVGアイコン定義集（160種）
     ├── charts.js               # 自前SVGグラフ描画（円グラフ・棒グラフ）
     ├── export.js               # JSONバリデーション/復元・BOM付きCSVエクスポート
     ├── github-sync.js          # GitHub 非公開リポジトリ通信（Contents/Blob API）

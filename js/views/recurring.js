@@ -221,14 +221,14 @@ export function renderRecurringView() {
         aria-selected="${activeTab === 'recurring'}"
         class="segmented__btn ${activeTab === 'recurring' ? 'is-active' : ''}"
         data-rec-manage-tab="recurring"
-      >固定費 (${state.recurringRules.length})</button>
+      >${renderUiIcon('repeat', 'segmented__icon')}<span>固定費 (${state.recurringRules.length})</span></button>
       <button
         type="button"
         role="tab"
         aria-selected="${activeTab === 'templates'}"
         class="segmented__btn ${activeTab === 'templates' ? 'is-active' : ''}"
         data-rec-manage-tab="templates"
-      >定型 (${state.templates.length})</button>
+      >${renderUiIcon('bookmark', 'segmented__icon')}<span>定型 (${state.templates.length})</span></button>
     </div>
   `;
 

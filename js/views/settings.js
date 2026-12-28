@@ -242,7 +242,6 @@ export function renderSettingsView() {
               <span class="settings-row__icon settings-row__icon--blue">${renderUiIcon('calendar', 'settings-row__svg')}</span>
               <span class="settings-row__body">
                 <span class="settings-row__label">今月画面の初期表示</span>
-                <span class="settings-row__sub">アプリを開いたときに表示するタブを選択</span>
               </span>
             </div>
             <div class="segmented segmented--full settings-row__segmented" role="tablist" aria-label="今月画面の初期表示">
@@ -268,7 +267,6 @@ export function renderSettingsView() {
               <span class="settings-row__icon settings-row__icon--purple">${renderCategoryIcon('sun', 'settings-row__svg')}</span>
               <span class="settings-row__body">
                 <span class="settings-row__label">外観テーマ</span>
-                <span class="settings-row__sub">ライト・ダーク表示や端末設定への自動連動を切替</span>
               </span>
             </div>
             <div class="segmented segmented--full settings-row__segmented" role="tablist" aria-label="外観テーマ">

@@ -7,7 +7,7 @@ import {
   isQuotaExceededError,
   putRecurringRule,
 } from '../db.js';
-import { renderUiIcon } from '../icons.js';
+import { renderCategoryIcon, renderUiIcon } from '../icons.js';
 import {
   MAX_MEMO_LENGTH,
   MAX_TRANSACTION_NAME_LENGTH,
@@ -117,14 +117,14 @@ export function renderTemplateSheetContent() {
           aria-selected="${form.type === 'expense'}"
           class="segmented__btn segmented__btn--expense ${form.type === 'expense' ? 'is-active' : ''}"
           data-tpl-sheet-type="expense"
-        >支出</button>
+        >${renderCategoryIcon('expense', 'segmented__icon')}<span>支出</span></button>
         <button
           type="button"
           role="tab"
           aria-selected="${form.type === 'income'}"
           class="segmented__btn segmented__btn--income ${form.type === 'income' ? 'is-active' : ''}"
           data-tpl-sheet-type="income"
-        >収入</button>
+        >${renderCategoryIcon('income', 'segmented__icon')}<span>収入</span></button>
       </div>
 
       ${renderAmountFieldWithCalcHtml({
@@ -147,7 +147,7 @@ export function renderTemplateSheetContent() {
       <div class="sheet-row-fields">
         <div class="field-group">
           <div class="field-label-row">
-            <label class="field-label" for="tpl-sheet-name-input">名前（任意）</label>
+            <label class="field-label" for="tpl-sheet-name-input">名前</label>
             <span id="tpl-sheet-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
           </div>
           ${renderClearableInputHtml(
@@ -167,7 +167,7 @@ export function renderTemplateSheetContent() {
 
         <div class="field-group">
           <div class="field-label-row">
-            <label class="field-label" for="tpl-sheet-memo-input">メモ（任意）</label>
+            <label class="field-label" for="tpl-sheet-memo-input">メモ</label>
             <span id="tpl-sheet-memo-count" class="char-count tabular-nums">${form.memo.length}/${MAX_MEMO_LENGTH}</span>
           </div>
           ${renderClearableInputHtml(
@@ -385,14 +385,14 @@ export function renderRecurringSheetContent() {
           aria-selected="${form.type === 'expense'}"
           class="segmented__btn segmented__btn--expense ${form.type === 'expense' ? 'is-active' : ''}"
           data-rec-type="expense"
-        >支出</button>
+        >${renderCategoryIcon('expense', 'segmented__icon')}<span>支出</span></button>
         <button
           type="button"
           role="tab"
           aria-selected="${form.type === 'income'}"
           class="segmented__btn segmented__btn--income ${form.type === 'income' ? 'is-active' : ''}"
           data-rec-type="income"
-        >収入</button>
+        >${renderCategoryIcon('income', 'segmented__icon')}<span>収入</span></button>
       </div>
 
       ${renderAmountFieldWithCalcHtml({
@@ -421,7 +421,7 @@ export function renderRecurringSheetContent() {
 
         <div class="field-group">
           <div class="field-label-row">
-            <label class="field-label" for="rec-name-input">名前（任意）</label>
+            <label class="field-label" for="rec-name-input">名前</label>
             <span id="rec-name-count" class="char-count tabular-nums">${form.name.length}/${MAX_TRANSACTION_NAME_LENGTH}</span>
           </div>
           ${renderClearableInputHtml(
@@ -441,7 +441,7 @@ export function renderRecurringSheetContent() {
 
         <div class="field-group">
           <div class="field-label-row">
-            <label class="field-label" for="rec-memo-input">メモ（任意）</label>
+            <label class="field-label" for="rec-memo-input">メモ</label>
             <span id="rec-memo-count" class="char-count tabular-nums">${form.memo.length}/${MAX_MEMO_LENGTH}</span>
           </div>
           ${renderClearableInputHtml(
