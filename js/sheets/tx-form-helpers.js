@@ -750,7 +750,7 @@ export function renderInlineTxEditorHtml(draft, key, topBannerHtml = '') {
       <div class="field-group receipt-attach-section" data-receipt-attach="${key}">
         <div class="field-label-row">
           <span class="field-label receipt-attach-label">
-            ${renderUiIcon('receipt', 'receipt-attach-label__svg')}
+            ${renderUiIcon('image', 'receipt-attach-label__svg')}
             <span>レシート・写真</span>
           </span>
           <span id="tx-receipt-count-${key}" class="char-count tabular-nums">${receiptCount}/${MAX_RECEIPTS_PER_TX}</span>

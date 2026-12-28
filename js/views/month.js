@@ -3,7 +3,7 @@
  */
 
 import { renderDonutChart } from '../charts.js';
-import { SYSTEM_CATEGORY_IDS, putTransactionsBatch } from '../db.js';
+import { SYSTEM_CATEGORY_IDS, getReceiptsByIds, putTransactionsBatch } from '../db.js';
 import { renderCategoryIcon, renderUiIcon } from '../icons.js';
 import {
   escapeHtml,
@@ -22,6 +22,7 @@ import {
   parseDateString,
 } from '../utils.js';
 import { CALENDAR_DATE_HOLD_MS, MONTH_ALL_SCOPE_PAGE_SIZE } from '../core/constants.js';
+import { ensureReceiptBlobFromGithub } from '../core/github-sync-controller.js';
 import { swipeGesture } from '../core/page-transition.js';
 import { navigateTo, renderCurrentRoute } from '../core/router.js';
 import {
@@ -34,12 +35,79 @@ import {
 } from '../core/state.js';
 import { closeOpenSwipeRow } from '../core/swipe-row.js';
 import { showToast } from '../core/ui-feedback.js';
+import { openReceiptViewerModal } from '../sheets/receipt-modal.js';
 import { openTransactionSheet } from '../sheets/tx-add-sheet.js';
 import {
   getActiveMonthFilterCount,
   openMonthFilterSheet,
   sanitizeMonthFilterState,
 } from '../sheets/tx-filter-sheet.js';
+
+let openingReceiptViewer = false;
+
+async function openTransactionReceiptsViewer(txId) {
+  if (openingReceiptViewer || !txId) return;
+  const tx = state.transactions.find((t) => t.id === txId);
+  const receiptIds = Array.isArray(tx?.receiptIds) ? tx.receiptIds : [];
+  if (receiptIds.length === 0) return;
+
+  openingReceiptViewer = true;
+  closeOpenSwipeRow({ immediate: true });
+  const createdUrls = [];
+
+  try {
+    let localRecords = [];
+    try {
+      localRecords = await getReceiptsByIds(receiptIds);
+    } catch (err) {
+      console.error('レシート読込エラー:', err);
+    }
+    const localMap = new Map(localRecords.map((r) => [r.id, r]));
+
+    const viewerItems = [];
+    for (const id of receiptIds) {
+      let rec = localMap.get(id) || null;
+      if (!rec || !rec.blob) {
+        try {
+          rec = await ensureReceiptBlobFromGithub(id, state.receiptMetaMap.get(id) || null);
+        } catch (err) {
+          console.warn('GitHubからのレシート取得に失敗:', err);
+          rec = null;
+        }
+      }
+      if (rec && rec.blob) {
+        const url = URL.createObjectURL(rec.blob);
+        createdUrls.push(url);
+        viewerItems.push({
+          id: rec.id,
+          url,
+          blob: rec.blob,
+          mimeType: rec.mimeType,
+          ext: rec.ext,
+          width: rec.width,
+          height: rec.height,
+          size: rec.size || rec.blob.size,
+        });
+      }
+    }
+
+    if (viewerItems.length === 0) {
+      showToast('写真を読み込めませんでした。通信状況を確認してください。', 'error', 3500);
+      return;
+    }
+
+    await openReceiptViewerModal(viewerItems, 0);
+  } finally {
+    for (const url of createdUrls) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // 無視
+      }
+    }
+    openingReceiptViewer = false;
+  }
+}
 
 function compareSameDayTransactions(a, b, dir = 'desc') {
   const aHasOrder = typeof a.dayOrder === 'number' && Number.isFinite(a.dayOrder);
@@ -227,53 +295,83 @@ export function renderMonthView(route) {
     const amountPrefix = tx.type === 'income' ? '+' : '-';
     const isFlagged = Boolean(tx.flagged);
     const isFixedCost = isTransactionFixedCost(tx);
+    const receiptCount = Array.isArray(tx.receiptIds) ? tx.receiptIds.length : 0;
     const subParts = [];
     if (showFullDate) subParts.push(tx.date.replace(/-/g, '/'));
     else if (showDateSub) subParts.push(formatMonthDateLabel(tx.date));
     if (tx.memo) subParts.push(tx.memo);
     const subLine = subParts.join('・');
 
-    const rowInnerHtml = `
-      <button
-        type="button"
-        class="tx-row"
-        data-tx-id="${escapeHtml(tx.id)}"
-        ${isEditMode ? 'tabindex="-1"' : ''}
+    const titleAndMemoHtml = `
+      <span
+        class="cat-badge"
+        style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
       >
-        <span
-          class="cat-badge"
-          style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
-        >
-          ${renderCategoryIcon(iconId, 'cat-badge__svg')}
-        </span>
-        <span class="tx-row__body">
-          <span class="tx-row__title-row">
-            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
-            ${
-              Array.isArray(tx.receiptIds) && tx.receiptIds.length > 0
-                ? `<span class="tx-receipt-badge" aria-label="レシート写真 ${tx.receiptIds.length}枚">${renderUiIcon('receipt', 'tx-receipt-badge__svg')}${tx.receiptIds.length > 1 ? `<span class="tx-receipt-badge__count tabular-nums">${tx.receiptIds.length}</span>` : ''}</span>`
-                : ''
-            }
-            ${
-              isFlagged
-                ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
-                : ''
-            }
-            ${
-              isFixedCost
-                ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
-                : ''
-            }
-          </span>
+        ${renderCategoryIcon(iconId, 'cat-badge__svg')}
+      </span>
+      <span class="tx-row__body">
+        <span class="tx-row__title-row">
+          <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
           ${
-            subLine
-              ? `<span class="tx-row__memo">${escapeHtml(subLine)}</span>`
+            isFlagged
+              ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
+              : ''
+          }
+          ${
+            isFixedCost
+              ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
               : ''
           }
         </span>
-        <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
-      </button>
+        ${
+          subLine
+            ? `<span class="tx-row__memo">${escapeHtml(subLine)}</span>`
+            : ''
+        }
+      </span>
     `;
+
+    const rowInnerHtml =
+      receiptCount > 0
+        ? `
+          <div class="tx-row-with-photo">
+            <button
+              type="button"
+              class="tx-row tx-row--split-main"
+              data-tx-id="${escapeHtml(tx.id)}"
+              ${isEditMode ? 'tabindex="-1"' : ''}
+            >
+              ${titleAndMemoHtml}
+            </button>
+            <button
+              type="button"
+              class="tx-photo-btn"
+              data-tx-receipts="${escapeHtml(tx.id)}"
+              aria-label="写真を表示（${receiptCount}枚）"
+              title="写真を表示"
+              ${isEditMode ? 'tabindex="-1"' : ''}
+            >
+              ${renderUiIcon('image', 'tx-photo-btn__svg')}
+            </button>
+            <button
+              type="button"
+              class="tx-row__amount-trigger ${amountClass} tabular-nums"
+              data-tx-id="${escapeHtml(tx.id)}"
+              tabindex="-1"
+            >${amountPrefix}${formatCurrency(tx.amount)}</button>
+          </div>
+        `
+        : `
+          <button
+            type="button"
+            class="tx-row"
+            data-tx-id="${escapeHtml(tx.id)}"
+            ${isEditMode ? 'tabindex="-1"' : ''}
+          >
+            ${titleAndMemoHtml}
+            <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
+          </button>
+        `;
 
     if (isEditMode) {
       return `
@@ -1152,6 +1250,13 @@ export function renderMonthView(route) {
           (Number(state.monthListLimit) || MONTH_ALL_SCOPE_PAGE_SIZE) +
           MONTH_ALL_SCOPE_PAGE_SIZE;
         updateMonthTxListSection();
+        return;
+      }
+      const photoBtn = target.closest('[data-tx-receipts]');
+      if (photoBtn) {
+        if (state.monthEditMode) return;
+        const id = photoBtn.getAttribute('data-tx-receipts');
+        openTransactionReceiptsViewer(id);
         return;
       }
       const row = target.closest('[data-tx-id]');

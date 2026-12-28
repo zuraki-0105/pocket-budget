@@ -94,7 +94,7 @@ export function renderGuideView() {
           </div>
         </div>
         <div class="guide-feature-pill">
-          <span class="guide-feature-pill__icon">${renderUiIcon('receipt', 'guide-feature-pill__svg')}</span>
+          <span class="guide-feature-pill__icon">${renderUiIcon('image', 'guide-feature-pill__svg')}</span>
           <div class="guide-feature-pill__body">
             <strong>レシート・切符写真</strong>
             <span>カメラ撮影や写真選択で四隅を自動認識・台形補正し、拡大ルーペで微調整して最大5枚まで紐づけできます。</span>
@@ -155,7 +155,7 @@ export function renderGuideView() {
       <ul class="info-list">
         <li><strong>名前検索:</strong> 明細一覧の検索ボックスで名前・カテゴリ名・メモをリアルタイム検索できます。右のタブで <strong>「この月」／「全期間」</strong> を切り替えられます（全期間で件数が多いときは「さらに表示」で段階的に読み込めます）。</li>
         <li><strong>並び替え・絞り込み・編集モード:</strong> 日付順／金額順（昇順・降順）の切替に加え、<strong>「絞り込み」ボタン</strong>から開くポップアップで収支（支出・収入）、フラグ・固定費、アイコン一覧からの複数カテゴリを選んで絞り込めます。右端の <strong>「編集」</strong> を ON にすると、同じ日付内の明細をドラッグで並び替えたり、1回の左スワイプで手軽にゴミ箱へ移動したりできます。</li>
-        <li><strong>編集と削除・レシート確認:</strong> 明細をタップで編集画面を開きます（フラグ・固定費マークの切替や添付レシートの拡大表示・保存・追加削除が可能です）。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
+        <li><strong>編集と削除・写真確認:</strong> 明細をタップで編集画面を開きます（フラグ・固定費マークの切替や写真の追加・削除が可能です）。写真付きの明細は一覧上の<strong>写真アイコン</strong>をタップするだけで、複数枚の写真もそのまま全画面で確認できます。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
       </ul>
       <figure class="guide-figure">
         <img
