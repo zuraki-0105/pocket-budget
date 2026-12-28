@@ -410,12 +410,11 @@ export async function purgeExpiredTrashItems(
   const recStore = tx.objectStore(STORE_RECURRING);
   const receiptStore = tx.objectStore(STORE_RECEIPTS);
 
-  const [allCats, allTxs, allTpls, allRecs, allReceipts] = await Promise.all([
+  const [allCats, allTxs, allTpls, allRecs] = await Promise.all([
     requestToPromise(catStore.getAll()),
     requestToPromise(txStore.getAll()),
     requestToPromise(tplStore.getAll()),
     requestToPromise(recStore.getAll()),
-    requestToPromise(receiptStore.getAll()),
   ]);
 
   const now = Date.now();
@@ -426,6 +425,7 @@ export async function purgeExpiredTrashItems(
 
   const expiredCatIds = new Set();
   const expiredTxIds = new Set();
+  const expiredReceiptIds = new Set();
   let purgedCategories = 0;
   let purgedTransactions = 0;
   let purgedTemplates = 0;
@@ -441,6 +441,11 @@ export async function purgeExpiredTrashItems(
   for (const item of allTxs) {
     if (isExpired(item.deletedAt)) {
       expiredTxIds.add(item.id);
+      if (Array.isArray(item.receiptIds)) {
+        for (const rid of item.receiptIds) {
+          if (typeof rid === 'string' && rid) expiredReceiptIds.add(rid);
+        }
+      }
       txStore.delete(item.id);
       purgedTransactions += 1;
     } else if (
@@ -459,10 +464,19 @@ export async function purgeExpiredTrashItems(
   }
 
   if (expiredTxIds.size > 0) {
-    for (const r of allReceipts) {
-      if (expiredTxIds.has(r.transactionId)) {
-        receiptStore.delete(r.id);
+    const receiptTxIndex = receiptStore.index('transactionId');
+    const keyLists = await Promise.all(
+      Array.from(expiredTxIds).map((txId) =>
+        requestToPromise(receiptTxIndex.getAllKeys(txId))
+      )
+    );
+    for (const keys of keyLists) {
+      for (const rid of keys || []) {
+        expiredReceiptIds.add(rid);
       }
+    }
+    for (const rid of expiredReceiptIds) {
+      receiptStore.delete(rid);
     }
   }
 
@@ -531,17 +545,17 @@ export async function emptyTrashAll() {
   const recStore = tx.objectStore(STORE_RECURRING);
   const receiptStore = tx.objectStore(STORE_RECEIPTS);
 
-  const [allCats, allTxs, allTpls, allRecs, allReceipts] = await Promise.all([
+  const [allCats, allTxs, allTpls, allRecs] = await Promise.all([
     requestToPromise(catStore.getAll()),
     requestToPromise(txStore.getAll()),
     requestToPromise(tplStore.getAll()),
     requestToPromise(recStore.getAll()),
-    requestToPromise(receiptStore.getAll()),
   ]);
 
   let mutated = false;
   const trashedCatIds = new Set();
   const deletedTxIds = new Set();
+  const deletedReceiptIds = new Set();
   for (const c of allCats) {
     if (c.deletedAt && !c.isSystem) {
       trashedCatIds.add(c.id);
@@ -554,6 +568,11 @@ export async function emptyTrashAll() {
   for (const item of allTxs) {
     if (item.deletedAt) {
       deletedTxIds.add(item.id);
+      if (Array.isArray(item.receiptIds)) {
+        for (const rid of item.receiptIds) {
+          if (typeof rid === 'string' && rid) deletedReceiptIds.add(rid);
+        }
+      }
       txStore.delete(item.id);
       mutated = true;
     } else if (
@@ -573,10 +592,19 @@ export async function emptyTrashAll() {
   }
 
   if (deletedTxIds.size > 0) {
-    for (const r of allReceipts) {
-      if (deletedTxIds.has(r.transactionId)) {
-        receiptStore.delete(r.id);
+    const receiptTxIndex = receiptStore.index('transactionId');
+    const keyLists = await Promise.all(
+      Array.from(deletedTxIds).map((txId) =>
+        requestToPromise(receiptTxIndex.getAllKeys(txId))
+      )
+    );
+    for (const keys of keyLists) {
+      for (const rid of keys || []) {
+        deletedReceiptIds.add(rid);
       }
+    }
+    for (const rid of deletedReceiptIds) {
+      receiptStore.delete(rid);
     }
   }
 

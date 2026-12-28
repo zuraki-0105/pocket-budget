@@ -24,6 +24,7 @@ import {
   THEME_MODE_KEY,
 } from '../core/constants.js';
 import {
+  bumpGithubSyncGeneration,
   cancelGithubAutoSyncTimer,
   githubSyncRuntime,
 } from '../core/github-sync-controller.js';
@@ -326,7 +327,7 @@ export function renderSettingsView() {
             <span class="settings-row__icon settings-row__icon--amber">${renderUiIcon('bookHelp', 'settings-row__svg')}</span>
             <span class="settings-row__body">
               <span class="settings-row__label">使い方ガイド</span>
-              <span class="settings-row__sub">操作方法・スワイプ・検索・JSON/CSV/GitHubバックアップ</span>
+              <span class="settings-row__sub">記録・写真・絞り込み・JSON/CSV/GitHubバックアップ</span>
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>
@@ -420,7 +421,7 @@ export function renderSettingsView() {
               すべての収支記録とカテゴリ設定を削除し、アプリを最初の状態に戻します。この操作は元に戻せません。
             </p>
           </div>
-          <button type="button" class="btn btn--danger-outline btn--full danger-card__btn" id="open-reset-btn">
+          <button type="button" class="btn btn--danger-outline btn--full danger-card__btn" id="open-reset-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
             ${renderUiIcon('trash', 'btn__svg')}
             <span>家計簿を初期化する</span>
           </button>
@@ -531,6 +532,10 @@ export function renderSettingsView() {
   }
 
   document.getElementById('open-reset-btn').addEventListener('click', () => {
+    if (githubSyncRuntime.inFlight) {
+      showToast('GitHub と同期中のため、完了後に実行してください', 'info', 2500);
+      return;
+    }
     openResetFlowDialog();
   });
 }
@@ -710,9 +715,14 @@ function openResetFlowDialog() {
 
     execBtn.addEventListener('click', async () => {
       if (inputEl.value !== confirmCode) return;
+      if (githubSyncRuntime.inFlight) {
+        showToast('GitHub と同期中のため、完了後に再試行してください', 'info', 2500);
+        return;
+      }
       execBtn.disabled = true;
       execBtn.textContent = '初期化中...';
       try {
+        bumpGithubSyncGeneration();
         cancelGithubAutoSyncTimer();
         await resetAllData();
         clearLastBackupAt();

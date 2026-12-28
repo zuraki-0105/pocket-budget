@@ -46,30 +46,31 @@ export function renderGuideView() {
         ]
       : [
           { id: 'guide-add', label: '記録する' },
+          { id: 'guide-receipt', label: '写真' },
           { id: 'guide-shortcuts', label: '定型・履歴・固定費' },
           { id: 'guide-list', label: '検索・絞り込み' },
           { id: 'guide-charts', label: 'カレンダー・年間' },
           { id: 'guide-category', label: 'カテゴリ' },
           { id: 'guide-trash', label: 'ゴミ箱' },
-          { id: 'guide-nav', label: '画面・テーマ' },
+          { id: 'guide-nav', label: '画面・詳細設定' },
           { id: 'guide-home', label: 'ホーム画面' },
         ];
 
   const usageBodyHtml = `
     <!-- 1. 記録をつける -->
     <article class="card guide-card" id="guide-add">
-      <h2 class="guide-card__title">記録をつける（電卓・名前・同時定型登録）</h2>
+      <h2 class="guide-card__title">記録をつける（電卓・連続入力・同時定型登録）</h2>
       <figure class="guide-figure">
         <img
           src="./guide/step-add.png"
           alt="収支を追加する画面の操作手順"
           class="guide-figure__img"
           width="720"
-          height="639"
+          height="598"
         >
       </figure>
       <p class="guide-card__text">
-        右下の <strong>＋</strong> ボタン（またはカレンダーの日付を <strong>長押し</strong>）から金額とカテゴリを選んで保存します。入力中の金額は <strong>3桁コンマ</strong> 付きで表示され、文字・数値入力欄の右端にある <strong>×</strong> で一括消去できます。
+        右下の <strong>＋</strong> ボタン（またはカレンダーの日付を <strong>長押し</strong>）から金額とカテゴリを選んで保存します。入力中の金額は <strong>3桁コンマ</strong> 付きで表示され、入力欄の右端にある <strong>×</strong> で一括消去できます。
       </p>
       <div class="guide-feature-grid">
         <div class="guide-feature-pill">
@@ -82,8 +83,15 @@ export function renderGuideView() {
         <div class="guide-feature-pill">
           <span class="guide-feature-pill__icon">${renderUiIcon('edit', 'guide-feature-pill__svg')}</span>
           <div class="guide-feature-pill__body">
-            <strong>任意の名前＋メモ</strong>
+            <strong>名前＋メモ</strong>
             <span>名前を入れると一覧で「カテゴリ-名前」（例：食費-くら寿司）と表示されます。</span>
+          </div>
+        </div>
+        <div class="guide-feature-pill">
+          <span class="guide-feature-pill__icon">${renderUiIcon('continuous', 'guide-feature-pill__svg')}</span>
+          <div class="guide-feature-pill__body">
+            <strong>連続入力モード</strong>
+            <span>タイトル横の <strong>連続</strong> トグルを ON にすると保存後も画面が閉じずに続けて入力できます。「設定 → 詳細設定」で前回のカテゴリ引き継ぎも選べます。</span>
           </div>
         </div>
         <div class="guide-feature-pill">
@@ -93,20 +101,34 @@ export function renderGuideView() {
             <span>「今回の入力を定型にも追加」を ON にすると保存と同時に定型登録されます。</span>
           </div>
         </div>
-        <div class="guide-feature-pill">
-          <span class="guide-feature-pill__icon">${renderUiIcon('image', 'guide-feature-pill__svg')}</span>
-          <div class="guide-feature-pill__body">
-            <strong>レシート・切符写真</strong>
-            <span>カメラ撮影や写真選択で四隅を自動認識・台形補正し、拡大ルーペで微調整して最大5枚まで紐づけできます。</span>
-          </div>
-        </div>
       </div>
       <p class="guide-card__text">
-        タイトル横の <strong>連続</strong> トグルを ON にすると保存後も画面が閉じず続けて入力できます（設定の「詳細設定」でカテゴリ引き継ぎも設定可能）。画面下部の共通バーでは日付欄の <strong>左右矢印</strong> で日付を1日ずつ前後でき、その横で <strong>フラグ</strong>・<strong>固定費マーク</strong> の設定ができます。別の月の日付を選ぶと、その月に自動で振り分けられます。
+        画面下部の共通バーでは日付欄の <strong>左右矢印</strong> で日付を1日ずつ前後でき、その横で <strong>フラグ</strong>・<strong>固定費マーク</strong> の設定ができます。別の月の日付を選ぶと、その月に自動で振り分けられます。登録済み明細の編集画面も同じレイアウトで操作できます。
       </p>
     </article>
 
-    <!-- 2. 定型・履歴・固定費で時短入力 -->
+    <!-- 2. レシート・切符写真 -->
+    <article class="card guide-card" id="guide-receipt">
+      <h2 class="guide-card__title">レシート・切符写真の登録と閲覧</h2>
+      <figure class="guide-figure">
+        <img
+          src="./guide/step-receipt.png"
+          alt="レシート写真の四隅調整と画質補正の手順"
+          class="guide-figure__img"
+          width="720"
+          height="643"
+          loading="lazy"
+        >
+      </figure>
+      <ul class="info-list">
+        <li><strong>撮影と複数枚選択:</strong> 入力・編集画面の「カメラで撮影」（標準カメラ）または「写真・ファイル」（ライブラリやファイルから<strong>複数枚まとめて選択可</strong>）で、1明細につき <strong>最大5枚</strong> まで紐づけできます。複数枚の取り込み中は、1枚ずつ <strong>「スキップ」</strong> や <strong>「取り込み終了」</strong> も選べます。</li>
+        <li><strong>四隅自動認識と微調整:</strong> 書類の四隅を自動検出し、<strong>角の丸ハンドル</strong>（拡大ルーペ付き）や <strong>辺の中点ハンドル</strong>（辺ごとの平行移動）で微調整できます。下部のツールから <strong>90°回転</strong>（枠の位置を維持）・<strong>自動認識</strong>・<strong>全体</strong> も切り替えられます。</li>
+        <li><strong>台形補正と 3 つの画質モード:</strong> 斜めに撮影した写真も本来の縦横比に補正し、影や照明ムラを自動で整えます。仕上がり確認画面では <strong>くっきり</strong>（影を抑えて文字を強調）／<strong>カラー</strong>（元色を保持）／<strong>白黒</strong>（モノクロ強調）を切り替えられ、選んだ画質は次回も記憶されます。プレビューでの 90° 回転も可能です。</li>
+        <li><strong>順番変更と全画面ビューア:</strong> 添付済みサムネイル下の <strong>＜ ＞</strong> ボタンで写真の並び順を変更できます。明細一覧の <strong>写真アイコン</strong> をタップすると全画面ビューアが開き、複数枚ある場合は <strong>左右スワイプ</strong> や矢印ボタンで切り替えられるほか、拡大表示・端末への画像保存・削除ができます。</li>
+      </ul>
+    </article>
+
+    <!-- 3. 定型・履歴・固定費で時短入力 -->
     <article class="card guide-card" id="guide-shortcuts">
       <h2 class="guide-card__title">定型・履歴・固定費で時短入力</h2>
       <div class="guide-diagram" aria-label="3つの時短入力方法の図解">
@@ -130,60 +152,60 @@ export function renderGuideView() {
       </div>
       <ul class="info-list">
         <li><strong>入力／定型／履歴の切替:</strong> 収支追加シート上部のタブ、または左右スワイプで切り替えられます。</li>
-        <li><strong>定型タブ:</strong> タップするとタブ移動せずその場で金額やメモを調整して保存できます。<strong>金額を空欄のまま定型登録</strong>することもでき、使うときに金額だけ入力して素早く記録できます。右端の <strong>三本線長押し</strong> で並び替え、<strong>手動／登録／金額</strong> の昇順・降順切替に対応しています。</li>
+        <li><strong>定型タブ:</strong> タップするとタブ移動せずその場で金額やメモ、写真を調整して保存できます。<strong>金額を空欄のまま登録</strong>したり、<strong>フラグ・固定費タグ</strong>をあらかじめ設定したりすることも可能です。右端の <strong>三本線長押し</strong> で並び替え、<strong>手動／登録／金額</strong> の昇順・降順切替に対応しています。</li>
         <li><strong>履歴タブ:</strong> 過去の明細をタップして再利用できます。<strong>日付順</strong> に加え、日付によらず端末に保存した順の <strong>記録順</strong> でも並べ替えられます。左スワイプで定型登録・履歴削除ができます。</li>
-        <li><strong>固定費の毎月自動登録:</strong> 「設定 → 固定費・定型管理」で家賃・サブスク・給与などを毎月 1〜30 日・末日指定で登録すると、指定日以降の起動時に自動で明細へ追加され <strong>固定費マーク</strong> が付きます。一時停止・当月一括登録に加え、一時停止から再開する際は未反映の過去分を登録するか選択できます。</li>
+        <li><strong>固定費の毎月自動登録:</strong> 「設定 → 固定費・定型管理」で家賃・サブスク・給与などを毎月 1〜30 日・末日指定で登録すると、指定日以降の起動時に自動で明細へ追加されます（初期設定で <strong>固定費タグ</strong> が付き、フラグも設定可能）。一時停止・当月一括登録に加え、一時停止から再開する際は未反映の過去分を登録するか選択できます。</li>
       </ul>
     </article>
 
-    <!-- 3. 明細の検索・絞り込み・スワイプ操作 -->
+    <!-- 4. 明細の検索・絞り込み・編集モード -->
     <article class="card guide-card" id="guide-list">
-      <h2 class="guide-card__title">明細の検索・絞り込み・スワイプ操作</h2>
-      <div class="guide-diagram" aria-label="明細行の左スワイプ操作イメージ">
-        <div class="guide-swipe-mock">
-          <div class="guide-swipe-mock__card">
-            <span class="guide-swipe-mock__title">食費-くら寿司</span>
-            <span class="guide-swipe-mock__amount">-¥1,650</span>
-          </div>
-          <div class="guide-swipe-mock__actions">
-            <span class="guide-swipe-mock__btn is-flag">${renderUiIcon('flag', 'guide-swipe-mock__svg')}<span>フラグ</span></span>
-            <span class="guide-swipe-mock__btn is-trash">${renderUiIcon('trash', 'guide-swipe-mock__svg')}<span>ゴミ箱</span></span>
-          </div>
-        </div>
-        <span class="guide-diagram__caption">← 左へスワイプでフラグ・ゴミ箱を表示（振り切ると即ゴミ箱へ移動）</span>
-      </div>
+      <h2 class="guide-card__title">明細の検索・絞り込み・編集モード</h2>
+      <figure class="guide-figure">
+        <img
+          src="./guide/step-filter.png"
+          alt="絞り込みポップアップと編集モードの操作イメージ"
+          class="guide-figure__img"
+          width="720"
+          height="627"
+          loading="lazy"
+        >
+      </figure>
       <ul class="info-list">
         <li><strong>名前検索:</strong> 明細一覧の検索ボックスで名前・カテゴリ名・メモをリアルタイム検索できます。右のタブで <strong>「この月」／「全期間」</strong> を切り替えられます（全期間で件数が多いときは「さらに表示」で段階的に読み込めます）。</li>
-        <li><strong>並び替え・絞り込み・編集モード:</strong> 日付順／金額順（昇順・降順）の切替に加え、<strong>「絞り込み」ボタン</strong>から開くポップアップで収支（支出・収入）、フラグ・固定費、アイコン一覧からの複数カテゴリを選んで絞り込めます。右端の <strong>「編集」</strong> を ON にすると、同じ日付内の明細をドラッグで並び替えたり、1回の左スワイプで手軽にゴミ箱へ移動したりできます。</li>
-        <li><strong>編集と削除・写真確認:</strong> 明細をタップで編集画面を開きます（フラグ・固定費マークの切替や写真の追加・削除が可能です）。写真付きの明細は一覧上の<strong>写真アイコン</strong>をタップするだけで、複数枚の写真もそのまま全画面で確認できます。左スワイプ削除後は <strong>3秒間の「元に戻す」トースト</strong> が表示され、<strong>下へフリック</strong> すると待たずにすぐ消せます。</li>
+        <li><strong>並び替え・絞り込み:</strong> 日付順／金額順（昇順・降順）の切替に加え、<strong>「絞り込み」ボタン</strong>から開くポップアップで収支（支出・収入）、<strong>フラグ・固定費・写真あり</strong>、アイコン一覧からの複数カテゴリを選んで絞り込めます。</li>
+        <li><strong>編集モード:</strong> 絞り込み行の右端にある <strong>「編集」</strong> ボタンを ON にすると明細枠が強調表示され、同じ日付内の明細を右端の <strong>三本線ドラッグ</strong> で並び替えたり、1回の左スワイプで手軽にゴミ箱へ移動したりできます。</li>
       </ul>
       <figure class="guide-figure">
         <img
           src="./guide/step-edit.png"
-          alt="一覧から記録をタップして編集・削除する手順"
+          alt="一覧から記録をタップして編集・削除・写真確認する手順"
           class="guide-figure__img"
           width="720"
-          height="460"
+          height="615"
           loading="lazy"
         >
       </figure>
+      <p class="guide-card__text">
+        明細をタップすると入力画面と同じレイアウトの編集画面が開き、内容の修正・写真管理・削除ができます。写真付きの明細は一覧上の <strong>写真アイコン</strong> をタップするだけで直接全画面表示できます。通常時は明細を左へスワイプすると <strong>フラグ・ゴミ箱</strong> が表示され（振り切ると即削除）、削除後は <strong>3秒間の「元に戻す」トースト</strong> を下へフリックしてすぐ消すこともできます。
+      </p>
     </article>
 
-    <!-- 4. カレンダー・グラフ・年度まとめ -->
+    <!-- 5. カレンダー・グラフ・年度まとめ -->
     <article class="card guide-card" id="guide-charts">
       <h2 class="guide-card__title">カレンダー・グラフ・年度まとめ</h2>
       <ul class="info-list">
         <li><strong>カレンダー／グラフ切替:</strong> 月別ページ上部で「カレンダー」と「グラフ（円グラフ・カテゴリ別内訳）」を切り替えられます。初期表示は「設定 → 詳細設定」で変更できます。</li>
-        <li><strong>日付タップで明細表示:</strong> カレンダーの日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細を追加できます。フラグ付きや固定費の明細がある日には小さなドットが表示されます。</li>
+        <li><strong>日付タップ・祝日表示:</strong> カレンダーは <strong>日曜・祝日を赤色、土曜を青色</strong> で表示します。日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細を追加できます。フラグ付きや固定費の明細がある日には小さなドットが表示されます。</li>
         <li><strong>日付長押しですぐ記録:</strong> カレンダーの日付を長押しすると、その日付が自動で入力された記録画面が直接開きます。</li>
       </ul>
       <figure class="guide-figure">
         <img
           src="./guide/step-month.png"
-          alt="月別ページの操作方法"
+          alt="月別ページのカレンダー表示とグラフ表示"
           class="guide-figure__img"
           width="720"
-          height="662"
+          height="608"
           loading="lazy"
         >
       </figure>
@@ -196,7 +218,7 @@ export function renderGuideView() {
           alt="年度まとめ画面の見方"
           class="guide-figure__img"
           width="720"
-          height="605"
+          height="628"
           loading="lazy"
         >
       </figure>
@@ -205,7 +227,7 @@ export function renderGuideView() {
       </p>
     </article>
 
-    <!-- 5. カテゴリのカスタマイズ -->
+    <!-- 6. カテゴリのカスタマイズ -->
     <article class="card guide-card" id="guide-category">
       <h2 class="guide-card__title">カテゴリのカスタマイズ・長押し編集</h2>
       <figure class="guide-figure">
@@ -214,7 +236,7 @@ export function renderGuideView() {
           alt="カテゴリの色やアイコンを変更する画面"
           class="guide-figure__img"
           width="720"
-          height="647"
+          height="641"
           loading="lazy"
         >
       </figure>
@@ -241,12 +263,12 @@ export function renderGuideView() {
       </div>
       <ul class="info-list">
         <li><strong>入力画面から長押し編集:</strong> 明細作成・編集画面でカテゴリアイコンを長押しすると、入力中の金額やメモを消さずにそのままカテゴリを編集できます。</li>
-        <li><strong>カテゴリ管理:</strong> 「設定 → カテゴリ管理」で左スワイプすると <strong>★お気に入り</strong>・<strong>ゴミ箱</strong> が表示され、右端の <strong>三本線長押し</strong> で並び替えできます。</li>
+        <li><strong>カテゴリ管理（160種のアイコン）:</strong> 「設定 → カテゴリ管理」では <strong>160種類のアイコン</strong> とカラーから自由にカスタマイズできます。左スワイプで <strong>★お気に入り</strong>・<strong>ゴミ箱</strong> が表示され、右端の <strong>三本線長押し</strong> で並び替えできます。</li>
         <li><strong>お気に入り活用:</strong> ★を付けたカテゴリは入力時の <strong>「★先頭」「★のみ」</strong> ボタンで素早く呼び出せます。</li>
       </ul>
     </article>
 
-    <!-- 6. ゴミ箱と 30 日自動削除 -->
+    <!-- 7. ゴミ箱と 30 日自動削除 -->
     <article class="card guide-card" id="guide-trash">
       <h2 class="guide-card__title">ゴミ箱と 30 日後の自動削除</h2>
       <div class="guide-diagram" aria-label="ゴミ箱の保管と30日後の自動削除フロー">
@@ -271,22 +293,22 @@ export function renderGuideView() {
         </div>
       </div>
       <p class="guide-card__text">
-        削除した明細・カテゴリ・定型は「設定 → ゴミ箱」に一時保管されます。カテゴリを復元すると、一時的に「未分類」へ移っていた記録も元のカテゴリへ戻ります。ゴミ箱へ移動してから <strong>30日経過</strong> したアイテムは自動で完全削除されます。
+        削除した明細・カテゴリ・定型は「設定 → ゴミ箱」に一時保管されます。明細に紐づくレシート写真も保管期間中は保持され、復元すれば写真ごと元に戻ります。カテゴリを復元すると「未分類」へ移っていた記録も元のカテゴリへ戻ります。ゴミ箱へ移動してから <strong>30日経過</strong> したアイテム（または手動で完全削除した明細）は紐づく写真も含めて完全削除されます。
       </p>
     </article>
 
-    <!-- 7. 画面操作・外観テーマ・更新通知 -->
+    <!-- 8. 画面操作・詳細設定・更新通知 -->
     <article class="card guide-card" id="guide-nav">
-      <h2 class="guide-card__title">画面操作・外観テーマ・アプリ更新</h2>
+      <h2 class="guide-card__title">画面操作・詳細設定・アプリ更新</h2>
       <ul class="info-list">
-        <li><strong>外観テーマ（ダークモード）:</strong> 「設定 → 詳細設定 → 外観テーマ」から <strong>ライト／ダーク／端末に合わせる</strong> を切り替えられます。</li>
+        <li><strong>詳細設定:</strong> 「設定 → 詳細設定」から <strong>今月画面の初期表示</strong>（カレンダー／グラフ）、<strong>外観テーマ</strong>（ライト／ダーク／端末に合わせる）、<strong>連続入力でカテゴリを引き継ぐ</strong> を切り替えられます。</li>
         <li><strong>右スライドで前の画面へ戻る:</strong> フォルダの年度別画面や設定のサブ画面では、左上の戻るボタンだけでなく <strong>画面を右へスライド</strong> してもアプリ内で前の画面に戻れます。</li>
-        <li><strong>バージョン更新通知:</strong> 新しい更新データが届くと設定タブと「バージョン履歴」に <strong>赤い通知マーク</strong> が点灯し、データを保持したまま最新版へ更新できます。</li>
-        <li><strong>データ容量の確認:</strong> 設定画面の「この端末のデータ」およびバックアップ画面で現在の保存容量を確認できます。</li>
+        <li><strong>バージョン更新通知:</strong> 新しい更新データが届くと設定タブと「バージョン履歴」に <strong>赤い通知マーク</strong> が点灯し、データを保持したまま最新版へ更新できます（設定右上の更新ボタンから手動確認も可能です）。</li>
+        <li><strong>データ容量の確認:</strong> 設定画面の「この端末のデータ」およびバックアップ画面で、保存済み明細数・<strong>レシート写真の枚数と容量</strong>・合計データ容量を確認できます。</li>
       </ul>
     </article>
 
-    <!-- 8. ホーム画面追加とアプリURL共有 -->
+    <!-- 9. ホーム画面追加とアプリURL共有 -->
     <article class="card guide-card" id="guide-home">
       <h2 class="guide-card__title">ホーム画面に追加・アプリ URL 共有</h2>
       <div class="guide-diagram" aria-label="iPhoneとAndroidでのホーム画面追加手順">
@@ -362,13 +384,13 @@ export function renderGuideView() {
           <span role="cell"><strong>GitHub連携</strong></span>
           <span role="cell"><span class="badge-pill badge-pill--success">自動</span></span>
           <span role="cell">○</span>
-          <span role="cell">日々の自動保管・別端末共有</span>
+          <span role="cell">日々の自動保管・写真同期・別端末共有</span>
         </div>
         <div class="guide-compare-row" role="row">
           <span role="cell"><strong>JSON出力</strong></span>
           <span role="cell"><span class="badge-pill badge-pill--muted">手動</span></span>
           <span role="cell">○</span>
-          <span role="cell">端末内保管・機種変更の移行</span>
+          <span role="cell">端末内保管・移行（※写真本体は除く）</span>
         </div>
         <div class="guide-compare-row" role="row">
           <span role="cell"><strong>CSV出力</strong></span>
@@ -377,6 +399,9 @@ export function renderGuideView() {
           <span role="cell">Excel・スプレッドシート集計</span>
         </div>
       </div>
+      <p class="guide-card__text">
+        レシート写真も含めてバックアップ・移行したい場合は <strong>GitHub 自動バックアップ</strong> をご利用ください（手動 JSON は容量を抑えるため写真本体を含みません）。
+      </p>
     </article>
 
     <!-- 2. GitHub 自動バックアップの仕組み -->
@@ -402,7 +427,7 @@ export function renderGuideView() {
           <div class="guide-arch-node guide-arch-node--gh">
             <span class="guide-flow__icon guide-flow__icon--dark" aria-hidden="true">${githubOctoSvg}</span>
             <strong class="guide-arch-node__title">GitHub（非公開）</strong>
-            <span class="guide-arch-node__sub">backup.json</span>
+            <span class="guide-arch-node__sub">backup.json / receipts</span>
           </div>
         </div>
         <div class="guide-security-chips">
@@ -411,9 +436,9 @@ export function renderGuideView() {
         </div>
       </div>
       <ul class="info-list">
-        <li><strong>自動で同じファイルへ上書き:</strong> 明細・カテゴリ・定型・固定費を変更すると約 2.5 秒後に <code>backup.json</code> へ自動で上書き保存します。レシート写真は同リポジトリ内の <code>receipts/</code> フォルダへ未送信分だけ差分同期され、完全削除した写真も自動整理されます。</li>
-        <li><strong>オフライン耐性:</strong> 電波がない場所での入力も「未同期」として記憶し、オンライン復帰時・アプリ再表示時に自動で送信します。</li>
-        <li><strong>安全設計・競合保護:</strong> 送信前に非公開リポジトリか再検証し、トークンはバックアップ JSON には一切含まれません。別端末から先に更新されていた場合は競合を検知して自動上書きを停止・通知するため、誤上書きを防ぎます。また家計簿初期化時は自動同期を自動で OFF にします。</li>
+        <li><strong>自動で同じファイルへ上書き＆写真差分同期:</strong> 明細・カテゴリ・定型・固定費を変更すると約 2.5 秒後に <code>backup.json</code> へ自動で上書き保存します。レシート写真は同リポジトリ内の <code>receipts/</code> フォルダへ未送信分だけ差分同期され、同期中は進捗（枚数）も表示されます。完全削除した写真も自動整理されます。</li>
+        <li><strong>オフライン耐性・大容量対応:</strong> 電波がない場所での入力も「未同期」として記憶し、オンライン復帰時やアプリ再表示時に自動で送信します。ファイルサイズが大きい場合や写真が増えた場合も自動で大容量取得に切り替えて同期を継続します。</li>
+        <li><strong>安全設計・競合保護:</strong> 送信前に非公開リポジトリか再検証し、トークンはバックアップ JSON には一切含まれません。別端末から先に更新されていた場合は競合を検知して自動上書きを停止・通知するため誤上書きを防ぎます。同期中は初期化や手動復元が一時ロックされ、家計簿初期化時は自動同期が自動で OFF になります。</li>
       </ul>
     </article>
 
@@ -512,6 +537,7 @@ export function renderGuideView() {
       </div>
       <ul class="info-list">
         <li><strong>起動時・復帰時の自動チェック:</strong> 別端末でも同じリポジトリ・トークンを設定しておくと、アプリを開いたときに未ダウンロードの更新を自動検知して通知します。</li>
+        <li><strong>写真の復元とオンデマンド取得:</strong> 復元時は明細データとあわせて <code>receipts/</code> 内の写真も取り込みます。万が一未取得の写真が残っていても、一覧の写真アイコンや編集画面で開いた際に GitHub から自動で取得されます。</li>
         <li><strong>「あとで」を選んだ場合:</strong> 設定タブとバックアップ画面に「更新あり」マークが残り、好きなタイミングでワンタップ取得できます。</li>
       </ul>
       <div class="guide-callout guide-callout--warn">
@@ -571,7 +597,7 @@ export function renderGuideView() {
         </div>
       </div>
       <ul class="info-list">
-        <li><strong>JSON（復元用）:</strong> 全期間の明細・カテゴリ（色・アイコン・お気に入り・並び順）・定型明細・固定費ルール・ゴミ箱を含みます。復元時は事前検証を行い、破損ファイルの場合は既存データを一切変更せず停止します。</li>
+        <li><strong>JSON（復元用）:</strong> 全期間の明細・カテゴリ（色・アイコン・お気に入り・並び順）・定型明細・固定費ルール・ゴミ箱を含みます。復元時は事前検証を行い、破損ファイルの場合は既存データを一切変更せず停止します。※容量節約のため<strong>レシート写真本体は含まれません</strong>（写真ごとバックアップ・移行したい場合は GitHub 連携をご利用ください）。</li>
         <li><strong>CSV（閲覧・集計用）:</strong> <code>日付, 年度, 月, 種別, カテゴリ名, 名前, 金額, メモ</code> の 8 列で出力されます。Excel でも文字化けせず開けます（※CSV からのアプリ復元には非対応です）。</li>
       </ul>
     </article>

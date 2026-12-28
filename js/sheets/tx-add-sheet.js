@@ -36,6 +36,7 @@ import {
   getActiveAddDraft,
   getDisplayCategoriesForPicker,
   revokeDraftReceiptUrls,
+  revokeSheetReceiptUrls,
   sheetPagerState,
 } from './tx-form-helpers.js';
 import {
@@ -46,6 +47,9 @@ import {
 
 export function openTransactionSheet(existingTx) {
   closeOpenSwipeRow({ immediate: true });
+  if (state.sheet) {
+    revokeSheetReceiptUrls(state.sheet);
+  }
   const isEdit = Boolean(existingTx);
   const today = getTodayParts();
 
@@ -708,6 +712,8 @@ export function setupSheetPagerGestures() {
     if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
     if (!target.closest('.sheet-pager, .sheet-mode-tabs')) return;
     if (target.closest('.swipe-row__actions')) return;
+    const thumbStrip = target.closest('.receipt-attach-thumbs');
+    if (thumbStrip && thumbStrip.scrollWidth > thumbStrip.clientWidth) return;
     const track = document.getElementById('sheet-pager-track');
     const pager = document.getElementById('sheet-pager');
     if (!track || !pager) return;

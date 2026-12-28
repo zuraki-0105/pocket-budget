@@ -77,13 +77,27 @@ function collectReferencedReceiptIds(transactions) {
   return ids;
 }
 
+function findTransactionIdForReceipt(receiptId) {
+  for (const tx of state.allTransactions || []) {
+    if (Array.isArray(tx.receiptIds) && tx.receiptIds.includes(receiptId)) {
+      return tx.id;
+    }
+  }
+  return '';
+}
+
 /**
  * ローカルに未キャッシュのレシート写真を GitHub からオンデマンド取得して IndexedDB へ保存する
  * @param {string} receiptId
  * @param {object | null} [metaHint]
+ * @param {string} [transactionIdHint]
  * @returns {Promise<object | null>}
  */
-export async function ensureReceiptBlobFromGithub(receiptId, metaHint = null) {
+export async function ensureReceiptBlobFromGithub(
+  receiptId,
+  metaHint = null,
+  transactionIdHint = ''
+) {
   if (!receiptId || typeof receiptId !== 'string') return null;
 
   const existingLocal = await getReceiptById(receiptId);
@@ -98,6 +112,11 @@ export async function ensureReceiptBlobFromGithub(receiptId, metaHint = null) {
     return inFlightReceiptDownloads.get(receiptId);
   }
 
+  const resolvedTxId =
+    (typeof transactionIdHint === 'string' && transactionIdHint.trim()) ||
+    (typeof metaHint?.transactionId === 'string' && metaHint.transactionId.trim()) ||
+    findTransactionIdForReceipt(receiptId);
+
   const task = (async () => {
     const dir = getGithubReceiptsDir(config.path);
     const candidates = [];
@@ -107,7 +126,7 @@ export async function ensureReceiptBlobFromGithub(receiptId, metaHint = null) {
         mimeType: metaHint.mimeType || mimeTypeFromExt(metaHint.ext),
       });
     }
-    for (const fallbackExt of ['webp', 'jpg', 'png']) {
+    for (const fallbackExt of ['webp', 'jpg', 'jpeg', 'png']) {
       if (!candidates.some((c) => c.ext === fallbackExt)) {
         candidates.push({ ext: fallbackExt, mimeType: mimeTypeFromExt(fallbackExt) });
       }
@@ -124,7 +143,7 @@ export async function ensureReceiptBlobFromGithub(receiptId, metaHint = null) {
         const now = Date.now();
         const record = {
           id: receiptId,
-          transactionId: metaHint?.transactionId || '',
+          transactionId: resolvedTxId,
           mimeType: cand.mimeType,
           ext: cand.ext,
           width: Number(metaHint?.width) || 0,
@@ -161,7 +180,13 @@ export const githubSyncRuntime = {
   promptedRemoteSha: null,
   remotePromptOpen: false,
   autoSyncPausedByAuthError: false,
+  generation: 0,
 };
+
+export function bumpGithubSyncGeneration() {
+  githubSyncRuntime.generation += 1;
+  return githubSyncRuntime.generation;
+}
 
 export function cancelGithubAutoSyncTimer() {
   if (githubSyncRuntime.timer) {
@@ -228,8 +253,8 @@ async function promptGithubRemoteUpdate(pending) {
   if (githubSyncRuntime.remotePromptOpen) return;
   if (githubSyncRuntime.promptedRemoteSha === pending.sha) return;
 
-  // ボトムシートや他の確認ダイアログが開いている最中は割り込まず、トーストとバッジで通知
-  if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden) {
+  // ボトムシート・写真モーダル・他の確認ダイアログが開いている最中は割り込まず、トーストとバッジで通知
+  if (!dom.sheetOverlay.hidden || !dom.receiptOverlay.hidden || !dom.dialogOverlay.hidden) {
     githubSyncRuntime.promptedRemoteSha = pending.sha;
     showToast('GitHub に新しいバックアップデータがあります', 'info', 5500, {
       label: '確認',
@@ -412,6 +437,9 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
   cancelGithubAutoSyncTimer();
 
   // 手動確認ダイアログや通信開始前からロックを取り、競合割り込みを防ぐ
+  const myGen = githubSyncRuntime.generation;
+  const isStale = () => myGen !== githubSyncRuntime.generation;
+
   githubSyncRuntime.inFlight = true;
   githubSyncRuntime.pendingRerun = false;
   state.githubSyncBusy = true;
@@ -427,6 +455,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
     // 手動実行時：ローカル明細0件で GitHub 側に既存バックアップがある場合は誤上書きを確認
     if (manual && !shouldForceOverwrite && state.transactions.length === 0) {
       const check = await testGithubConnection(config);
+      if (isStale()) return false;
       if (check.fileExists) {
         const confirmed = await showConfirmDialog({
           title: '空データで上書き確認',
@@ -434,7 +463,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
           confirmLabel: '上書きする',
           destructive: true,
         });
-        if (!confirmed) {
+        if (!confirmed || isStale()) {
           cancelledByUser = true;
         } else {
           shouldForceOverwrite = true;
@@ -442,7 +471,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
       }
     }
 
-    if (!cancelledByUser) {
+    if (!cancelledByUser && !isStale()) {
       const ghStateBefore = getGithubSyncState();
 
       // 1. 画像を送信する前に Private 設定と backup.json の競合を事前チェック
@@ -450,6 +479,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
         expectedSha: ghStateBefore.lastSyncedSha,
         forceOverwrite: shouldForceOverwrite,
       });
+      if (isStale()) return false;
 
       const [categories, transactions, templates, recurring, localReceipts] =
         await Promise.all([
@@ -459,6 +489,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
           getAllRecurringRules(),
           getAllReceipts(),
         ]);
+      if (isStale()) return false;
 
       const referencedReceiptIds = collectReferencedReceiptIds(transactions);
       const activeLocalReceipts = localReceipts.filter(
@@ -467,15 +498,20 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
 
       // 2. リモート receipts/ を確認し、未送信のレシート画像のみ直列で差分アップロード
       const remoteListing = await listGithubReceiptFiles(config);
+      if (isStale()) return false;
+
       const pendingUploadReceipts = activeLocalReceipts.filter(
         (rec) => !remoteListing.byId.has(rec.id)
       );
       let uploadedReceiptCount = 0;
       for (let i = 0; i < pendingUploadReceipts.length; i += 1) {
+        if (isStale()) return false;
         setGithubSyncProgress(`写真 ${i + 1}/${pendingUploadReceipts.length} 送信中...`);
         await uploadReceiptFileToGithub(config, pendingUploadReceipts[i]);
         uploadedReceiptCount += 1;
       }
+
+      if (isStale()) return false;
 
       // 3. 軽量な backup.json（tx.receiptIds ＋ メタ情報のみ）をアップロード
       setGithubSyncProgress('データを保存中...');
@@ -515,9 +551,11 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
         expectedSha: ghStateBefore.lastSyncedSha,
         forceOverwrite: shouldForceOverwrite,
       });
+      if (isStale()) return false;
 
       // 4. backup.json 成功後、リモート receipts/ の孤立・削除済み画像をクリーンアップ（非致命）
       for (const remoteFile of remoteListing.files) {
+        if (isStale()) return false;
         if (referencedReceiptIds.has(remoteFile.receiptId)) continue;
         try {
           await deleteReceiptFileFromGithub(config, remoteFile.path, remoteFile.sha);
@@ -525,6 +563,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
           console.warn('[GitHubReceiptCleanup]', remoteFile.path, cleanupErr);
         }
       }
+      if (isStale()) return false;
 
       setLastBackupAt(res.syncedAt);
       state.githubPendingRemoteUpdate = null;
@@ -545,6 +584,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
       succeeded = true;
     }
   } catch (err) {
+    if (isStale()) return false;
     console.error('[GitHubSync]', err);
 
     if (err && err.isConflict) {
@@ -677,6 +717,8 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
       if (!confirmed) return;
     }
 
+    let dbRestored = false;
+    const revBeforeRestore = state.dataRevision;
     try {
       cancelGithubAutoSyncTimer();
       await restoreAllData(
@@ -685,117 +727,7 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
         result.templates || [],
         result.recurring || []
       );
-
-      // 参照されているレシート写真のうち、この端末に未キャッシュの分だけ差分ダウンロード
-      let downloadedReceiptsCount = 0;
-      let missingReceiptsCount = 0;
-      if (referencedReceiptIds.size > 0) {
-        const existingLocalMetas = await getAllReceiptMetas();
-        const existingLocalIds = new Set(existingLocalMetas.map((m) => m.id));
-        const idsToFetch = Array.from(referencedReceiptIds).filter(
-          (id) => !existingLocalIds.has(id)
-        );
-
-        if (idsToFetch.length > 0) {
-          const metaById = new Map(
-            (result.receipts || []).map((m) => [m.id, m])
-          );
-          const txIdByReceiptId = new Map();
-          for (const tx of result.transactions) {
-            if (!Array.isArray(tx.receiptIds)) continue;
-            for (const rid of tx.receiptIds) {
-              if (!txIdByReceiptId.has(rid)) txIdByReceiptId.set(rid, tx.id);
-            }
-          }
-
-          let remoteListing = { dir: getGithubReceiptsDir(config.path), byId: new Map() };
-          try {
-            remoteListing = await listGithubReceiptFiles(config);
-          } catch (listErr) {
-            console.warn('[GitHubRestoreReceiptList]', listErr);
-          }
-
-          const fetchedRecords = [];
-          const concurrency = 3;
-          let cursor = 0;
-          let completed = 0;
-          setGithubSyncProgress(`写真 0/${idsToFetch.length} 取得中...`);
-          const worker = async () => {
-            while (cursor < idsToFetch.length) {
-              const id = idsToFetch[cursor];
-              cursor += 1;
-              const remoteInfo = remoteListing.byId.get(id);
-              const meta = metaById.get(id) || null;
-              const ext = remoteInfo?.ext || meta?.ext || 'jpg';
-              const mimeType = meta?.mimeType || mimeTypeFromExt(ext);
-              const filePath = remoteInfo?.path || `${remoteListing.dir}/${id}.${ext}`;
-              try {
-                const dl = await downloadReceiptFileFromGithub(config, filePath, mimeType);
-                if (dl && dl.blob) {
-                  const now = Date.now();
-                  fetchedRecords.push({
-                    id,
-                    transactionId: meta?.transactionId || txIdByReceiptId.get(id) || '',
-                    mimeType,
-                    ext,
-                    width: Number(meta?.width) || 0,
-                    height: Number(meta?.height) || 0,
-                    size: dl.size || dl.blob.size,
-                    blob: dl.blob,
-                    createdAt: Number(meta?.createdAt) || now,
-                    updatedAt: Number(meta?.updatedAt) || now,
-                  });
-                } else {
-                  missingReceiptsCount += 1;
-                }
-              } catch (dlErr) {
-                console.warn('[GitHubRestoreReceipt]', id, dlErr);
-                missingReceiptsCount += 1;
-              } finally {
-                completed += 1;
-                setGithubSyncProgress(`写真 ${completed}/${idsToFetch.length} 取得中...`);
-              }
-            }
-          };
-
-          await Promise.all(
-            Array.from({ length: Math.min(concurrency, idsToFetch.length) }, () => worker())
-          );
-
-          if (fetchedRecords.length > 0) {
-            await putReceiptsBatch(fetchedRecords, { silent: true });
-            downloadedReceiptsCount = fetchedRecords.length;
-          }
-        }
-      }
-
-      await reloadMemoryState();
-      resetTransientViewFilters();
-      const nowIso = new Date().toISOString();
-      setLastBackupAt(nowIso);
-      state.githubPendingRemoteUpdate = null;
-      githubSyncRuntime.promptedRemoteSha = null;
-      githubSyncRuntime.autoSyncPausedByAuthError = false;
-      updateGithubSyncState({
-        lastSyncedAt: nowIso,
-        lastSyncedSha: downloaded.sha || null,
-        dirty: false,
-        lastError: '',
-      });
-      restoredSuccessfully = true;
-      renderBottomNav();
-      const missingNote =
-        missingReceiptsCount > 0
-          ? `（※写真${missingReceiptsCount}枚は未取得・明細を開くと再取得できます）`
-          : downloadedReceiptsCount > 0
-            ? `（新規写真 ${downloadedReceiptsCount}枚を取得）`
-            : '';
-      showToast(
-        `GitHub から復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）${missingNote}`,
-        'success',
-        missingReceiptsCount > 0 ? 5000 : 3200
-      );
-      renderCurrentRoute('none');
+      dbRestored = true;
     } catch (err) {
       console.error(err);
       if (isQuotaExceededError(err)) {
@@ -806,6 +738,151 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
           'データベースへの書き込み中にエラーが発生しました。既存データはロールバックにより保護されています。'
         );
       }
+      return;
+    }
+
+    if (dbRestored) {
+      // 参照されているレシート写真のうち、この端末に未キャッシュの分だけ差分ダウンロード（失敗しても本体復元は完走させる）
+      let downloadedReceiptsCount = 0;
+      let missingReceiptsCount = 0;
+      let receiptSaveQuotaError = false;
+      if (referencedReceiptIds.size > 0) {
+        try {
+          const existingLocalMetas = await getAllReceiptMetas();
+          const existingLocalIds = new Set(existingLocalMetas.map((m) => m.id));
+          const idsToFetch = Array.from(referencedReceiptIds).filter(
+            (id) => !existingLocalIds.has(id)
+          );
+
+          if (idsToFetch.length > 0) {
+            const metaById = new Map(
+              (result.receipts || []).map((m) => [m.id, m])
+            );
+            const txIdByReceiptId = new Map();
+            for (const tx of result.transactions) {
+              if (!Array.isArray(tx.receiptIds)) continue;
+              for (const rid of tx.receiptIds) {
+                if (!txIdByReceiptId.has(rid)) txIdByReceiptId.set(rid, tx.id);
+              }
+            }
+
+            let remoteListing = { dir: getGithubReceiptsDir(config.path), byId: new Map() };
+            try {
+              remoteListing = await listGithubReceiptFiles(config);
+            } catch (listErr) {
+              console.warn('[GitHubRestoreReceiptList]', listErr);
+            }
+
+            const fetchedRecords = [];
+            const concurrency = 3;
+            let cursor = 0;
+            let completed = 0;
+            setGithubSyncProgress(`写真 0/${idsToFetch.length} 取得中...`);
+            const worker = async () => {
+              while (cursor < idsToFetch.length) {
+                const id = idsToFetch[cursor];
+                cursor += 1;
+                const remoteInfo = remoteListing.byId.get(id);
+                const meta = metaById.get(id) || null;
+                const extCandidates = [];
+                if (remoteInfo?.ext) extCandidates.push(remoteInfo.ext);
+                if (meta?.ext && !extCandidates.includes(meta.ext)) extCandidates.push(meta.ext);
+                for (const fb of ['webp', 'jpg', 'jpeg', 'png']) {
+                  if (!extCandidates.includes(fb)) extCandidates.push(fb);
+                }
+                let savedOne = false;
+                try {
+                  for (const ext of extCandidates) {
+                    const mimeType =
+                      meta?.ext === ext && meta?.mimeType
+                        ? meta.mimeType
+                        : mimeTypeFromExt(ext);
+                    const filePath =
+                      remoteInfo?.ext === ext && remoteInfo.path
+                        ? remoteInfo.path
+                        : `${remoteListing.dir}/${id}.${ext}`;
+                    const dl = await downloadReceiptFileFromGithub(config, filePath, mimeType);
+                    if (dl && dl.blob) {
+                      const now = Date.now();
+                      fetchedRecords.push({
+                        id,
+                        transactionId: meta?.transactionId || txIdByReceiptId.get(id) || '',
+                        mimeType,
+                        ext,
+                        width: Number(meta?.width) || 0,
+                        height: Number(meta?.height) || 0,
+                        size: dl.size || dl.blob.size,
+                        blob: dl.blob,
+                        createdAt: Number(meta?.createdAt) || now,
+                        updatedAt: Number(meta?.updatedAt) || now,
+                      });
+                      savedOne = true;
+                      break;
+                    }
+                  }
+                  if (!savedOne) missingReceiptsCount += 1;
+                } catch (dlErr) {
+                  console.warn('[GitHubRestoreReceipt]', id, dlErr);
+                  missingReceiptsCount += 1;
+                } finally {
+                  completed += 1;
+                  setGithubSyncProgress(`写真 ${completed}/${idsToFetch.length} 取得中...`);
+                }
+              }
+            };
+
+            await Promise.all(
+              Array.from({ length: Math.min(concurrency, idsToFetch.length) }, () => worker())
+            );
+
+            if (fetchedRecords.length > 0) {
+              try {
+                await putReceiptsBatch(fetchedRecords, { silent: true });
+                downloadedReceiptsCount = fetchedRecords.length;
+              } catch (saveErr) {
+                console.error('[GitHubRestoreReceiptSave]', saveErr);
+                receiptSaveQuotaError = isQuotaExceededError(saveErr);
+                missingReceiptsCount += fetchedRecords.length;
+              }
+            }
+          }
+        } catch (rcptErr) {
+          console.error('[GitHubRestoreReceipts]', rcptErr);
+        }
+      }
+
+      const mutatedDuringRestore = state.dataRevision !== revBeforeRestore;
+      await reloadMemoryState();
+      resetTransientViewFilters();
+      const nowIso = new Date().toISOString();
+      setLastBackupAt(nowIso);
+      state.githubPendingRemoteUpdate = null;
+      githubSyncRuntime.promptedRemoteSha = null;
+      githubSyncRuntime.autoSyncPausedByAuthError = false;
+      updateGithubSyncState({
+        lastSyncedAt: nowIso,
+        lastSyncedSha: downloaded.sha || null,
+        dirty: mutatedDuringRestore,
+        lastError: '',
+      });
+      restoredSuccessfully = true;
+      renderBottomNav();
+      if (receiptSaveQuotaError) {
+        showQuotaErrorToast();
+      } else {
+        const missingNote =
+          missingReceiptsCount > 0
+            ? `（※写真${missingReceiptsCount}枚は未取得・明細を開くと再取得できます）`
+            : downloadedReceiptsCount > 0
+              ? `（新規写真 ${downloadedReceiptsCount}枚を取得）`
+              : '';
+        showToast(
+          `GitHub から復元しました（カテゴリ ${result.categories.length} 件、記録 ${result.transactions.length} 件${tplMsg}）${missingNote}`,
+          'success',
+          missingReceiptsCount > 0 ? 5000 : 3200
+        );
+      }
+      renderCurrentRoute('none');
     }
   } finally {
     githubSyncRuntime.inFlight = false;

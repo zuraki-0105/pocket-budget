@@ -159,23 +159,26 @@ function setupStaticInteractions() {
 
   // Escapeキーでモーダル/シートを閉じ、Tabキーでフォーカスをモーダル内へトラップ
   document.addEventListener('keydown', (e) => {
+    const dialogOpen = !dom.dialogOverlay.hidden && Boolean(state.dialogResolve);
+    const receiptOpen = !dom.receiptOverlay.hidden;
+    const sheetOpen = !dom.sheetOverlay.hidden && Boolean(state.sheet);
     if (e.key === 'Escape') {
-      if (!dom.dialogOverlay.hidden) {
+      if (dialogOpen) {
         const hasChoiceCancel = Boolean(document.getElementById('dialog-choice-cancel-btn'));
         resolveDialog(hasChoiceCancel ? null : false);
-      } else if (!dom.receiptOverlay.hidden) {
+      } else if (receiptOpen) {
         closeReceiptModal();
-      } else if (!dom.sheetOverlay.hidden) {
+      } else if (sheetOpen) {
         closeBottomSheet();
       }
       return;
     }
     if (e.key === 'Tab') {
-      if (!dom.dialogOverlay.hidden) {
+      if (dialogOpen) {
         trapFocusInContainer(dom.dialogPanel, e);
-      } else if (!dom.receiptOverlay.hidden) {
+      } else if (receiptOpen) {
         trapFocusInContainer(dom.receiptModal, e);
-      } else if (!dom.sheetOverlay.hidden) {
+      } else if (sheetOpen) {
         trapFocusInContainer(dom.sheetPanel, e);
       }
     }

@@ -34,6 +34,26 @@ export function cloneCorners(corners) {
 }
 
 /**
+ * 既存の頂点対応（TL起点）を保ったまま時計回り順（Canvas座標系で符号付き面積 > 0）を保証する
+ * @param {Array<{x: number, y: number}>} corners
+ * @returns {Array<{x: number, y: number}>}
+ */
+export function ensureCornersClockwise(corners) {
+  const pts = cloneCorners(corners);
+  if (pts.length !== 4) return pts;
+  let twiceArea = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % 4];
+    twiceArea += a.x * b.y - b.x * a.y;
+  }
+  if (twiceArea < 0) {
+    return [pts[0], pts[3], pts[2], pts[1]];
+  }
+  return pts;
+}
+
+/**
  * File / Blob から向き補正済み・長辺制限済みの作業用 Canvas を生成する
  * @param {File | Blob} file
  * @returns {Promise<HTMLCanvasElement>}
@@ -1652,7 +1672,7 @@ function applyDocumentFilter(data, w, h, filterMode) {
       // 紙地を白く飛ばしつつ印字文字を濃く残すS字トーンカーブ
       const boosted =
         norm >= 0.78
-          ? 0.78 + ((norm - 0.78) / 0.22) * 0.22
+          ? Math.min(1, 0.78 + (norm - 0.78) * 1.18)
           : Math.pow(norm / 0.78, 1.35) * 0.78;
       const out = Math.max(0, Math.min(255, Math.round(boosted * 255)));
       data[i] = out;
@@ -1762,17 +1782,26 @@ function isFullFrameCorners(ordered) {
  * 指定された4隅（正規化座標 0..1）から台形補正済みの Canvas を生成する
  * @param {HTMLCanvasElement} sourceCanvas
  * @param {Array<{x: number, y: number}>} normalizedCorners
- * @param {{ filterMode?: 'enhanced' | 'original' | 'bw', maxLongEdge?: number }} options
+ * @param {{ filterMode?: 'enhanced' | 'original' | 'bw', maxLongEdge?: number, preserveCornerOrder?: boolean }} options
  * @returns {HTMLCanvasElement}
  */
 export function warpReceiptCanvas(
   sourceCanvas,
   normalizedCorners,
-  { filterMode = 'enhanced', maxLongEdge = DEFAULT_OUTPUT_MAX_LONG_EDGE } = {}
+  {
+    filterMode = 'enhanced',
+    maxLongEdge = DEFAULT_OUTPUT_MAX_LONG_EDGE,
+    preserveCornerOrder = false,
+  } = {}
 ) {
-  const srcW = sourceCanvas.width;
-  const srcH = sourceCanvas.height;
-  const ordered = orderCornersClockwise(normalizedCorners);
+  const srcW = sourceCanvas?.width || 0;
+  const srcH = sourceCanvas?.height || 0;
+  if (!srcW || !srcH) {
+    throw new Error('画像のサイズが不正です。');
+  }
+  const ordered = preserveCornerOrder
+    ? ensureCornersClockwise(normalizedCorners)
+    : orderCornersClockwise(normalizedCorners);
 
   // 「全体」選択時は無駄な射影補間を通さず高画質リサイズで直接出力する
   if (isFullFrameCorners(ordered)) {
@@ -1836,6 +1865,11 @@ export function warpReceiptCanvas(
 
   if (!H) {
     outCtx.drawImage(sourceCanvas, 0, 0, outW, outH);
+    if (filterMode !== 'original') {
+      const fallbackImg = outCtx.getImageData(0, 0, outW, outH);
+      applyDocumentFilter(fallbackImg.data, outW, outH, filterMode);
+      outCtx.putImageData(fallbackImg, 0, 0);
+    }
     return outCanvas;
   }
 
@@ -1924,6 +1958,8 @@ export async function encodeReceiptCanvasToBlob(
   canvas,
   quality = DEFAULT_COMPRESSION_QUALITY
 ) {
+  const width = canvas.width;
+  const height = canvas.height;
   let blob = await canvasToBlob(canvas, 'image/webp', quality);
   let mimeType = 'image/webp';
   let ext = 'webp';
@@ -1941,8 +1977,8 @@ export async function encodeReceiptCanvasToBlob(
     blob,
     mimeType,
     ext,
-    width: canvas.width,
-    height: canvas.height,
+    width,
+    height,
     size: blob.size,
   };
 }

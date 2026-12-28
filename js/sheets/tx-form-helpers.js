@@ -471,12 +471,16 @@ export function revokeDraftReceiptUrls(draft) {
   }
 }
 
-export function revokeSheetReceiptUrls(sheet) {
-  if (!sheet) return;
+export function revokeSheetReceiptUrls(sheet, visited = new Set()) {
+  if (!sheet || visited.has(sheet)) return;
+  visited.add(sheet);
   revokeDraftReceiptUrls(sheet.form);
   revokeDraftReceiptUrls(sheet.manualForm);
   revokeDraftReceiptUrls(sheet.templatePick);
   revokeDraftReceiptUrls(sheet.historyPick);
+  if (sheet.returnSheet) {
+    revokeSheetReceiptUrls(sheet.returnSheet, visited);
+  }
 }
 
 export function getActiveAddDraft(sheet) {
@@ -1094,7 +1098,37 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
     thumbsEl.innerHTML = cardsHtml.join('');
   };
 
+  const isDraftAlive = () => {
+    if (!thumbsEl.isConnected || !state.sheet) return false;
+    const matchesSheet = (s, seen = new Set()) => {
+      if (!s || seen.has(s)) return false;
+      seen.add(s);
+      return (
+        s.form === draft ||
+        s.manualForm === draft ||
+        s.templatePick === draft ||
+        s.historyPick === draft ||
+        matchesSheet(s.returnSheet, seen)
+      );
+    };
+    return matchesSheet(state.sheet);
+  };
+
+  const setLoadedReceipt = (id, entry) => {
+    const prev = draft.loadedReceiptMap.get(id);
+    if (entry.missing && prev && prev.url) return;
+    if (prev && prev.url && prev.url !== entry.url) {
+      try {
+        URL.revokeObjectURL(prev.url);
+      } catch {
+        // 無視
+      }
+    }
+    draft.loadedReceiptMap.set(id, entry);
+  };
+
   const loadExistingReceipts = async (retryOnlyId = null) => {
+    if (!isDraftAlive()) return;
     const existingIds = getActiveExistingReceiptIds(draft);
     const idsToLoad = retryOnlyId
       ? [retryOnlyId]
@@ -1102,6 +1136,14 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
     if (idsToLoad.length === 0) return;
 
     if (retryOnlyId) {
+      const prev = draft.loadedReceiptMap.get(retryOnlyId);
+      if (prev && prev.url) {
+        try {
+          URL.revokeObjectURL(prev.url);
+        } catch {
+          // 無視
+        }
+      }
       draft.loadedReceiptMap.delete(retryOnlyId);
       renderReceiptThumbs();
     }
@@ -1112,13 +1154,14 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
     } catch (err) {
       console.error('レシート読込エラー:', err);
     }
+    if (!isDraftAlive()) return;
     const localMap = new Map(localRecords.map((r) => [r.id, r]));
 
     for (const id of idsToLoad) {
-      if (!thumbsEl.isConnected) return;
+      if (!isDraftAlive()) return;
       const rec = localMap.get(id);
       if (rec && rec.blob) {
-        draft.loadedReceiptMap.set(id, {
+        setLoadedReceipt(id, {
           id: rec.id,
           url: URL.createObjectURL(rec.blob),
           blob: rec.blob,
@@ -1134,10 +1177,10 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
       // ローカルに無い場合、GitHub 連携済み＆オンラインならオンデマンド取得
       try {
         const metaHint = state.receiptMetaMap.get(id) || null;
-        const fetched = await ensureReceiptBlobFromGithub(id, metaHint);
-        if (!thumbsEl.isConnected) return;
+        const fetched = await ensureReceiptBlobFromGithub(id, metaHint, draft.id || '');
+        if (!isDraftAlive()) return;
         if (fetched && fetched.blob) {
-          draft.loadedReceiptMap.set(id, {
+          setLoadedReceipt(id, {
             id: fetched.id,
             url: URL.createObjectURL(fetched.blob),
             blob: fetched.blob,
@@ -1153,10 +1196,13 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
         console.warn('GitHubからのレシート取得に失敗:', err);
       }
 
-      draft.loadedReceiptMap.set(id, { id, missing: true });
+      if (!isDraftAlive()) return;
+      setLoadedReceipt(id, { id, missing: true });
     }
 
-    renderReceiptThumbs();
+    if (isDraftAlive()) {
+      renderReceiptThumbs();
+    }
   };
 
   let selectingFiles = false;
@@ -1184,7 +1230,7 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
     try {
       const total = targets.length;
       for (let i = 0; i < total; i += 1) {
-        if (!thumbsEl.isConnected) break;
+        if (!isDraftAlive()) break;
         const result = await openReceiptCropModal(targets[i], {
           batchIndex: i + 1,
           batchTotal: total,
@@ -1197,7 +1243,7 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
           // この1枚だけスキップして次の写真へ進む
           continue;
         }
-        if (!thumbsEl.isConnected) break;
+        if (!isDraftAlive()) break;
 
         const url = URL.createObjectURL(result.blob);
         draft.pendingReceipts.push({
@@ -1263,8 +1309,11 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
 
     const removeBtn = e.target.closest('[data-receipt-remove]');
     if (removeBtn) {
-      const [kind, itemId] = removeBtn.getAttribute('data-receipt-remove').split(':');
-      removeReceiptItem(kind, itemId);
+      const raw = removeBtn.getAttribute('data-receipt-remove') || '';
+      const sep = raw.indexOf(':');
+      if (sep > 0) {
+        removeReceiptItem(raw.slice(0, sep), raw.slice(sep + 1));
+      }
       return;
     }
 
@@ -1277,7 +1326,11 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
 
     const openBtn = e.target.closest('[data-receipt-open]');
     if (!openBtn) return;
-    const [targetKind, targetId] = openBtn.getAttribute('data-receipt-open').split(':');
+    const rawOpen = openBtn.getAttribute('data-receipt-open') || '';
+    const openSep = rawOpen.indexOf(':');
+    if (openSep <= 0) return;
+    const targetKind = rawOpen.slice(0, openSep);
+    const targetId = rawOpen.slice(openSep + 1);
 
     const orderedKeys = syncDraftReceiptOrder(draft);
     const pendingById = new Map(draft.pendingReceipts.map((p) => [p.tempId, p]));

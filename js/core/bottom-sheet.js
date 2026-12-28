@@ -63,7 +63,6 @@ export function openBottomSheet() {
   dom.sheetPanel.style.transform = '';
   dom.sheetPanel.style.transition = '';
   dom.sheetOverlay.hidden = false;
-  document.body.classList.add('is-modal-open');
   syncModalInertState();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -130,7 +129,7 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
     dom.sheetPanel.classList.remove('is-animating');
   }
   dom.sheetOverlay.classList.remove('is-open');
-  document.body.classList.remove('is-modal-open');
+  syncModalInertState();
   dom.sheetPanel.style.transform = '';
   dom.sheetPanel.style.transition = '';
 

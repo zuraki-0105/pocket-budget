@@ -184,7 +184,7 @@ ul {
 .update-banner {
   position: sticky;
   top: 0;
-  z-index: 90;
+  z-index: 60;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -7033,6 +7033,22 @@ html[data-theme="dark"] .tx-edit-mode-btn.is-active {
 .tx-photo-btn:active {
   transform: scale(0.92);
   background: rgba(0, 122, 255, 0.2);
+}
+
+.tx-photo-btn.is-loading {
+  opacity: 0.55;
+  pointer-events: none;
+  animation: txPhotoLoadingPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes txPhotoLoadingPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
 }
 
 .tx-photo-btn__svg {

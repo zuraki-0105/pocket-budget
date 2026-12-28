@@ -385,8 +385,8 @@ export function renderMonthFilterSheetContent() {
           </div>
         </section>
 
-        <!-- フラグ・固定費 -->
-        <section class="filter-popup__section" aria-label="フラグ・固定費で絞り込み">
+        <!-- フラグ・固定費・写真あり -->
+        <section class="filter-popup__section" aria-label="フラグ・固定費・写真ありで絞り込み">
           <h3 class="filter-popup__label">フラグ</h3>
           <div class="filter-option-grid">
             <button

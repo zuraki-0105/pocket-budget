@@ -118,9 +118,17 @@ export function trapFocusInContainer(container, event) {
 }
 
 export function syncModalInertState() {
-  const dialogOpen = Boolean(dom.dialogOverlay && !dom.dialogOverlay.hidden);
+  const dialogOpen = Boolean(
+    dom.dialogOverlay && !dom.dialogOverlay.hidden && state.dialogResolve
+  );
   const receiptOpen = Boolean(dom.receiptOverlay && !dom.receiptOverlay.hidden);
-  const sheetOpen = Boolean(dom.sheetOverlay && !dom.sheetOverlay.hidden);
+  const sheetOpen = Boolean(
+    dom.sheetOverlay && !dom.sheetOverlay.hidden && state.sheet
+  );
+  document.body.classList.toggle(
+    'is-modal-open',
+    dialogOpen || receiptOpen || sheetOpen
+  );
   const bgTargets = [dom.updateBanner, dom.header, dom.main, dom.fab, dom.bottomNav];
   for (const el of bgTargets) {
     if (!el) continue;
@@ -347,6 +355,7 @@ export function resolveDialog(value) {
   state.dialogResolve = null;
   dialogPreviousFocus = null;
   dom.dialogOverlay.classList.remove('is-open');
+  syncModalInertState();
   const finishClose = () => {
     state.dialogCloseTimer = null;
     if (!dom.dialogOverlay.classList.contains('is-open') && !state.dialogResolve) {

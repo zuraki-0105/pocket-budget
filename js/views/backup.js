@@ -27,6 +27,7 @@ import {
   formatDateTimeLabel,
 } from '../utils.js';
 import {
+  bumpGithubSyncGeneration,
   cancelGithubAutoSyncTimer,
   flushPendingGithubBackupIfNeeded,
   githubSyncRuntime,
@@ -390,7 +391,7 @@ export function renderBackupView() {
               ${renderUiIcon('download', 'btn__svg')}
               <span>JSONファイルをダウンロード</span>
             </button>
-            <button type="button" class="btn btn--secondary btn--full" id="import-json-btn">
+            <button type="button" class="btn btn--secondary btn--full" id="import-json-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
               ${renderUiIcon('upload', 'btn__svg')}
               <span>JSONファイルから復元</span>
             </button>
@@ -706,6 +707,10 @@ export function renderBackupView() {
 
   const fileInput = document.getElementById('import-json-input');
   document.getElementById('import-json-btn').addEventListener('click', () => {
+    if (githubSyncRuntime.inFlight) {
+      showToast('GitHub と同期中のため、完了後に実行してください', 'info', 2500);
+      return;
+    }
     fileInput.value = '';
     fileInput.click();
   });
@@ -784,8 +789,14 @@ async function handleJsonImportFile(file) {
   });
 
   if (!confirmed) return;
+  if (githubSyncRuntime.inFlight) {
+    showToast('GitHub と同期中のため、完了後に再試行してください', 'info', 2500);
+    return;
+  }
 
   try {
+    bumpGithubSyncGeneration();
+    cancelGithubAutoSyncTimer();
     await restoreAllData(
       result.categories,
       result.transactions,

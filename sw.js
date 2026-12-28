@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v37';
+const CACHE_NAME = 'kakeibo-shell-v38';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -49,6 +49,8 @@ const APP_SHELL_ASSETS = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './guide/step-add.png',
+  './guide/step-receipt.png',
+  './guide/step-filter.png',
   './guide/step-edit.png',
   './guide/step-month.png',
   './guide/step-annual.png',

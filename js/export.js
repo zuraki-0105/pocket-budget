@@ -24,6 +24,24 @@ export const LAST_BACKUP_STORAGE_KEY = 'kakeibo_last_backup_at';
 
 const SAFE_RECEIPT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const ALLOWED_RECEIPT_EXTS = new Set(['webp', 'jpg', 'jpeg', 'png']);
+const ALLOWED_RECEIPT_MIME_TYPES = new Set(['image/webp', 'image/jpeg', 'image/png']);
+const MAX_RECEIPTS_PER_TRANSACTION = 5;
+
+function resolveSafeReceiptExt(ext, mimeType) {
+  const lowerExt = typeof ext === 'string' ? ext.trim().toLowerCase() : '';
+  if (ALLOWED_RECEIPT_EXTS.has(lowerExt)) return lowerExt;
+  if (mimeType === 'image/webp') return 'webp';
+  if (mimeType === 'image/png') return 'png';
+  return 'jpg';
+}
+
+function resolveSafeReceiptMime(mimeType, ext) {
+  const lowerMime = typeof mimeType === 'string' ? mimeType.trim().toLowerCase() : '';
+  if (ALLOWED_RECEIPT_MIME_TYPES.has(lowerMime)) return lowerMime;
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'png') return 'image/png';
+  return 'image/jpeg';
+}
 
 /**
  * 最終JSONバックアップ日時を localStorage から取得
@@ -71,22 +89,21 @@ export function buildBackupJson(
   const cleanReceipts = Array.isArray(receipts)
     ? receipts
         .filter((r) => r && typeof r.id === 'string' && SAFE_RECEIPT_ID_RE.test(r.id))
-        .map((r) => ({
-          id: r.id,
-          transactionId: typeof r.transactionId === 'string' ? r.transactionId : '',
-          mimeType: typeof r.mimeType === 'string' ? r.mimeType : 'image/jpeg',
-          ext:
-            typeof r.ext === 'string' && ALLOWED_RECEIPT_EXTS.has(r.ext.toLowerCase())
-              ? r.ext.toLowerCase()
-              : r.mimeType === 'image/webp'
-                ? 'webp'
-                : 'jpg',
-          width: Number.isFinite(Number(r.width)) ? Math.max(0, Math.round(Number(r.width))) : 0,
-          height: Number.isFinite(Number(r.height)) ? Math.max(0, Math.round(Number(r.height))) : 0,
-          size: Number.isFinite(Number(r.size)) ? Math.max(0, Math.round(Number(r.size))) : 0,
-          createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : 0,
-          updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : 0,
-        }))
+        .map((r) => {
+          const ext = resolveSafeReceiptExt(r.ext, r.mimeType);
+          const mimeType = resolveSafeReceiptMime(r.mimeType, ext);
+          return {
+            id: r.id,
+            transactionId: typeof r.transactionId === 'string' ? r.transactionId : '',
+            mimeType,
+            ext,
+            width: Number.isFinite(Number(r.width)) ? Math.max(0, Math.round(Number(r.width))) : 0,
+            height: Number.isFinite(Number(r.height)) ? Math.max(0, Math.round(Number(r.height))) : 0,
+            size: Number.isFinite(Number(r.size)) ? Math.max(0, Math.round(Number(r.size))) : 0,
+            createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : 0,
+            updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : 0,
+          };
+        })
     : [];
 
   const payload = {
@@ -270,6 +287,7 @@ export function validateBackupJson(jsonText) {
 
   // トランザクション検証
   const txIdSet = new Set();
+  const globalReceiptIdSet = new Set();
   const normalizedTransactions = [];
 
   for (let i = 0; i < data.transactions.length; i += 1) {
@@ -432,6 +450,12 @@ export function validateBackupJson(jsonText) {
       if (!Array.isArray(t.receiptIds)) {
         return { ok: false, error: `${label}のレシートID一覧（receiptIds）が配列ではありません。` };
       }
+      if (t.receiptIds.length > MAX_RECEIPTS_PER_TRANSACTION) {
+        return {
+          ok: false,
+          error: `${label}のレシート枚数が上限（${MAX_RECEIPTS_PER_TRANSACTION}枚）を超えています。`,
+        };
+      }
       const seenRcpt = new Set();
       cleanReceiptIds = [];
       for (const rid of t.receiptIds) {
@@ -439,10 +463,16 @@ export function validateBackupJson(jsonText) {
           return { ok: false, error: `${label}のレシートID（${String(rid)}）が不正です。` };
         }
         const trimmedRid = rid.trim();
-        if (!seenRcpt.has(trimmedRid)) {
-          seenRcpt.add(trimmedRid);
-          cleanReceiptIds.push(trimmedRid);
+        if (seenRcpt.has(trimmedRid)) continue;
+        if (globalReceiptIdSet.has(trimmedRid)) {
+          return {
+            ok: false,
+            error: `レシートID「${trimmedRid}」が複数の明細で重複参照されています。`,
+          };
         }
+        seenRcpt.add(trimmedRid);
+        globalReceiptIdSet.add(trimmedRid);
+        cleanReceiptIds.push(trimmedRid);
       }
     }
 
@@ -814,21 +844,32 @@ export function validateBackupJson(jsonText) {
       if (typeof r.transactionId !== 'string') {
         return { ok: false, error: `${label}のtransactionIdが不正です。` };
       }
+      const cleanTxRefId = r.transactionId.trim();
+      if (cleanTxRefId && !txIdSet.has(cleanTxRefId)) {
+        return {
+          ok: false,
+          error: `${label}が参照する明細ID（${cleanTxRefId}）が存在しません。`,
+        };
+      }
       const rawExt = typeof r.ext === 'string' ? r.ext.trim().toLowerCase() : 'jpg';
       const ext = ALLOWED_RECEIPT_EXTS.has(rawExt) ? rawExt : 'jpg';
-      const mimeType =
-        typeof r.mimeType === 'string' && r.mimeType.startsWith('image/')
-          ? r.mimeType
-          : ext === 'webp'
-            ? 'image/webp'
-            : ext === 'png'
-              ? 'image/png'
-              : 'image/jpeg';
+      if (r.mimeType !== undefined) {
+        if (
+          typeof r.mimeType !== 'string' ||
+          !ALLOWED_RECEIPT_MIME_TYPES.has(r.mimeType.trim().toLowerCase())
+        ) {
+          return {
+            ok: false,
+            error: `${label}のmimeType（${String(r.mimeType)}）は未対応の形式です。`,
+          };
+        }
+      }
+      const mimeType = resolveSafeReceiptMime(r.mimeType, ext);
 
       rcptIdSet.add(cleanId);
       normalizedReceipts.push({
         id: cleanId,
-        transactionId: r.transactionId.trim(),
+        transactionId: cleanTxRefId,
         mimeType,
         ext,
         width:

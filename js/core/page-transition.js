@@ -535,7 +535,7 @@ export function setupPageSwipeGesture() {
     if (!isSwipeableView()) return;
     if (state.route?.view === 'month' && state.monthEditMode) return;
     if (categoryReorderState.dragging) return;
-    if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden) return;
+    if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden || !dom.receiptOverlay.hidden) return;
     if (e.touches.length !== 1 || pageTransition.pendingSwipe) return;
 
     const backMode = isBackSwipeableView();

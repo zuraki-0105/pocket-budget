@@ -1,5 +1,5 @@
 /**
- * IndexedDB データアクセス層（PersonalKakeiboDB v3）
+ * IndexedDB データアクセス層（PersonalKakeiboDB v4）
  * 各機能別モジュール（js/db/*.js）を再エクスポートする互換バレル
  */
 export {

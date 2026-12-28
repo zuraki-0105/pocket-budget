@@ -45,13 +45,17 @@ import {
 
 let openingReceiptViewer = false;
 
-async function openTransactionReceiptsViewer(txId) {
+async function openTransactionReceiptsViewer(txId, triggerBtn = null) {
   if (openingReceiptViewer || !txId) return;
   const tx = state.transactions.find((t) => t.id === txId);
   const receiptIds = Array.isArray(tx?.receiptIds) ? tx.receiptIds : [];
   if (receiptIds.length === 0) return;
 
   openingReceiptViewer = true;
+  if (triggerBtn) {
+    triggerBtn.classList.add('is-loading');
+    triggerBtn.setAttribute('aria-busy', 'true');
+  }
   closeOpenSwipeRow({ immediate: true });
   const createdUrls = [];
 
@@ -69,7 +73,11 @@ async function openTransactionReceiptsViewer(txId) {
       let rec = localMap.get(id) || null;
       if (!rec || !rec.blob) {
         try {
-          rec = await ensureReceiptBlobFromGithub(id, state.receiptMetaMap.get(id) || null);
+          rec = await ensureReceiptBlobFromGithub(
+            id,
+            state.receiptMetaMap.get(id) || null,
+            txId
+          );
         } catch (err) {
           console.warn('GitHubからのレシート取得に失敗:', err);
           rec = null;
@@ -91,13 +99,30 @@ async function openTransactionReceiptsViewer(txId) {
       }
     }
 
+    const canOpenNow =
+      state.route?.view === 'month' &&
+      !state.monthEditMode &&
+      dom.sheetOverlay.hidden &&
+      dom.dialogOverlay.hidden &&
+      dom.receiptOverlay.hidden &&
+      state.transactions.some((t) => t.id === txId);
+    if (!canOpenNow) return;
+
     if (viewerItems.length === 0) {
       showToast('写真を読み込めませんでした。通信状況を確認してください。', 'error', 3500);
       return;
     }
 
+    if (triggerBtn) {
+      triggerBtn.classList.remove('is-loading');
+      triggerBtn.removeAttribute('aria-busy');
+    }
     await openReceiptViewerModal(viewerItems, 0);
   } finally {
+    if (triggerBtn) {
+      triggerBtn.classList.remove('is-loading');
+      triggerBtn.removeAttribute('aria-busy');
+    }
     for (const url of createdUrls) {
       try {
         URL.revokeObjectURL(url);
@@ -331,6 +356,8 @@ export function renderMonthView(route) {
       </span>
     `;
 
+    const amountText = `${amountPrefix}${formatCurrency(tx.amount)}`;
+    const rowAriaLabel = [displayTitle, amountText, subLine].filter(Boolean).join(' ');
     const rowInnerHtml =
       receiptCount > 0
         ? `
@@ -339,6 +366,7 @@ export function renderMonthView(route) {
               type="button"
               class="tx-row tx-row--split-main"
               data-tx-id="${escapeHtml(tx.id)}"
+              aria-label="${escapeHtml(rowAriaLabel)}"
               ${isEditMode ? 'tabindex="-1"' : ''}
             >
               ${titleAndMemoHtml}
@@ -358,7 +386,8 @@ export function renderMonthView(route) {
               class="tx-row__amount-trigger ${amountClass} tabular-nums"
               data-tx-id="${escapeHtml(tx.id)}"
               tabindex="-1"
-            >${amountPrefix}${formatCurrency(tx.amount)}</button>
+              aria-hidden="true"
+            >${amountText}</button>
           </div>
         `
         : `
@@ -369,7 +398,7 @@ export function renderMonthView(route) {
             ${isEditMode ? 'tabindex="-1"' : ''}
           >
             ${titleAndMemoHtml}
-            <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
+            <span class="tx-row__amount ${amountClass} tabular-nums">${amountText}</span>
           </button>
         `;
 
@@ -1273,7 +1302,7 @@ export function renderMonthView(route) {
       if (photoBtn) {
         if (state.monthEditMode) return;
         const id = photoBtn.getAttribute('data-tx-receipts');
-        openTransactionReceiptsViewer(id);
+        openTransactionReceiptsViewer(id, photoBtn);
         return;
       }
       const row = target.closest('[data-tx-id]');
@@ -1380,6 +1409,8 @@ export function renderMonthView(route) {
             !activeCell.isConnected ||
             state.route?.view !== 'month' ||
             !dom.sheetOverlay.hidden ||
+            !dom.receiptOverlay.hidden ||
+            !dom.dialogOverlay.hidden ||
             swipeGesture.mode === 'dragging'
           ) {
             return;

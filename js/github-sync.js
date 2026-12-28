@@ -127,7 +127,14 @@ export function parseRepoInput(raw) {
   }
   const [owner, repo] = parts;
   const validName = /^[A-Za-z0-9._-]+$/;
-  if (!validName.test(owner) || !validName.test(repo)) {
+  if (
+    !validName.test(owner) ||
+    !validName.test(repo) ||
+    owner === '.' ||
+    owner === '..' ||
+    repo === '.' ||
+    repo === '..'
+  ) {
     return { ok: false, error: 'リポジトリ名に無効な文字が含まれています。' };
   }
   return { ok: true, owner, repo };
@@ -385,8 +392,66 @@ async function verifyBranchExists(config, branch, defaultBranch) {
   throw await createGithubApiError(res);
 }
 
+async function isTooLargeForbiddenResponse(res) {
+  if (!res || res.status !== 403) return false;
+  try {
+    const body = await res.clone().json();
+    const apiMsg = typeof body?.message === 'string' ? body.message : '';
+    const apiErrors = Array.isArray(body?.errors) ? body.errors : [];
+    return (
+      apiErrors.some((e) => e?.code === 'too_large') || /too large/i.test(apiMsg)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
- * 既存バックアップファイルのメタ情報（存在有無・sha・サイズ）を取得
+ * 1MB超ファイルで GET /contents/{path} が 403(too_large) になる場合のフォールバック:
+ * 親ディレクトリの一覧から対象ファイルの sha / size だけを取得する
+ */
+async function fetchLargeFileMetaFromParentDir(config, targetPath) {
+  const norm = normalizeRepoFilePath(targetPath);
+  const slashIdx = norm.lastIndexOf('/');
+  const parentDir = slashIdx >= 0 ? norm.slice(0, slashIdx) : '';
+  const fileName = slashIdx >= 0 ? norm.slice(slashIdx + 1) : norm;
+
+  const baseUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents`;
+  const url = parentDir
+    ? `${baseUrl}/${encodeContentsPath(parentDir)}?ref=${encodeURIComponent(config.branch)}`
+    : `${baseUrl}?ref=${encodeURIComponent(config.branch)}`;
+
+  const res = await githubFetch(url, {
+    method: 'GET',
+    headers: buildHeaders(config.token),
+  });
+  if (res.status === 404) {
+    return { exists: false, sha: null, content: null, encoding: '', size: 0 };
+  }
+  if (!res.ok) {
+    throw await createGithubApiError(res);
+  }
+  const items = await res.json();
+  if (!Array.isArray(items)) {
+    return { exists: false, sha: null, content: null, encoding: '', size: 0 };
+  }
+  const found = items.find(
+    (item) => item && item.type === 'file' && item.name === fileName
+  );
+  if (!found || !found.sha) {
+    return { exists: false, sha: null, content: null, encoding: '', size: 0 };
+  }
+  return {
+    exists: true,
+    sha: found.sha,
+    content: null,
+    encoding: '',
+    size: Number(found.size) || 0,
+  };
+}
+
+/**
+ * 既存バックアップファイルのメタ情報（存在有無・sha・サイズ）を取得（1MB超ファイル対応）
  */
 async function fetchRemoteFileMeta(config) {
   const encodedPath = encodeContentsPath(config.path);
@@ -398,6 +463,9 @@ async function fetchRemoteFileMeta(config) {
 
   if (res.status === 404) {
     return { exists: false, sha: null, content: null, size: 0 };
+  }
+  if (await isTooLargeForbiddenResponse(res)) {
+    return fetchLargeFileMetaFromParentDir(config, config.path);
   }
   if (!res.ok) {
     throw await createGithubApiError(res);
@@ -699,23 +767,51 @@ export async function listGithubReceiptFiles(config) {
     return { dir, files, byId, byName };
   }
 
-  for (const item of data) {
-    if (!item || item.type !== 'file' || typeof item.name !== 'string') continue;
-    const match = /^([A-Za-z0-9_-]{1,80})\.(webp|jpg|jpeg|png)$/i.exec(item.name);
-    if (!match) continue;
+  const pushEntry = (name, path, sha, size) => {
+    const match = /^([A-Za-z0-9_-]{1,80})\.(webp|jpg|jpeg|png)$/i.exec(name);
+    if (!match) return;
     const receiptId = match[1];
     const ext = match[2].toLowerCase();
+    if (byName.has(name)) return;
     const entry = {
-      name: item.name,
-      path: item.path || `${dir}/${item.name}`,
-      sha: item.sha || null,
-      size: Number(item.size) || 0,
+      name,
+      path: path || `${dir}/${name}`,
+      sha: sha || null,
+      size: Number(size) || 0,
       receiptId,
       ext,
     };
     files.push(entry);
     byId.set(receiptId, entry);
-    byName.set(item.name, entry);
+    byName.set(name, entry);
+  };
+
+  for (const item of data) {
+    if (!item || item.type !== 'file' || typeof item.name !== 'string') continue;
+    pushEntry(item.name, item.path, item.sha, item.size);
+  }
+
+  // Contents API は最大 1,000 件で打ち切られるため、到達時は Git Trees API で全件補完する
+  if (data.length >= 1000) {
+    try {
+      const treeSpec = `${config.branch}:${dir}`;
+      const treeUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/git/trees/${encodeURIComponent(treeSpec)}`;
+      const treeRes = await githubFetch(treeUrl, {
+        method: 'GET',
+        headers: buildHeaders(config.token),
+      });
+      if (treeRes.ok) {
+        const treeData = await treeRes.json();
+        if (Array.isArray(treeData?.tree)) {
+          for (const node of treeData.tree) {
+            if (!node || node.type !== 'blob' || typeof node.path !== 'string') continue;
+            pushEntry(node.path, `${dir}/${node.path}`, node.sha, node.size);
+          }
+        }
+      }
+    } catch {
+      // Trees API 補完失敗時は取得済み分で続行
+    }
   }
 
   return { dir, files, byId, byName };
@@ -762,9 +858,44 @@ export async function uploadReceiptFileToGithub(
     body: JSON.stringify(body),
   });
 
-  // 同IDファイルが既に存在する場合は不変データのため冪等成功とみなす
+  // 422 のうち「既存ファイルあり（sha未指定）」の場合のみ冪等成功とみなす
   if (res.status === 422 && !existingSha) {
-    return { path: filePath, sha: null, skipped: true };
+    let isAlreadyExists = false;
+    try {
+      const errBody = await res.clone().json();
+      const msg = typeof errBody?.message === 'string' ? errBody.message : '';
+      if (/sha.*wasn'?t supplied|already exists/i.test(msg)) {
+        isAlreadyExists = true;
+      }
+    } catch {
+      // 解析不可時は実在チェックへフォールバック
+    }
+    if (!isAlreadyExists) {
+      const checkRes = await githubFetch(
+        `${putUrl}?ref=${encodeURIComponent(config.branch)}`,
+        { method: 'GET', headers: buildHeaders(config.token) }
+      ).catch(() => null);
+      if (checkRes && (checkRes.ok || (await isTooLargeForbiddenResponse(checkRes)))) {
+        isAlreadyExists = true;
+      }
+    }
+    if (isAlreadyExists) {
+      return { path: filePath, sha: null, skipped: true };
+    }
+  }
+
+  if (res.status === 409) {
+    const latestMeta = await fetchRemoteFileMeta(config).catch(() => null);
+    const updatedAt = await fetchLatestCommitDate(config);
+    const err = new Error(
+      'GitHub 上のバックアップが別の更新と競合したため、写真の同期を中止しました。'
+    );
+    err.status = 409;
+    err.isConflict = true;
+    err.remoteSha = latestMeta?.sha || null;
+    err.remoteSize = latestMeta?.size || 0;
+    err.remoteUpdatedAt = updatedAt;
+    throw err;
   }
 
   if (!res.ok) {
@@ -803,7 +934,7 @@ export async function deleteReceiptFileFromGithub(config, filePath, sha) {
 }
 
 /**
- * GitHub 上のレシート画像1枚を Blob としてダウンロードする（存在しない場合は null）
+ * GitHub 上のレシート画像1枚を Blob としてダウンロードする（存在しない場合は null、1MB超対応）
  */
 export async function downloadReceiptFileFromGithub(
   config,
@@ -820,26 +951,37 @@ export async function downloadReceiptFileFromGithub(
   if (res.status === 404) {
     return null;
   }
-  if (!res.ok) {
-    throw await createGithubApiError(res);
+
+  let fileSha = null;
+  if (await isTooLargeForbiddenResponse(res)) {
+    const largeMeta = await fetchLargeFileMetaFromParentDir(config, filePath);
+    if (!largeMeta.exists || !largeMeta.sha) return null;
+    fileSha = largeMeta.sha;
+  } else {
+    if (!res.ok) {
+      throw await createGithubApiError(res);
+    }
+    const data = await res.json();
+    if (!data || Array.isArray(data) || data.type !== 'file') {
+      return null;
+    }
+    if (
+      typeof data.content === 'string' &&
+      data.content.length > 0 &&
+      data.encoding === 'base64'
+    ) {
+      const blob = base64ToBlob(data.content, mimeType);
+      return {
+        blob,
+        sha: data.sha || null,
+        size: blob.size || Number(data.size) || 0,
+      };
+    }
+    fileSha = data.sha || null;
   }
 
-  const data = await res.json();
-  if (!data || Array.isArray(data) || data.type !== 'file') {
-    return null;
-  }
-
-  if (typeof data.content === 'string' && data.content.length > 0 && data.encoding === 'base64') {
-    const blob = base64ToBlob(data.content, mimeType);
-    return {
-      blob,
-      sha: data.sha || null,
-      size: blob.size || Number(data.size) || 0,
-    };
-  }
-
-  if (!data.sha) return null;
-  const blobUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/git/blobs/${encodeURIComponent(data.sha)}`;
+  if (!fileSha) return null;
+  const blobUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/git/blobs/${encodeURIComponent(fileSha)}`;
   const blobRes = await githubFetch(blobUrl, {
     method: 'GET',
     headers: buildHeaders(config.token),
@@ -854,7 +996,7 @@ export async function downloadReceiptFileFromGithub(
   const blob = base64ToBlob(blobData.content, mimeType);
   return {
     blob,
-    sha: data.sha,
+    sha: fileSha,
     size: blob.size || Number(blobData.size) || 0,
   };
 }

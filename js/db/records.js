@@ -212,11 +212,18 @@ export async function removeTransaction(id) {
   const tx = db.transaction([STORE_TRANSACTIONS, STORE_RECEIPTS], 'readwrite');
   const txStore = tx.objectStore(STORE_TRANSACTIONS);
   const receiptStore = tx.objectStore(STORE_RECEIPTS);
-  const linkedReceipts = await requestToPromise(
-    receiptStore.index('transactionId').getAll(id)
-  );
-  for (const r of linkedReceipts) {
-    receiptStore.delete(r.id);
+  const [txRecord, linkedReceiptKeys] = await Promise.all([
+    requestToPromise(txStore.get(id)),
+    requestToPromise(receiptStore.index('transactionId').getAllKeys(id)),
+  ]);
+  const receiptIdsToDelete = new Set(linkedReceiptKeys || []);
+  if (txRecord && Array.isArray(txRecord.receiptIds)) {
+    for (const rid of txRecord.receiptIds) {
+      if (typeof rid === 'string' && rid) receiptIdsToDelete.add(rid);
+    }
+  }
+  for (const rid of receiptIdsToDelete) {
+    receiptStore.delete(rid);
   }
   txStore.delete(id);
   await transactionToPromise(tx);

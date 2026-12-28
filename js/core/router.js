@@ -25,6 +25,7 @@ import {
   state,
 } from './state.js';
 import { cancelPendingSwipeRowDeletes, closeOpenSwipeRow } from './swipe-row.js';
+import { closeReceiptModal } from '../sheets/receipt-modal.js';
 import { renderAnnualView } from '../views/annual.js';
 import { renderBackupView } from '../views/backup.js';
 import { abortCategoryReorder, renderCategoriesView } from '../views/categories.js';
@@ -205,7 +206,10 @@ export function handleHashChange() {
     }
   }
 
-  // 開いているシートがあれば閉じる
+  // 開いている写真モーダル・ボトムシートがあれば閉じる
+  if (!dom.receiptOverlay.hidden) {
+    closeReceiptModal();
+  }
   if (!dom.sheetOverlay.hidden) {
     closeBottomSheet({ immediate: true });
   }

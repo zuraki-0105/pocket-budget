@@ -36,6 +36,7 @@ import {
   showQuotaErrorToast,
   showToast,
 } from '../core/ui-feedback.js';
+import { renderAddSheetPane } from './tx-add-panes.js';
 import { resetAddSheetForContinuousEntry } from './tx-add-sheet.js';
 import { bindInlineTxEditor, renderInlineTxEditorHtml } from './tx-form-helpers.js';
 
@@ -441,10 +442,16 @@ export async function handleSaveTransaction(form) {
       }
     : null;
 
-  // 楽観的更新
-  const snapshotTxs = state.allTransactions;
-  const snapshotTpls = state.allTemplates;
-  const snapshotReceiptMetas = state.receiptMetas;
+  // 楽観的更新（連続入力モードでの並行保存競合を防ぐため差分ロールバック用データのみ退避）
+  const prevTx = form.isEdit
+    ? state.allTransactions.find((t) => t.id === record.id) || null
+    : null;
+  const newReceiptIdSet = new Set(newReceiptRecords.map((r) => r.id));
+  const removedMetasBackup =
+    removedReceiptIds.length > 0
+      ? state.receiptMetas.filter((m) => removedSet.has(m.id))
+      : [];
+
   if (form.isEdit) {
     state.allTransactions = state.allTransactions.map((t) =>
       t.id === record.id ? record : t
@@ -520,14 +527,19 @@ export async function handleSaveTransaction(form) {
     await putTransaction(record);
     txSaved = true;
     if (removedReceiptIds.length > 0) {
-      await removeReceiptsBatch(removedReceiptIds);
+      // 明細更新自体は完了済みのため、不要Blob削除失敗はベストエフォートで扱う
+      try {
+        await removeReceiptsBatch(removedReceiptIds);
+      } catch (cleanupErr) {
+        console.warn('不要なレシート画像の削除に失敗:', cleanupErr);
+      }
     }
     if (templateRecord) {
       await putTemplate(templateRecord);
     }
   } catch (err) {
     console.error(err);
-    // 失敗時はロールバック
+    // 失敗時は対象レコード単位で差分ロールバック（並行保存された他レコードは保持）
     if (!txSaved) {
       if (receiptsSaved && newReceiptRecords.length > 0) {
         removeReceiptsBatch(
@@ -535,14 +547,45 @@ export async function handleSaveTransaction(form) {
           { silent: true }
         ).catch(() => {});
       }
-      state.allTransactions = snapshotTxs;
-      state.receiptMetas = snapshotReceiptMetas;
+      if (form.isEdit) {
+        if (prevTx) {
+          state.allTransactions = state.allTransactions.map((t) =>
+            t.id === record.id ? prevTx : t
+          );
+        }
+      } else {
+        state.allTransactions = state.allTransactions.filter(
+          (t) => t.id !== record.id
+        );
+      }
+      if (newReceiptIdSet.size > 0 || removedMetasBackup.length > 0) {
+        const rolledMetas = state.receiptMetas.filter(
+          (m) => !newReceiptIdSet.has(m.id)
+        );
+        const existingMetaIds = new Set(rolledMetas.map((m) => m.id));
+        for (const backupMeta of removedMetasBackup) {
+          if (!existingMetaIds.has(backupMeta.id)) {
+            rolledMetas.push(backupMeta);
+          }
+        }
+        state.receiptMetas = rolledMetas;
+      }
     }
     if (templateRecord) {
-      state.allTemplates = snapshotTpls;
+      state.allTemplates = state.allTemplates.filter(
+        (t) => t.id !== templateRecord.id
+      );
     }
     syncDerivedLists();
     renderCurrentRoute('none');
+    if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
+      if (templateRecord && state.sheet.renderedPanes?.has('templates')) {
+        renderAddSheetPane('templates', { preserveScroll: true });
+      }
+      if (!txSaved && state.sheet.renderedPanes?.has('history')) {
+        renderAddSheetPane('history', { preserveScroll: true });
+      }
+    }
     if (isQuotaExceededError(err)) {
       showQuotaErrorToast();
     } else if (txSaved && templateRecord) {
