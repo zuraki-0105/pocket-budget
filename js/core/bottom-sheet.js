@@ -319,7 +319,7 @@ export function setupBottomSheetGestures() {
       if (
         !fromHandle &&
         e.target.closest(
-          'input, textarea, select, .input-clear-btn, .swipe-row__actions, [data-drag-handle], .sheet-dock, .sheet-footer'
+          'input, textarea, select, .input-clear-btn, .swipe-row__actions, [data-drag-handle], .sheet-dock, .sheet-footer, .sheet-continuous-toggle, .ios-switch'
         )
       ) {
         return;

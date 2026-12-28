@@ -189,6 +189,21 @@ export async function putTransaction(record) {
 }
 
 /**
+ * 複数トランザクションの同日内順序等を単一トランザクションで一括更新
+ */
+export async function putTransactionsBatch(records) {
+  if (!records || !records.length) return;
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_TRANSACTIONS);
+  for (const record of records) {
+    store.put(record);
+  }
+  await transactionToPromise(tx);
+  notifyDataMutated();
+}
+
+/**
  * トランザクション削除
  */
 export async function removeTransaction(id) {

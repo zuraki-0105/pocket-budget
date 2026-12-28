@@ -5,13 +5,24 @@
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-export const APP_VERSION = '2.6.1';
+export const APP_VERSION = '2.7.0';
 
 export const CHANGELOG_ENTRIES = [
   {
+    version: '2.7.0',
+    date: '2026-12-29',
+    tag: '最新',
+    title: '連続入力モードと明細編集モードを追加',
+    items: [
+      '連続して明細を記録できる機能を実装',
+      '設定の「表示設定」を「詳細設定」へ変更し、連続入力時にカテゴリを引き継ぐか選択',
+      '月別画面で明細の編集モードを追加し、同じ日付内で並び替えられるように',
+    ],
+  },
+  {
     version: '2.6.1',
     date: '2026-12-28',
-    tag: '最新',
+    tag: '',
     title: '誤った表示の修正',
     items: [
       '明細編集画面を入力画面と統一',
@@ -310,6 +321,8 @@ export const HISTORY_SORT_DIR_KEY = 'kakeibo_history_sort_dir';
 export const MONTH_DEFAULT_VIEW_KEY = 'kakeibo_month_default_view';
 
 export const THEME_MODE_KEY = 'kakeibo_theme_mode';
+
+export const CONTINUOUS_KEEP_CATEGORY_KEY = 'kakeibo_continuous_keep_category';
 
 export const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
 

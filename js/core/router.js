@@ -186,6 +186,7 @@ export function handleHashChange() {
     state.monthSelectedCategoryId = null;
     state.monthSelectedDate = null;
     state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+    state.monthEditMode = false;
     if (state.monthSearchScope === 'all' && !(state.monthSearchQuery || '').trim()) {
       state.monthSearchScope = 'month';
     }

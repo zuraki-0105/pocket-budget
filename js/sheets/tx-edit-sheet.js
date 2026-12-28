@@ -34,6 +34,7 @@ import {
   showQuotaErrorToast,
   showToast,
 } from '../core/ui-feedback.js';
+import { resetAddSheetForContinuousEntry } from './tx-add-sheet.js';
 import { bindInlineTxEditor, renderInlineTxEditorHtml } from './tx-form-helpers.js';
 
 function syncEditSheetSaveButtonState() {
@@ -344,6 +345,14 @@ export async function handleSaveTransaction(form) {
   if (form.isEdit && form.recurringYearMonth !== undefined) {
     record.recurringYearMonth = form.recurringYearMonth;
   }
+  if (
+    form.isEdit &&
+    typeof form.dayOrder === 'number' &&
+    Number.isFinite(form.dayOrder) &&
+    form.date === form.originalDate
+  ) {
+    record.dayOrder = form.dayOrder;
+  }
 
   const shouldAddTemplate = Boolean(form.saveAsTemplate);
   const templateRecord = shouldAddTemplate
@@ -378,8 +387,22 @@ export async function handleSaveTransaction(form) {
   syncDerivedLists();
 
   const viewingYM = state.route?.view === 'month' ? state.route.yearMonth : null;
-  closeBottomSheet();
-  renderCurrentRoute('none');
+  const keepSheetOpen =
+    !form.isEdit &&
+    state.sheet?.mode === 'transaction' &&
+    !state.sheet.isEdit &&
+    Boolean(state.sheet.continuousMode);
+
+  if (keepSheetOpen) {
+    renderCurrentRoute('none');
+    resetAddSheetForContinuousEntry(
+      { ...form, categoryId },
+      { createdTemplate: Boolean(templateRecord) }
+    );
+  } else {
+    closeBottomSheet();
+    renderCurrentRoute('none');
+  }
 
   if (viewingYM && viewingYM !== yearMonth) {
     showToast(

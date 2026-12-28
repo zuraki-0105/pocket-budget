@@ -19,6 +19,7 @@ import {
 } from '../utils.js';
 import {
   APP_VERSION,
+  CONTINUOUS_KEEP_CATEGORY_KEY,
   MONTH_DEFAULT_VIEW_KEY,
   THEME_MODE_KEY,
 } from '../core/constants.js';
@@ -36,6 +37,7 @@ import {
   hasUnreadChangelog,
   reloadMemoryState,
   resetTransientViewFilters,
+  saveBoolPref,
   saveCustomFolderYears,
   saveStringPref,
   state,
@@ -233,9 +235,9 @@ export function renderSettingsView() {
         </div>
       </section>
 
-      <!-- 表示設定 -->
+      <!-- 詳細設定 -->
       <section class="settings-section">
-        <h2 class="settings-section__title">表示設定</h2>
+        <h2 class="settings-section__title">詳細設定</h2>
         <div class="card card--list">
           <div class="settings-row settings-row--static settings-row--stacked">
             <div class="settings-row__head">
@@ -293,6 +295,22 @@ export function renderSettingsView() {
               >端末に合わせる</button>
             </div>
           </div>
+
+          <label class="settings-row settings-row--static settings-row--toggle" for="continuous-keep-cat-checkbox">
+            <span class="settings-row__icon settings-row__icon--teal">${renderUiIcon('repeat', 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label">連続入力でカテゴリを引き継ぐ</span>
+            </span>
+            <span class="ios-switch">
+              <input
+                type="checkbox"
+                id="continuous-keep-cat-checkbox"
+                class="ios-switch__input"
+                ${state.continuousKeepCategory ? 'checked' : ''}
+              >
+              <span class="ios-switch__track" aria-hidden="true"></span>
+            </span>
+          </label>
         </div>
       </section>
 
@@ -450,6 +468,13 @@ export function renderSettingsView() {
       showToast(`外観テーマを「${label}」に変更しました`, 'info', 2000);
     });
   });
+  const keepCatToggle = document.getElementById('continuous-keep-cat-checkbox');
+  if (keepCatToggle) {
+    keepCatToggle.addEventListener('change', (e) => {
+      state.continuousKeepCategory = e.target.checked;
+      saveBoolPref(CONTINUOUS_KEEP_CATEGORY_KEY, state.continuousKeepCategory);
+    });
+  }
   document.getElementById('open-guide-btn').addEventListener('click', () => {
     navigateTo('#/settings/guide');
   });

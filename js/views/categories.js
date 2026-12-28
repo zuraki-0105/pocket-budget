@@ -26,9 +26,12 @@ import { closeOpenSwipeRow, swipeRowState } from '../core/swipe-row.js';
 import { showToast } from '../core/ui-feedback.js';
 import { openCategorySheet } from '../sheets/category-sheet.js';
 import { sheetPagerState } from '../sheets/tx-form-helpers.js';
+import { handleReorderDayTransactions } from './month.js';
 import { handleReorderTemplates } from './recurring.js';
 
 const CATEGORY_REORDER_HOLD_MS = 260;
+
+const TX_EDIT_REORDER_HOLD_MS = 60;
 
 const CATEGORY_REORDER_MOVE_TOLERANCE_PX = 10;
 
@@ -258,6 +261,11 @@ export function setupCategoryDragReorder() {
           handleReorderCategories(orderedIds, d.categoryType);
         } else if (d.scope === 'template') {
           handleReorderTemplates(orderedIds);
+        } else if (d.scope === 'tx') {
+          const reorderDate = d.listEl.getAttribute('data-reorder-date');
+          if (reorderDate) {
+            handleReorderDayTransactions(reorderDate, orderedIds);
+          }
         }
       }
     }, delay);
@@ -285,7 +293,8 @@ export function setupCategoryDragReorder() {
       isMouse,
       timer: null,
     };
-    pending.timer = window.setTimeout(() => beginDrag(pending), CATEGORY_REORDER_HOLD_MS);
+    const holdMs = scope === 'tx' ? TX_EDIT_REORDER_HOLD_MS : CATEGORY_REORDER_HOLD_MS;
+    pending.timer = window.setTimeout(() => beginDrag(pending), holdMs);
     categoryReorderState.pending = pending;
   };
 

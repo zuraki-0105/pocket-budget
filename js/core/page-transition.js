@@ -533,6 +533,7 @@ export function setupPageSwipeGesture() {
     swipeGesture.mode = 'idle';
     swipeGesture.isBackSwipe = false;
     if (!isSwipeableView()) return;
+    if (state.route?.view === 'month' && state.monthEditMode) return;
     if (categoryReorderState.dragging) return;
     if (!dom.sheetOverlay.hidden || !dom.dialogOverlay.hidden) return;
     if (e.touches.length !== 1 || pageTransition.pendingSwipe) return;

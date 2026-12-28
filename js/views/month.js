@@ -3,7 +3,7 @@
  */
 
 import { renderDonutChart } from '../charts.js';
-import { SYSTEM_CATEGORY_IDS } from '../db.js';
+import { SYSTEM_CATEGORY_IDS, putTransactionsBatch } from '../db.js';
 import { renderCategoryIcon, renderUiIcon } from '../icons.js';
 import {
   escapeHtml,
@@ -23,21 +23,94 @@ import {
 } from '../utils.js';
 import { CALENDAR_DATE_HOLD_MS, MONTH_ALL_SCOPE_PAGE_SIZE } from '../core/constants.js';
 import { swipeGesture } from '../core/page-transition.js';
-import { navigateTo } from '../core/router.js';
+import { navigateTo, renderCurrentRoute } from '../core/router.js';
 import {
   aggregateByCategory,
   dom,
   getCategoryMap,
   state,
   summarizeTransactions,
+  syncDerivedLists,
 } from '../core/state.js';
 import { closeOpenSwipeRow } from '../core/swipe-row.js';
+import { showToast } from '../core/ui-feedback.js';
 import { openTransactionSheet } from '../sheets/tx-add-sheet.js';
 import {
   getActiveMonthFilterCount,
   openMonthFilterSheet,
   sanitizeMonthFilterState,
 } from '../sheets/tx-filter-sheet.js';
+
+function compareSameDayTransactions(a, b, dir = 'desc') {
+  const aHasOrder = typeof a.dayOrder === 'number' && Number.isFinite(a.dayOrder);
+  const bHasOrder = typeof b.dayOrder === 'number' && Number.isFinite(b.dayOrder);
+  if (aHasOrder && bHasOrder && a.dayOrder !== b.dayOrder) {
+    return dir === 'desc' ? a.dayOrder - b.dayOrder : b.dayOrder - a.dayOrder;
+  }
+  if (aHasOrder !== bHasOrder) {
+    if (dir === 'desc') return aHasOrder ? 1 : -1;
+    return aHasOrder ? -1 : 1;
+  }
+  return dir === 'desc'
+    ? (b.createdAt || 0) - (a.createdAt || 0)
+    : (a.createdAt || 0) - (b.createdAt || 0);
+}
+
+export async function handleReorderDayTransactions(dateStr, orderedIds) {
+  if (!dateStr || !Array.isArray(orderedIds) || orderedIds.length < 2) return;
+  const dir = state.monthSortDir === 'asc' ? 'asc' : 'desc';
+  const sameDayTxs = state.transactions
+    .filter((tx) => tx.date === dateStr)
+    .sort((a, b) => compareSameDayTransactions(a, b, dir));
+  if (sameDayTxs.length < 2) return;
+
+  const movedSet = new Set(orderedIds);
+  const movedMap = new Map(sameDayTxs.map((tx) => [tx.id, tx]));
+  const orderedSublist = orderedIds.map((id) => movedMap.get(id)).filter(Boolean);
+  if (orderedSublist.length < 2) return;
+
+  // 絞り込み中などで一部のみ表示している場合も、非表示行の相対位置を維持して並び替える
+  let subIdx = 0;
+  const nextDayList = sameDayTxs.map((tx) =>
+    movedSet.has(tx.id) ? orderedSublist[subIdx++] : tx
+  );
+
+  const now = Date.now();
+  const orderById = new Map();
+  const len = nextDayList.length;
+  nextDayList.forEach((tx, idx) => {
+    const orderVal = dir === 'desc' ? idx : len - 1 - idx;
+    orderById.set(tx.id, orderVal);
+  });
+
+  const snapshot = state.allTransactions;
+  const scrollY = window.scrollY;
+  const updatedRecords = [];
+  state.allTransactions = state.allTransactions.map((tx) => {
+    if (!orderById.has(tx.id)) return tx;
+    const nextOrder = orderById.get(tx.id);
+    if (tx.dayOrder === nextOrder) return tx;
+    const updated = { ...tx, dayOrder: nextOrder, updatedAt: now };
+    updatedRecords.push(updated);
+    return updated;
+  });
+  if (!updatedRecords.length) return;
+
+  syncDerivedLists();
+  renderCurrentRoute('none');
+  window.scrollTo(0, scrollY);
+
+  try {
+    await putTransactionsBatch(updatedRecords);
+  } catch (err) {
+    console.error(err);
+    state.allTransactions = snapshot;
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+    showToast('並び順の保存に失敗しました。', 'error');
+  }
+}
 
 export function renderMonthView(route) {
   const { year, month, yearMonth, fiscalYear } = route;
@@ -139,7 +212,10 @@ export function renderMonthView(route) {
     return terms.every((term) => haystack.includes(term));
   };
 
-  const renderMonthTxSwipeRow = (tx, { showDateSub = false, showFullDate = false } = {}) => {
+  const renderMonthTxSwipeRow = (
+    tx,
+    { showDateSub = false, showFullDate = false, isEditMode = false, canReorder = false } = {}
+  ) => {
     const cat =
       catMap.get(tx.categoryId) ||
       catMap.get(SYSTEM_CATEGORY_IDS[tx.type]);
@@ -156,6 +232,82 @@ export function renderMonthView(route) {
     else if (showDateSub) subParts.push(formatMonthDateLabel(tx.date));
     if (tx.memo) subParts.push(tx.memo);
     const subLine = subParts.join('・');
+
+    const rowInnerHtml = `
+      <button
+        type="button"
+        class="tx-row"
+        data-tx-id="${escapeHtml(tx.id)}"
+        ${isEditMode ? 'tabindex="-1"' : ''}
+      >
+        <span
+          class="cat-badge"
+          style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
+        >
+          ${renderCategoryIcon(iconId, 'cat-badge__svg')}
+        </span>
+        <span class="tx-row__body">
+          <span class="tx-row__title-row">
+            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+            ${
+              isFlagged
+                ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
+                : ''
+            }
+            ${
+              isFixedCost
+                ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
+                : ''
+            }
+          </span>
+          ${
+            subLine
+              ? `<span class="tx-row__memo">${escapeHtml(subLine)}</span>`
+              : ''
+          }
+        </span>
+        <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
+      </button>
+    `;
+
+    if (isEditMode) {
+      return `
+        <div
+          class="swipe-row swipe-row--tx-edit"
+          data-swipe-scope="tx"
+          data-swipe-id="${escapeHtml(tx.id)}"
+          data-swipe-mode="quick-delete"
+        >
+          <div class="swipe-row__actions" aria-hidden="true">
+            <button
+              type="button"
+              class="swipe-row__btn swipe-row__btn--trash"
+              data-swipe-action="primary"
+              tabindex="-1"
+              aria-label="ゴミ箱へ移動"
+            >
+              ${renderUiIcon('trash', 'swipe-row__icon')}
+              <span class="swipe-row__label">ゴミ箱</span>
+            </button>
+          </div>
+          <div class="swipe-row__content">
+            <div class="tx-edit-row">
+              ${rowInnerHtml}
+              ${
+                canReorder
+                  ? `<button
+                      type="button"
+                      class="drag-handle tx-drag-handle"
+                      data-drag-handle="${escapeHtml(tx.id)}"
+                      aria-label="${escapeHtml(displayTitle)}をドラッグして順番を変更"
+                    >${renderUiIcon('grip', 'drag-handle__svg')}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+      `;
+    }
 
     return `
       <div
@@ -186,39 +338,7 @@ export function renderMonthView(route) {
           </button>
         </div>
         <div class="swipe-row__content">
-          <button
-            type="button"
-            class="tx-row"
-            data-tx-id="${escapeHtml(tx.id)}"
-          >
-            <span
-              class="cat-badge"
-              style="background:${hexToRgba(color, 0.14)}; color:${escapeHtml(color)}"
-            >
-              ${renderCategoryIcon(iconId, 'cat-badge__svg')}
-            </span>
-            <span class="tx-row__body">
-              <span class="tx-row__title-row">
-                <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
-                ${
-                  isFlagged
-                    ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
-                    : ''
-                }
-                ${
-                  isFixedCost
-                    ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
-                    : ''
-                }
-              </span>
-              ${
-                subLine
-                  ? `<span class="tx-row__memo">${escapeHtml(subLine)}</span>`
-                  : ''
-              }
-            </span>
-            <span class="tx-row__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
-          </button>
+          ${rowInnerHtml}
         </div>
       </div>
     `;
@@ -438,9 +558,7 @@ export function renderMonthView(route) {
           ? b.date.localeCompare(a.date)
           : a.date.localeCompare(b.date);
       if (dateCmp !== 0) return dateCmp;
-      return curSortDir === 'desc'
-        ? b.createdAt - a.createdAt
-        : a.createdAt - b.createdAt;
+      return compareSameDayTransactions(a, b, curSortDir);
     });
 
     const hasOtherFilter =
@@ -461,6 +579,7 @@ export function renderMonthView(route) {
       sortedTxs.length > maxVisible ? sortedTxs.slice(0, maxVisible) : sortedTxs;
     const remainingCount = Math.max(0, sortedTxs.length - visibleTxs.length);
 
+    const isEditMode = Boolean(state.monthEditMode);
     let txListHtml = '';
     if (activeCalDate && sortedTxs.length === 0 && !hasOtherFilter) {
       txListHtml = `
@@ -500,13 +619,20 @@ export function renderMonthView(route) {
         </div>
       `;
     } else if (curSortBy === 'amount' || activeCalDate) {
+      const canReorderSingleDay =
+        isEditMode && Boolean(activeCalDate) && curSortBy === 'date' && visibleTxs.length >= 2;
       txListHtml = `
-        <div class="card card--list">
+        <div
+          class="card card--list ${canReorderSingleDay ? 'reorderable-list' : ''}"
+          ${canReorderSingleDay ? `data-reorder-scope="tx" data-reorder-date="${escapeHtml(activeCalDate)}"` : ''}
+        >
           ${visibleTxs
             .map((tx) =>
               renderMonthTxSwipeRow(tx, {
                 showDateSub: !isAllScope && !activeCalDate,
                 showFullDate: isAllScope,
+                isEditMode,
+                canReorder: canReorderSingleDay,
               })
             )
             .join('')}
@@ -529,11 +655,22 @@ export function renderMonthView(route) {
             isAllScope && parsed
               ? `${parsed.year}年${formatMonthDateLabel(group.date)}`
               : formatMonthDateLabel(group.date);
+          const canReorderGroup = isEditMode && group.items.length >= 2;
           return `
             <div class="tx-day-group">
               <h3 class="tx-day-header">${escapeHtml(dayLabel)}</h3>
-              <div class="card card--list">
-                ${group.items.map((tx) => renderMonthTxSwipeRow(tx)).join('')}
+              <div
+                class="card card--list ${canReorderGroup ? 'reorderable-list' : ''}"
+                ${canReorderGroup ? `data-reorder-scope="tx" data-reorder-date="${escapeHtml(group.date)}"` : ''}
+              >
+                ${group.items
+                  .map((tx) =>
+                    renderMonthTxSwipeRow(tx, {
+                      isEditMode,
+                      canReorder: canReorderGroup,
+                    })
+                  )
+                  .join('')}
               </div>
             </div>
           `;
@@ -647,27 +784,38 @@ export function renderMonthView(route) {
     }
 
     return `
+      <div class="tx-filter-bar__left">
+        <button
+          type="button"
+          class="tx-filter-trigger ${popupCount > 0 ? 'is-active' : ''}"
+          id="tx-filter-open-btn"
+          aria-haspopup="dialog"
+        >
+          ${renderUiIcon('filter', 'tx-filter-trigger__svg')}
+          <span>絞り込み</span>
+          ${
+            popupCount > 0
+              ? `<span class="tx-filter-trigger__badge tabular-nums">${popupCount}</span>`
+              : ''
+          }
+        </button>
+        ${activeChips.join('')}
+        <button
+          type="button"
+          class="tx-filter-reset-btn"
+          id="tx-filter-reset-btn"
+          ${hasAnyFilter ? '' : 'hidden'}
+        >解除</button>
+      </div>
       <button
         type="button"
-        class="tx-filter-trigger ${popupCount > 0 ? 'is-active' : ''}"
-        id="tx-filter-open-btn"
-        aria-haspopup="dialog"
+        class="tx-edit-mode-btn ${state.monthEditMode ? 'is-active' : ''}"
+        id="tx-edit-mode-btn"
+        aria-pressed="${Boolean(state.monthEditMode)}"
       >
-        ${renderUiIcon('filter', 'tx-filter-trigger__svg')}
-        <span>絞り込み</span>
-        ${
-          popupCount > 0
-            ? `<span class="tx-filter-trigger__badge tabular-nums">${popupCount}</span>`
-            : ''
-        }
+        ${renderUiIcon('edit', 'tx-edit-mode-btn__svg')}
+        <span>編集</span>
       </button>
-      ${activeChips.join('')}
-      <button
-        type="button"
-        class="tx-filter-reset-btn"
-        id="tx-filter-reset-btn"
-        ${hasAnyFilter ? '' : 'hidden'}
-      >解除</button>
     `;
   };
 
@@ -826,7 +974,7 @@ export function renderMonthView(route) {
           ${renderFilterBarInnerHtml(initialParts.hasActiveFilter)}
         </div>
 
-        <div id="month-tx-list-slot" class="tx-list-slot">
+        <div id="month-tx-list-slot" class="tx-list-slot ${state.monthEditMode ? 'is-edit-mode' : ''}">
           ${initialParts.bodyHtml}
         </div>
       </section>
@@ -968,6 +1116,7 @@ export function renderMonthView(route) {
     const resetBtnEl = document.getElementById('tx-filter-reset-btn');
     if (resetBtnEl) resetBtnEl.hidden = !parts.hasActiveFilter;
     if (listSlotEl) {
+      listSlotEl.classList.toggle('is-edit-mode', Boolean(state.monthEditMode));
       listSlotEl.innerHTML = parts.bodyHtml;
     }
   };
@@ -1002,6 +1151,7 @@ export function renderMonthView(route) {
       }
       const row = target.closest('[data-tx-id]');
       if (row) {
+        if (state.monthEditMode) return;
         const id = row.getAttribute('data-tx-id');
         const tx = state.transactions.find((t) => t.id === id);
         if (tx) openTransactionSheet(tx);
@@ -1281,9 +1431,19 @@ export function renderMonthView(route) {
     });
   });
 
-  // フィルター操作（絞り込みポップアップ起動・適用中チップの個別解除・全体解除）
+  // フィルター操作（絞り込みポップアップ起動・適用中チップの個別解除・全体解除・編集モード切替）
   if (filterBarEl) {
     filterBarEl.addEventListener('click', (e) => {
+      if (e.target.closest('#tx-edit-mode-btn')) {
+        state.monthEditMode = !state.monthEditMode;
+        if (state.monthEditMode && state.monthSortBy !== 'date') {
+          state.monthSortBy = 'date';
+        }
+        syncMonthFilterAndSortUi();
+        updateMonthTxListSection();
+        return;
+      }
+
       if (e.target.closest('#tx-filter-open-btn')) {
         openMonthFilterSheet({
           onUpdate: () => {

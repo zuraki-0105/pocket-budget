@@ -394,6 +394,12 @@ export function validateBackupJson(jsonText) {
     ) {
       return { ok: false, error: `${label}のrecurringYearMonthが不正です。` };
     }
+    if (
+      t.dayOrder !== undefined &&
+      (typeof t.dayOrder !== 'number' || !Number.isFinite(t.dayOrder))
+    ) {
+      return { ok: false, error: `${label}の同日内表示順（dayOrder）が数値ではありません。` };
+    }
 
     txIdSet.add(cleanTxId);
     const cleanTx = {
@@ -416,6 +422,9 @@ export function validateBackupJson(jsonText) {
       cleanTx.fixedCost = true;
     } else if (t.fixedCost === false && t.recurringId !== undefined) {
       cleanTx.fixedCost = false;
+    }
+    if (t.dayOrder !== undefined) {
+      cleanTx.dayOrder = t.dayOrder;
     }
     if (t.deletedAt !== undefined) {
       cleanTx.deletedAt = t.deletedAt;

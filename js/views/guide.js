@@ -166,7 +166,7 @@ export function renderGuideView() {
     <article class="card guide-card" id="guide-charts">
       <h2 class="guide-card__title">カレンダー・グラフ・年度まとめ</h2>
       <ul class="info-list">
-        <li><strong>カレンダー／グラフ切替:</strong> 月別ページ上部で「カレンダー」と「グラフ（円グラフ・カテゴリ別内訳）」を切り替えられます。初期表示は「設定 → 表示設定」で変更できます。</li>
+        <li><strong>カレンダー／グラフ切替:</strong> 月別ページ上部で「カレンダー」と「グラフ（円グラフ・カテゴリ別内訳）」を切り替えられます。初期表示は「設定 → 詳細設定」で変更できます。</li>
         <li><strong>日付タップで明細表示:</strong> カレンダーの日付をタップすると下の明細一覧がその日だけに絞り込まれ、そのまま右下の <strong>＋</strong> からその日付の明細を追加できます。フラグ付きや固定費の明細がある日には小さなドットが表示されます。</li>
         <li><strong>日付長押しですぐ記録:</strong> カレンダーの日付を長押しすると、その日付が自動で入力された記録画面が直接開きます。</li>
       </ul>
@@ -272,7 +272,7 @@ export function renderGuideView() {
     <article class="card guide-card" id="guide-nav">
       <h2 class="guide-card__title">画面操作・外観テーマ・アプリ更新</h2>
       <ul class="info-list">
-        <li><strong>外観テーマ（ダークモード）:</strong> 「設定 → 表示設定 → 外観テーマ」から <strong>ライト／ダーク／端末に合わせる</strong> を切り替えられます。</li>
+        <li><strong>外観テーマ（ダークモード）:</strong> 「設定 → 詳細設定 → 外観テーマ」から <strong>ライト／ダーク／端末に合わせる</strong> を切り替えられます。</li>
         <li><strong>右スライドで前の画面へ戻る:</strong> フォルダの年度別画面や設定のサブ画面では、左上の戻るボタンだけでなく <strong>画面を右へスライド</strong> してもアプリ内で前の画面に戻れます。</li>
         <li><strong>バージョン更新通知:</strong> 新しい更新データが届くと設定タブと「バージョン履歴」に <strong>赤い通知マーク</strong> が点灯し、データを保持したまま最新版へ更新できます。</li>
         <li><strong>データ容量の確認:</strong> 設定画面の「この端末のデータ」およびバックアップ画面で現在の保存容量を確認できます。</li>

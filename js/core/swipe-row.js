@@ -99,6 +99,10 @@ function applySwipeRowVisual(parts, offset, isFullSwipe) {
     }
     return;
   }
+  if (!parts.secondaryBtn) {
+    parts.primaryBtn.style.width = reveal > 0 ? `${reveal}px` : '';
+    return;
+  }
   if (isFullSwipe) {
     parts.primaryBtn.style.width = `${reveal}px`;
     parts.secondaryBtn.style.width = '0px';
@@ -122,7 +126,7 @@ function closeSwipeRow(row, { immediate = false } = {}) {
   else row.classList.remove('is-dragging');
   row.classList.remove('is-open', 'is-full-swipe');
   setSwipeActionsInteractive(parts, false);
-  if (parts.content && parts.secondaryBtn) {
+  if (parts.content && (parts.secondaryBtn || parts.primaryBtn)) {
     applySwipeRowVisual(parts, 0, false);
   }
   if (immediate) {
@@ -188,18 +192,26 @@ export function setupSwipeRowGestures() {
       swipeRowState.suppressAnyClickUntil = performance.now() + 400;
     }
     const parts = getSwipeRowParts(row);
-    if (!parts.content || !parts.secondaryBtn) return;
+    if (!parts.content || (!parts.secondaryBtn && !parts.primaryBtn)) return;
     const hasPrimary = Boolean(parts.primaryBtn);
-    const revealWidth = hasPrimary ? SWIPE_ROW_REVEAL_W : SWIPE_ROW_ACTION_W;
+    const isQuickDelete =
+      row.getAttribute('data-swipe-mode') === 'quick-delete' &&
+      !parts.secondaryBtn &&
+      hasPrimary;
+    const revealWidth =
+      hasPrimary && parts.secondaryBtn ? SWIPE_ROW_REVEAL_W : SWIPE_ROW_ACTION_W;
     const isOpen = row.classList.contains('is-open');
     const rowWidth = row.offsetWidth || 360;
-    const fullThreshold = Math.max(185, Math.min(240, Math.round(rowWidth * 0.56)));
+    const fullThreshold = isQuickDelete
+      ? Math.max(68, Math.min(108, Math.round(rowWidth * 0.24)))
+      : Math.max(185, Math.min(240, Math.round(rowWidth * 0.56)));
     swipeRowState.active = {
       row,
       parts,
       scope: row.getAttribute('data-swipe-scope'),
       id: row.getAttribute('data-swipe-id'),
       hasPrimary,
+      isQuickDelete,
       revealWidth,
       startX: clientX,
       startY: clientY,
@@ -265,6 +277,9 @@ export function setupSwipeRowGestures() {
       if (!a.isFullSwipe && reveal >= a.fullThreshold) {
         a.isFullSwipe = true;
         a.row.classList.add('is-full-swipe');
+        if (a.isQuickDelete && typeof navigator.vibrate === 'function') {
+          try { navigator.vibrate(10); } catch { /* ignore */ }
+        }
       } else if (a.isFullSwipe && reveal < a.fullThreshold - 18) {
         a.isFullSwipe = false;
         a.row.classList.remove('is-full-swipe');
@@ -289,6 +304,15 @@ export function setupSwipeRowGestures() {
     }
 
     const reveal = -a.offset;
+    if (a.isQuickDelete) {
+      if (!cancelled && (a.isFullSwipe || (velocity < -0.35 && reveal > 32))) {
+        triggerSwipeRowDeleteAnimation(a.row, a.scope, a.id);
+      } else {
+        closeSwipeRow(a.row);
+      }
+      return;
+    }
+
     if (!cancelled && a.hasPrimary && a.isFullSwipe) {
       triggerSwipeRowDeleteAnimation(a.row, a.scope, a.id);
       return;
@@ -317,7 +341,7 @@ export function setupSwipeRowGestures() {
           closeOpenSwipeRow();
           return;
         }
-        if (e.target.closest('.swipe-row__actions')) return;
+        if (e.target.closest('.swipe-row__actions, [data-drag-handle], [data-cat-drag-handle]')) return;
         const t = e.touches[0];
         const scope = row.getAttribute('data-swipe-scope');
         const rightEdgeGuard =
@@ -378,7 +402,7 @@ export function setupSwipeRowGestures() {
         closeOpenSwipeRow();
         return;
       }
-      if (e.target.closest('.swipe-row__actions')) return;
+      if (e.target.closest('.swipe-row__actions, [data-drag-handle], [data-cat-drag-handle]')) return;
       startRowTracking(row, e.clientX, e.clientY, true);
     });
 

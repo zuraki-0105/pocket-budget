@@ -15,6 +15,7 @@ import {
   APP_VERSION,
   CAT_FAV_ONLY_KEY,
   CAT_FAV_PIN_TOP_KEY,
+  CONTINUOUS_KEEP_CATEGORY_KEY,
   CUSTOM_FOLDER_YEARS_KEY,
   HISTORY_SORT_BY_KEY,
   HISTORY_SORT_DIR_KEY,
@@ -147,6 +148,7 @@ export function resetTransientViewFilters() {
   state.monthSearchQuery = '';
   state.monthSearchScope = 'month';
   state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
+  state.monthEditMode = false;
   state.monthSortBy = 'date';
   state.monthSortDir = 'desc';
   state.annualSelectedMonth = null;
@@ -169,6 +171,7 @@ export const state = {
   route: null,
   prevRoute: null,
   themeMode: loadStringPref(THEME_MODE_KEY, ['light', 'dark', 'system'], 'light'),
+  continuousKeepCategory: loadBoolPref(CONTINUOUS_KEEP_CATEGORY_KEY, false),
   monthDefaultView: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
   monthMainTab: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
   monthSelectedDate: null,
@@ -181,6 +184,7 @@ export const state = {
   monthSearchQuery: '',
   monthSearchScope: 'month',
   monthListLimit: MONTH_ALL_SCOPE_PAGE_SIZE,
+  monthEditMode: false,
   monthSortBy: 'date',
   monthSortDir: 'desc',
   annualBarMode: 'both',

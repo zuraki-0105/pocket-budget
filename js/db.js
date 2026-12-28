@@ -28,6 +28,7 @@ export {
   putTemplate,
   putTemplatesBatch,
   putTransaction,
+  putTransactionsBatch,
   removeRecurringRule,
   removeTemplate,
   removeTransaction,

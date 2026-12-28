@@ -83,6 +83,8 @@ export function openTransactionSheet(existingTx) {
       previousCategoryId: existingTx.previousCategoryId,
       recurringId: existingTx.recurringId,
       recurringYearMonth: existingTx.recurringYearMonth,
+      dayOrder: existingTx.dayOrder,
+      originalDate: existingTx.date,
       type: initialType,
       amountRaw: String(existingTx.amount),
       calcOpen: false,
@@ -105,6 +107,7 @@ export function openTransactionSheet(existingTx) {
       targetFiscalYear,
       defaultDate,
       date: defaultDate,       // 3タブ共通の日付（定型・履歴選択でも上書きしない）
+      continuousMode: false,
       flagged: false,
       fixedCost: false,
       manualForm: createEmptyAddDraft('expense'),
@@ -209,7 +212,21 @@ function renderAddTransactionShell(sheet) {
     <div class="sheet-add-shell">
       <div class="sheet-add-top">
         <div class="sheet-header">
-          <h2 id="sheet-title" class="sheet-title">収支を追加</h2>
+          <div class="sheet-header__title-row">
+            <h2 id="sheet-title" class="sheet-title">収支を追加</h2>
+            <label class="sheet-continuous-toggle" for="tx-continuous-toggle">
+              <span class="sheet-continuous-toggle__label">連続</span>
+              <span class="ios-switch ios-switch--sm">
+                <input
+                  type="checkbox"
+                  id="tx-continuous-toggle"
+                  class="ios-switch__input"
+                  ${sheet.continuousMode ? 'checked' : ''}
+                >
+                <span class="ios-switch__track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
           <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="閉じる">
             ${renderUiIcon('close', 'sheet-close-btn__svg')}
           </button>
@@ -259,6 +276,15 @@ function renderAddTransactionShell(sheet) {
   document.getElementById('sheet-close-btn').addEventListener('click', () => {
     closeBottomSheet();
   });
+
+  const continuousToggleEl = document.getElementById('tx-continuous-toggle');
+  if (continuousToggleEl) {
+    continuousToggleEl.addEventListener('change', (e) => {
+      if (state.sheet?.mode === 'transaction' && !state.sheet.isEdit) {
+        state.sheet.continuousMode = e.target.checked;
+      }
+    });
+  }
 
   dom.sheetContent.querySelectorAll('[data-add-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -588,6 +614,73 @@ export function syncAddSheetFooter() {
   if (saveBtn) {
     saveBtn.textContent = saveLabel;
     saveBtn.disabled = !canSave;
+  }
+}
+
+/**
+ * 連続入力モードで保存後、シートを閉じずに入力内容をリセットして次の記録へ備える
+ */
+export function resetAddSheetForContinuousEntry(savedForm, { createdTemplate = false } = {}) {
+  const sheet = state.sheet;
+  if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
+
+  sheet.flagged = false;
+  sheet.fixedCost = false;
+
+  if (sheet.tab === 'manual') {
+    if (state.continuousKeepCategory && savedForm) {
+      const keepType = savedForm.type === 'income' ? 'income' : 'expense';
+      const validCat = state.categories.find(
+        (c) => c.id === savedForm.categoryId && c.type === keepType
+      );
+      const nextCats = getDisplayCategoriesForPicker(keepType);
+      sheet.manualForm = {
+        type: keepType,
+        amountRaw: '',
+        calcOpen: false,
+        categoryId: validCat
+          ? validCat.id
+          : nextCats[0]?.id || SYSTEM_CATEGORY_IDS[keepType],
+        name: '',
+        memo: '',
+        saveAsTemplate: false,
+      };
+    } else {
+      sheet.manualForm = createEmptyAddDraft('expense');
+    }
+    renderAddSheetPane('manual', { resetScroll: true });
+    if (createdTemplate && sheet.renderedPanes?.has('templates')) {
+      renderAddSheetPane('templates', { preserveScroll: true });
+    }
+    if (sheet.renderedPanes?.has('history')) {
+      renderAddSheetPane('history', { preserveScroll: true });
+    }
+    syncAddSheetFooter();
+    requestAnimationFrame(() => {
+      const amountEl = document.getElementById('tx-amount-input-manual');
+      focusWithoutScroll(amountEl);
+    });
+    return;
+  }
+
+  if (sheet.tab === 'templates') {
+    sheet.templateMode = 'list';
+    sheet.templatePick = null;
+    renderAddSheetPane('templates', { resetScroll: true });
+    if (sheet.renderedPanes?.has('history')) {
+      renderAddSheetPane('history', { preserveScroll: true });
+    }
+    syncAddSheetFooter();
+    return;
+  }
+
+  if (sheet.tab === 'history') {
+    sheet.historyPick = null;
+    renderAddSheetPane('history', { resetScroll: true });
+    if (createdTemplate && sheet.renderedPanes?.has('templates')) {
+      renderAddSheetPane('templates', { preserveScroll: true });
+    }
+    syncAddSheetFooter();
   }
 }
 
