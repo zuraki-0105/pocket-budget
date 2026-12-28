@@ -661,10 +661,10 @@ export async function restoreAllData(
   }
 
   try {
-    const existingReceipts = await requestToPromise(receiptStore.getAll());
-    for (const r of existingReceipts) {
-      if (!referencedReceiptIds.has(r.id)) {
-        receiptStore.delete(r.id);
+    const existingReceiptKeys = await requestToPromise(receiptStore.getAllKeys());
+    for (const key of existingReceiptKeys) {
+      if (!referencedReceiptIds.has(key)) {
+        receiptStore.delete(key);
       }
     }
 

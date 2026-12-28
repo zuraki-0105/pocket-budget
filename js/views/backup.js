@@ -82,10 +82,10 @@ export function renderBackupView() {
   const pendingRemote = state.githubPendingRemoteUpdate;
   const showGhForm = !ghConfig || state.githubEditingConfig;
 
-  let ghStatusBadgeHtml = '<span class="badge-pill badge-pill--muted">未設定</span>';
+  let ghStatusBadgeHtml = '<span class="badge-pill badge-pill--muted" id="gh-sync-status-badge">未設定</span>';
   if (ghConfig) {
     if (state.githubSyncBusy) {
-      ghStatusBadgeHtml = '<span class="badge-pill">同期中...</span>';
+      ghStatusBadgeHtml = `<span class="badge-pill tabular-nums" id="gh-sync-status-badge">${escapeHtml(state.githubSyncProgress || '同期中...')}</span>`;
     } else if (pendingRemote) {
       ghStatusBadgeHtml = '<span class="badge-pill badge-pill--warn">更新あり</span>';
     } else if (ghState.lastError) {
@@ -321,7 +321,7 @@ export function renderBackupView() {
         <div class="settings-btn-stack">
           <button type="button" class="btn btn--primary btn--full" id="gh-backup-now-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
             ${renderUiIcon('cloudUpload', 'btn__svg')}
-            <span>${state.githubSyncBusy ? '同期中...' : '今すぐ GitHub にバックアップ'}</span>
+            <span id="gh-backup-now-label" class="tabular-nums">${escapeHtml(state.githubSyncBusy ? state.githubSyncProgress || '同期中...' : '今すぐ GitHub にバックアップ')}</span>
           </button>
           <button type="button" class="btn btn--secondary btn--full" id="gh-restore-now-btn" ${state.githubSyncBusy ? 'disabled' : ''}>
             ${renderUiIcon('cloudDownload', 'btn__svg')}

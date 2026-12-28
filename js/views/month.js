@@ -610,6 +610,12 @@ export function renderMonthView(route) {
       if (state.monthFilterFixedCost && !isTransactionFixedCost(tx)) {
         return false;
       }
+      if (
+        state.monthFilterHasReceipt &&
+        (!Array.isArray(tx.receiptIds) || tx.receiptIds.length === 0)
+      ) {
+        return false;
+      }
       if (selectedCatIdSet && !selectedCatIdSet.has(tx.categoryId)) {
         return false;
       }
@@ -668,6 +674,7 @@ export function renderMonthView(route) {
       state.monthFilterTypes.length > 0 ||
       state.monthFilterFlagged ||
       state.monthFilterFixedCost ||
+      state.monthFilterHasReceipt ||
       state.monthFilterCategoryIds.length > 0 ||
       searchTerms.length > 0 ||
       isAllScope;
@@ -862,6 +869,15 @@ export function renderMonthView(route) {
         <button type="button" class="tx-active-chip tx-active-chip--fixed" data-remove-filter="attr:fixedCost" aria-label="固定費の絞り込みを解除">
           ${renderUiIcon('repeat', 'tx-active-chip__icon')}
           <span>固定費</span>
+          ${renderUiIcon('close', 'tx-active-chip__close')}
+        </button>
+      `);
+    }
+    if (state.monthFilterHasReceipt) {
+      activeChips.push(`
+        <button type="button" class="tx-active-chip tx-active-chip--photo" data-remove-filter="attr:hasReceipt" aria-label="写真ありの絞り込みを解除">
+          ${renderUiIcon('image', 'tx-active-chip__icon')}
+          <span>写真あり</span>
           ${renderUiIcon('close', 'tx-active-chip__close')}
         </button>
       `);
@@ -1173,6 +1189,7 @@ export function renderMonthView(route) {
     state.monthFilterTypes = [];
     state.monthFilterFlagged = false;
     state.monthFilterFixedCost = false;
+    state.monthFilterHasReceipt = false;
     state.monthFilterCategoryIds = [];
     state.monthSearchQuery = '';
     state.monthSearchScope = 'month';
@@ -1584,6 +1601,8 @@ export function renderMonthView(route) {
             state.monthFilterFlagged = false;
           } else if (kind === 'attr' && val === 'fixedCost') {
             state.monthFilterFixedCost = false;
+          } else if (kind === 'attr' && val === 'hasReceipt') {
+            state.monthFilterHasReceipt = false;
           } else if (kind === 'cat') {
             state.monthFilterCategoryIds = state.monthFilterCategoryIds.filter(
               (id) => id !== val

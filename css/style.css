@@ -7314,6 +7314,11 @@ html[data-theme="dark"] .tx-edit-mode-btn.is-active {
   justify-self: end;
 }
 
+.receipt-crop__nav-btn--end {
+  justify-self: end;
+  color: #FDA4AF;
+}
+
 .receipt-crop__nav-btn--primary:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -7328,14 +7333,44 @@ html[data-theme="dark"] .tx-edit-mode-btn.is-active {
   height: 1px;
 }
 
+.receipt-crop__hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 7px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  flex-shrink: 0;
+}
+
 .receipt-crop__hint {
   margin: 0;
-  padding: 8px 16px;
   text-align: center;
   font-size: 0.78125rem;
   color: #CBD5E1;
-  background: rgba(255, 255, 255, 0.04);
+}
+
+.receipt-crop__hint.is-warn {
+  color: #FF6B6B;
+  font-weight: 600;
+}
+
+.receipt-crop__stop-link {
+  border: 1px solid rgba(253, 164, 175, 0.35);
+  background: rgba(244, 63, 94, 0.14);
+  color: #FDA4AF;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
   flex-shrink: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.receipt-crop__stop-link:active {
+  transform: scale(0.95);
 }
 
 .receipt-crop__stage {
@@ -7474,10 +7509,42 @@ html[data-theme="dark"] .tx-edit-mode-btn.is-active {
   flex-shrink: 0;
 }
 
+.receipt-crop__preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .receipt-crop__filter-bar {
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+}
+
+.receipt-crop__preview-rotate-btn {
+  width: 44px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #F8FAFC;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.receipt-crop__preview-rotate-btn:active {
+  transform: scale(0.94);
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.receipt-crop__preview-rotate-icon {
+  width: 19px;
+  height: 19px;
 }
 
 .receipt-crop__filter-btn {
@@ -7710,4 +7777,95 @@ html[data-theme="dark"] .tx-photo-btn:active {
 
 html[data-theme="dark"] .tx-list-slot.is-edit-mode .tx-row-with-photo {
   background: transparent;
+}
+
+/* サムネイル順変更バー */
+.receipt-thumb-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.receipt-thumb__order {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 72px;
+}
+
+.receipt-thumb__move-btn {
+  flex: 1 1 0;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 110ms ease, transform 90ms ease;
+}
+
+.receipt-thumb__move-btn:active:not(:disabled) {
+  transform: scale(0.92);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.receipt-thumb__move-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.receipt-thumb__move-svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 絞り込みポップアップ・適用チップ：写真あり */
+.filter-option-btn--photo {
+  grid-column: 1 / -1;
+}
+
+.filter-option-btn__icon--photo {
+  color: var(--accent);
+}
+
+.filter-option-btn--photo.is-selected {
+  border-color: rgba(0, 122, 255, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.filter-option-btn--photo.is-selected .filter-option-btn__check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.tx-active-chip--photo {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgba(0, 122, 255, 0.28);
+}
+
+html[data-theme="dark"] .receipt-thumb__move-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="dark"] .tx-active-chip--photo,
+html[data-theme="dark"] .filter-option-btn__icon--photo,
+html[data-theme="dark"] .filter-option-btn--photo.is-selected {
+  color: #3898FF;
+}
+
+html[data-theme="dark"] .filter-option-btn--photo.is-selected .filter-option-btn__check {
+  background: #0A84FF;
+  border-color: #0A84FF;
 }

@@ -180,6 +180,24 @@ function refreshGithubUiIfVisible() {
   }
 }
 
+function setGithubSyncProgress(text) {
+  state.githubSyncProgress = text || '';
+  const badgeEl = document.getElementById('gh-sync-status-badge');
+  if (badgeEl && state.githubSyncBusy) {
+    badgeEl.textContent = state.githubSyncProgress || '同期中...';
+  }
+  const btnLabelEl = document.getElementById('gh-backup-now-label');
+  if (btnLabelEl && state.githubSyncBusy) {
+    btnLabelEl.textContent = state.githubSyncProgress || '同期中...';
+  }
+  const settingsSubEl = document.getElementById('settings-backup-sub');
+  if (settingsSubEl && state.githubSyncBusy) {
+    settingsSubEl.textContent = state.githubSyncProgress
+      ? `GitHub 同期中（${state.githubSyncProgress}）`
+      : 'GitHub へバックアップ中';
+  }
+}
+
 export function setupGithubSyncLifecycle() {
   setOnDataMutated(() => {
     scheduleGithubAutoBackup();
@@ -397,6 +415,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
   githubSyncRuntime.inFlight = true;
   githubSyncRuntime.pendingRerun = false;
   state.githubSyncBusy = true;
+  state.githubSyncProgress = '同期を準備中...';
   refreshGithubUiIfVisible();
 
   let shouldForceOverwrite = Boolean(forceOverwrite);
@@ -448,14 +467,18 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
 
       // 2. リモート receipts/ を確認し、未送信のレシート画像のみ直列で差分アップロード
       const remoteListing = await listGithubReceiptFiles(config);
+      const pendingUploadReceipts = activeLocalReceipts.filter(
+        (rec) => !remoteListing.byId.has(rec.id)
+      );
       let uploadedReceiptCount = 0;
-      for (const rec of activeLocalReceipts) {
-        if (remoteListing.byId.has(rec.id)) continue;
-        await uploadReceiptFileToGithub(config, rec);
+      for (let i = 0; i < pendingUploadReceipts.length; i += 1) {
+        setGithubSyncProgress(`写真 ${i + 1}/${pendingUploadReceipts.length} 送信中...`);
+        await uploadReceiptFileToGithub(config, pendingUploadReceipts[i]);
         uploadedReceiptCount += 1;
       }
 
       // 3. 軽量な backup.json（tx.receiptIds ＋ メタ情報のみ）をアップロード
+      setGithubSyncProgress('データを保存中...');
       const metaById = new Map();
       for (const rec of activeLocalReceipts) {
         const { blob: _b, ...meta } = rec;
@@ -551,6 +574,7 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
   } finally {
     githubSyncRuntime.inFlight = false;
     state.githubSyncBusy = false;
+    state.githubSyncProgress = '';
     const shouldRerun =
       githubSyncRuntime.pendingRerun &&
       !conflictToHandle &&
@@ -605,6 +629,7 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
   cancelGithubAutoSyncTimer();
   githubSyncRuntime.inFlight = true;
   state.githubSyncBusy = true;
+  state.githubSyncProgress = 'データを確認中...';
   refreshGithubUiIfVisible();
 
   let restoredSuccessfully = false;
@@ -693,6 +718,8 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
           const fetchedRecords = [];
           const concurrency = 3;
           let cursor = 0;
+          let completed = 0;
+          setGithubSyncProgress(`写真 0/${idsToFetch.length} 取得中...`);
           const worker = async () => {
             while (cursor < idsToFetch.length) {
               const id = idsToFetch[cursor];
@@ -724,6 +751,9 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
               } catch (dlErr) {
                 console.warn('[GitHubRestoreReceipt]', id, dlErr);
                 missingReceiptsCount += 1;
+              } finally {
+                completed += 1;
+                setGithubSyncProgress(`写真 ${completed}/${idsToFetch.length} 取得中...`);
               }
             }
           };
@@ -780,6 +810,7 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
   } finally {
     githubSyncRuntime.inFlight = false;
     state.githubSyncBusy = false;
+    state.githubSyncProgress = '';
     refreshGithubUiIfVisible();
   }
 

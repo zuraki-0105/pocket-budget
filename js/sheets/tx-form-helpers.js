@@ -652,12 +652,43 @@ function ensureDraftReceiptFields(draft) {
   if (!Array.isArray(draft.receiptIds)) draft.receiptIds = [];
   if (!Array.isArray(draft.pendingReceipts)) draft.pendingReceipts = [];
   if (!Array.isArray(draft.removedReceiptIds)) draft.removedReceiptIds = [];
+  if (!Array.isArray(draft.receiptOrder)) draft.receiptOrder = [];
   if (!(draft.loadedReceiptMap instanceof Map)) draft.loadedReceiptMap = new Map();
 }
 
 function getActiveExistingReceiptIds(draft) {
   const removed = new Set(draft.removedReceiptIds || []);
   return (draft.receiptIds || []).filter((id) => !removed.has(id));
+}
+
+function syncDraftReceiptOrder(draft) {
+  ensureDraftReceiptFields(draft);
+  const existingKeys = getActiveExistingReceiptIds(draft).map((id) => `existing:${id}`);
+  const pendingKeys = draft.pendingReceipts.map((p) => `pending:${p.tempId}`);
+  const activeSet = new Set([...existingKeys, ...pendingKeys]);
+
+  const ordered = [];
+  const seen = new Set();
+  for (const key of draft.receiptOrder) {
+    if (activeSet.has(key) && !seen.has(key)) {
+      seen.add(key);
+      ordered.push(key);
+    }
+  }
+  for (const key of existingKeys) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      ordered.push(key);
+    }
+  }
+  for (const key of pendingKeys) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      ordered.push(key);
+    }
+  }
+  draft.receiptOrder = ordered;
+  return ordered;
 }
 
 function getDraftReceiptCount(draft) {
@@ -934,8 +965,8 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
 
   const renderReceiptThumbs = () => {
     if (!thumbsEl.isConnected) return;
-    const existingIds = getActiveExistingReceiptIds(draft);
-    const total = existingIds.length + draft.pendingReceipts.length;
+    const orderedKeys = syncDraftReceiptOrder(draft);
+    const total = orderedKeys.length;
     const atLimit = total >= MAX_RECEIPTS_PER_TX;
 
     if (countEl) countEl.textContent = `${total}/${MAX_RECEIPTS_PER_TX}`;
@@ -949,83 +980,115 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
     }
 
     thumbsEl.hidden = false;
+    const pendingById = new Map(draft.pendingReceipts.map((p) => [p.tempId, p]));
+    const showReorder = total >= 2;
     const cardsHtml = [];
 
-    for (const id of existingIds) {
-      const loaded = draft.loadedReceiptMap.get(id);
-      if (loaded && loaded.url) {
-        cardsHtml.push(`
+    for (let idx = 0; idx < orderedKeys.length; idx += 1) {
+      const token = orderedKeys[idx];
+      const sep = token.indexOf(':');
+      const kind = token.slice(0, sep);
+      const itemId = token.slice(sep + 1);
+      const reorderBarHtml = showReorder
+        ? `
+          <div class="receipt-thumb__order">
+            <button
+              type="button"
+              class="receipt-thumb__move-btn"
+              data-receipt-move="${escapeHtml(token)}:-1"
+              aria-label="写真を左へ移動"
+              ${idx === 0 ? 'disabled' : ''}
+            >${renderUiIcon('chevronLeft', 'receipt-thumb__move-svg')}</button>
+            <button
+              type="button"
+              class="receipt-thumb__move-btn"
+              data-receipt-move="${escapeHtml(token)}:1"
+              aria-label="写真を右へ移動"
+              ${idx === total - 1 ? 'disabled' : ''}
+            >${renderUiIcon('chevronRight', 'receipt-thumb__move-svg')}</button>
+          </div>
+        `
+        : '';
+
+      if (kind === 'existing') {
+        const loaded = draft.loadedReceiptMap.get(itemId);
+        let boxHtml = '';
+        if (loaded && loaded.url) {
+          boxHtml = `
+            <div class="receipt-thumb">
+              <button
+                type="button"
+                class="receipt-thumb__open"
+                data-receipt-open="existing:${escapeHtml(itemId)}"
+                aria-label="写真を拡大表示"
+              >
+                <img src="${escapeHtml(loaded.url)}" alt="写真" class="receipt-thumb__img" loading="lazy">
+              </button>
+              <button
+                type="button"
+                class="receipt-thumb__remove"
+                data-receipt-remove="existing:${escapeHtml(itemId)}"
+                aria-label="この写真を削除"
+              >${renderUiIcon('close', 'receipt-thumb__remove-svg')}</button>
+            </div>
+          `;
+        } else if (loaded && loaded.missing) {
+          boxHtml = `
+            <div class="receipt-thumb receipt-thumb--placeholder">
+              <button
+                type="button"
+                class="receipt-thumb__retry"
+                data-receipt-retry="${escapeHtml(itemId)}"
+                aria-label="写真を再取得"
+              >
+                ${renderUiIcon('refresh', 'receipt-thumb__placeholder-svg')}
+                <span>未取得</span>
+              </button>
+              <button
+                type="button"
+                class="receipt-thumb__remove"
+                data-receipt-remove="existing:${escapeHtml(itemId)}"
+                aria-label="この写真を削除"
+              >${renderUiIcon('close', 'receipt-thumb__remove-svg')}</button>
+            </div>
+          `;
+        } else {
+          boxHtml = `
+            <div class="receipt-thumb receipt-thumb--loading">
+              <span class="receipt-thumb__spinner" aria-hidden="true"></span>
+              <button
+                type="button"
+                class="receipt-thumb__remove"
+                data-receipt-remove="existing:${escapeHtml(itemId)}"
+                aria-label="この写真を削除"
+              >${renderUiIcon('close', 'receipt-thumb__remove-svg')}</button>
+            </div>
+          `;
+        }
+        cardsHtml.push(`<div class="receipt-thumb-slot">${boxHtml}${reorderBarHtml}</div>`);
+      } else {
+        const item = pendingById.get(itemId);
+        if (!item) continue;
+        const boxHtml = `
           <div class="receipt-thumb">
             <button
               type="button"
               class="receipt-thumb__open"
-              data-receipt-open="existing:${escapeHtml(id)}"
-              aria-label="レシート写真を拡大表示"
+              data-receipt-open="pending:${escapeHtml(item.tempId)}"
+              aria-label="追加した写真を拡大表示"
             >
-              <img src="${escapeHtml(loaded.url)}" alt="レシート写真" class="receipt-thumb__img" loading="lazy">
+              <img src="${escapeHtml(item.url)}" alt="追加した写真" class="receipt-thumb__img">
             </button>
             <button
               type="button"
               class="receipt-thumb__remove"
-              data-receipt-remove="existing:${escapeHtml(id)}"
+              data-receipt-remove="pending:${escapeHtml(item.tempId)}"
               aria-label="この写真を削除"
             >${renderUiIcon('close', 'receipt-thumb__remove-svg')}</button>
           </div>
-        `);
-      } else if (loaded && loaded.missing) {
-        cardsHtml.push(`
-          <div class="receipt-thumb receipt-thumb--placeholder">
-            <button
-              type="button"
-              class="receipt-thumb__retry"
-              data-receipt-retry="${escapeHtml(id)}"
-              aria-label="レシート写真を再取得"
-            >
-              ${renderUiIcon('refresh', 'receipt-thumb__placeholder-svg')}
-              <span>未取得</span>
-            </button>
-            <button
-              type="button"
-              class="receipt-thumb__remove"
-              data-receipt-remove="existing:${escapeHtml(id)}"
-              aria-label="この写真を削除"
-            >${renderUiIcon('close', 'receipt-thumb__remove-svg')}</button>
-          </div>
-        `);
-      } else {
-        cardsHtml.push(`
-          <div class="receipt-thumb receipt-thumb--loading">
-            <span class="receipt-thumb__spinner" aria-hidden="true"></span>
-            <button
-              type="button"
-              class="receipt-thumb__remove"
-              data-receipt-remove="existing:${escapeHtml(id)}"
-              aria-label="この写真を削除"
-            >${renderUiIcon('close', 'receipt-thumb__remove-svg')}</button>
-          </div>
-        `);
+        `;
+        cardsHtml.push(`<div class="receipt-thumb-slot">${boxHtml}${reorderBarHtml}</div>`);
       }
-    }
-
-    for (const item of draft.pendingReceipts) {
-      cardsHtml.push(`
-        <div class="receipt-thumb">
-          <button
-            type="button"
-            class="receipt-thumb__open"
-            data-receipt-open="pending:${escapeHtml(item.tempId)}"
-            aria-label="追加したレシート写真を拡大表示"
-          >
-            <img src="${escapeHtml(item.url)}" alt="追加したレシート写真" class="receipt-thumb__img">
-          </button>
-          <button
-            type="button"
-            class="receipt-thumb__remove"
-            data-receipt-remove="pending:${escapeHtml(item.tempId)}"
-            aria-label="この写真を削除"
-          >${renderUiIcon('close', 'receipt-thumb__remove-svg')}</button>
-        </div>
-      `);
     }
 
     thumbsEl.innerHTML = cardsHtml.join('');
@@ -1126,9 +1189,13 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
           batchIndex: i + 1,
           batchTotal: total,
         });
-        if (!result || !result.blob) {
-          // キャンセル時は残りの連続取り込みを終了（それまでに確定した写真は保持）
+        if (!result || result.action === 'stop') {
+          // キャンセル・終了時は残りの連続取り込みを終了（それまでに確定した写真は保持）
           break;
+        }
+        if (result.action === 'skip' || !result.blob) {
+          // この1枚だけスキップして次の写真へ進む
+          continue;
         }
         if (!thumbsEl.isConnected) break;
 
@@ -1175,6 +1242,25 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
   });
 
   thumbsEl.addEventListener('click', (e) => {
+    const moveBtn = e.target.closest('[data-receipt-move]');
+    if (moveBtn) {
+      const spec = moveBtn.getAttribute('data-receipt-move') || '';
+      const lastColon = spec.lastIndexOf(':');
+      if (lastColon > 0) {
+        const token = spec.slice(0, lastColon);
+        const delta = Number(spec.slice(lastColon + 1)) || 0;
+        const order = syncDraftReceiptOrder(draft);
+        const curIdx = order.indexOf(token);
+        const nextIdx = curIdx + delta;
+        if (curIdx >= 0 && nextIdx >= 0 && nextIdx < order.length) {
+          [order[curIdx], order[nextIdx]] = [order[nextIdx], order[curIdx]];
+          draft.receiptOrder = order;
+          renderReceiptThumbs();
+        }
+      }
+      return;
+    }
+
     const removeBtn = e.target.closest('[data-receipt-remove]');
     if (removeBtn) {
       const [kind, itemId] = removeBtn.getAttribute('data-receipt-remove').split(':');
@@ -1193,26 +1279,35 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
     if (!openBtn) return;
     const [targetKind, targetId] = openBtn.getAttribute('data-receipt-open').split(':');
 
+    const orderedKeys = syncDraftReceiptOrder(draft);
+    const pendingById = new Map(draft.pendingReceipts.map((p) => [p.tempId, p]));
     const viewerItems = [];
-    for (const id of getActiveExistingReceiptIds(draft)) {
-      const loaded = draft.loadedReceiptMap.get(id);
-      if (loaded && loaded.url) {
-        viewerItems.push({ ...loaded, _kind: 'existing', _key: id });
+    for (const token of orderedKeys) {
+      const sep = token.indexOf(':');
+      const kind = token.slice(0, sep);
+      const itemId = token.slice(sep + 1);
+      if (kind === 'existing') {
+        const loaded = draft.loadedReceiptMap.get(itemId);
+        if (loaded && loaded.url) {
+          viewerItems.push({ ...loaded, _kind: 'existing', _key: itemId });
+        }
+      } else {
+        const p = pendingById.get(itemId);
+        if (p) {
+          viewerItems.push({
+            id: p.tempId,
+            url: p.url,
+            blob: p.blob,
+            mimeType: p.mimeType,
+            ext: p.ext,
+            width: p.width,
+            height: p.height,
+            size: p.size,
+            _kind: 'pending',
+            _key: p.tempId,
+          });
+        }
       }
-    }
-    for (const p of draft.pendingReceipts) {
-      viewerItems.push({
-        id: p.tempId,
-        url: p.url,
-        blob: p.blob,
-        mimeType: p.mimeType,
-        ext: p.ext,
-        width: p.width,
-        height: p.height,
-        size: p.size,
-        _kind: 'pending',
-        _key: p.tempId,
-      });
     }
 
     const initialIdx = viewerItems.findIndex(

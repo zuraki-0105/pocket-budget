@@ -20,10 +20,10 @@ export const DEFAULT_RECEIPT_CORNERS = [
 ];
 
 export const FULL_RECEIPT_CORNERS = [
-  { x: 0.01, y: 0.01 },
-  { x: 0.99, y: 0.01 },
-  { x: 0.99, y: 0.99 },
-  { x: 0.01, y: 0.99 },
+  { x: 0, y: 0 },
+  { x: 1, y: 0 },
+  { x: 1, y: 1 },
+  { x: 0, y: 1 },
 ];
 
 export function cloneCorners(corners) {
@@ -227,6 +227,11 @@ function separableMorph1D(src, w, h, radius, isMax) {
 function grayCloseFloat(src, w, h, radius = 4) {
   const dilated = separableMorph1D(src, w, h, radius, true);
   return separableMorph1D(dilated, w, h, radius, false);
+}
+
+function grayOpenFloat(src, w, h, radius = 4) {
+  const eroded = separableMorph1D(src, w, h, radius, false);
+  return separableMorph1D(eroded, w, h, radius, true);
 }
 
 function blurFloat3x3(src, w, h) {
@@ -1094,6 +1099,8 @@ export function detectReceiptCorners(sourceCanvas) {
   const ctx = tmp.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(sourceCanvas, 0, 0, w, h);
   const imgData = ctx.getImageData(0, 0, w, h).data;
+  tmp.width = 0;
+  tmp.height = 0;
 
   const rRaw = new Float32Array(len);
   const gRaw = new Float32Array(len);
@@ -1204,7 +1211,54 @@ export function detectReceiptCorners(sourceCanvas) {
   const colorDist = blurFloat3x3(colorDistRaw, w, h);
   const chromaDiff = blurFloat3x3(chromaDiffRaw, w, h);
 
-  // 3. マルチチャンネル勾配（RGB文字消し各ch + 符号付き輝度上昇の最大勾配）
+  // 2b. 中央が背景より暗い場合（濃い色の切符・黒系カード上の白文字）向けオープニング＋暗さ差分マップ
+  const rawGray = new Float32Array(len);
+  let centerRawSum = 0;
+  let centerBgSum = 0;
+  let centerCnt = 0;
+  const cy0 = Math.floor(h * 0.25);
+  const cy1 = Math.ceil(h * 0.75);
+  const cx0 = Math.floor(w * 0.25);
+  const cx1 = Math.ceil(w * 0.75);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * w;
+    for (let x = 0; x < w; x += 1) {
+      const idx = row + x;
+      const gVal = 0.299 * rRaw[idx] + 0.587 * gRaw[idx] + 0.114 * bRaw[idx];
+      rawGray[idx] = gVal;
+      if (y >= cy0 && y < cy1 && x >= cx0 && x < cx1) {
+        centerRawSum += gVal;
+        centerBgSum += bgGray[idx];
+        centerCnt += 1;
+      }
+    }
+  }
+  const isDarkSubject =
+    centerCnt > 0 && centerRawSum / centerCnt < centerBgSum / centerCnt - 10;
+
+  let darkDiff = null;
+  let darkMax = 0;
+  let gradDd = null;
+  if (isDarkSubject) {
+    const grayOpened = blurFloat3x3(grayOpenFloat(rawGray, w, h, 4), w, h);
+    const darkDiffRaw = new Float32Array(len);
+    for (let i = 0; i < len; i += 1) {
+      const dd = bgGray[i] - grayOpened[i];
+      darkDiffRaw[i] = dd > 0 ? dd : 0;
+    }
+    darkDiff = blurFloat3x3(darkDiffRaw, w, h);
+    const darkScaled = new Float32Array(len);
+    for (let i = 0; i < len; i += 1) {
+      const v = darkDiff[i];
+      if (v > darkMax) darkMax = v;
+      darkScaled[i] = v * 1.4;
+    }
+    if (darkMax > 12) {
+      gradDd = computeSobelGrad(darkScaled, w, h);
+    }
+  }
+
+  // 3. マルチチャンネル勾配（RGB文字消し各ch + 符号付き輝度上昇 + 暗被写体時は暗さ差分の最大勾配）
   const brightScaled = new Float32Array(len);
   let brightMax = 0;
   for (let i = 0; i < len; i += 1) {
@@ -1240,6 +1294,11 @@ export function detectReceiptCorners(sourceCanvas) {
       bestX = gradBd.gx[i];
       bestY = gradBd.gy[i];
     }
+    if (gradDd && gradDd.mag[i] > bestM) {
+      bestM = gradDd.mag[i];
+      bestX = gradDd.gx[i];
+      bestY = gradDd.gy[i];
+    }
     mag[i] = bestM;
     gx[i] = bestX;
     gy[i] = bestY;
@@ -1251,10 +1310,13 @@ export function detectReceiptCorners(sourceCanvas) {
     for (let i = 0; i < list.length; i += 1) candidates.push(list[i]);
   };
 
-  // 検出器A: 勾配方向付き Hough 直線検出（全体マルチch ＋ 影除去輝度上昇専用）
+  // 検出器A: 勾配方向付き Hough 直線検出（全体マルチch ＋ 影除去輝度上昇 ＋ 暗被写体専用）
   pushAll(buildHoughCandidates(gx, gy, mag, w, h));
   if (brightMax > 12) {
     pushAll(buildHoughCandidates(gradBd.gx, gradBd.gy, gradBd.mag, w, h));
+  }
+  if (gradDd) {
+    pushAll(buildHoughCandidates(gradDd.gx, gradDd.gy, gradDd.mag, w, h));
   }
 
   // 検出器B1: 影除去・符号付き輝度上昇マップ（白机・影付き白レシート向け）
@@ -1275,6 +1337,17 @@ export function detectReceiptCorners(sourceCanvas) {
     for (const factor of [0.7, 1.0, 1.25]) {
       const t = Math.max(15, Math.min(240, Math.round(bdT * factor)));
       for (let i = 0; i < len; i += 1) mask[i] = bdU8[i] >= t ? 1 : 0;
+      pushAll(extractComponentQuads(mask, w, h, 2));
+    }
+  }
+
+  // 検出器B1b: 暗い被写体（濃い切符・黒カード上の白文字）向け暗さ差分マップ
+  if (darkDiff && darkMax > 10) {
+    const ddU8 = normalizeToU8(darkDiff, darkMax);
+    const ddT = computeOtsuThreshold(ddU8);
+    for (const factor of [0.75, 1.0, 1.25]) {
+      const t = Math.max(15, Math.min(240, Math.round(ddT * factor)));
+      for (let i = 0; i < len; i += 1) mask[i] = ddU8[i] >= t ? 1 : 0;
       pushAll(extractComponentQuads(mask, w, h, 2));
     }
   }
@@ -1445,19 +1518,111 @@ function solveHomographyRectToQuad(outW, outH, dstPts) {
   return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
 }
 
-function applyDocumentFilter(data, filterMode) {
-  if (filterMode === 'original') return;
+/**
+ * 縮小グリッド上で「文字を除いた局所的な紙の明るさ（照明マップ）」を推定する
+ */
+function buildLocalIlluminationMap(data, w, h) {
+  const scale = Math.min(1, 72 / Math.max(w, h));
+  const sw = Math.max(12, Math.round(w * scale));
+  const sh = Math.max(12, Math.round(h * scale));
+  const grid = new Float32Array(sw * sh);
 
-  const pixelCount = data.length / 4;
-  const hist = new Uint32Array(256);
-  for (let i = 0; i < data.length; i += 4) {
-    const luma = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
-    hist[luma] += 1;
+  // 各縮小セル内で明るい方の値（文字ではなく紙地の明るさ）をサンプリング
+  for (let sy = 0; sy < sh; sy += 1) {
+    const y0 = Math.floor((sy * h) / sh);
+    const y1 = Math.max(y0 + 1, Math.floor(((sy + 1) * h) / sh));
+    const stepY = Math.max(1, (y1 - y0) >> 2);
+    for (let sx = 0; sx < sw; sx += 1) {
+      const x0 = Math.floor((sx * w) / sw);
+      const x1 = Math.max(x0 + 1, Math.floor(((sx + 1) * w) / sw));
+      const stepX = Math.max(1, (x1 - x0) >> 2);
+
+      let max1 = 0;
+      let max2 = 0;
+      for (let y = y0; y < y1; y += stepY) {
+        const row = y * w;
+        for (let x = x0; x < x1; x += stepX) {
+          const idx = (row + x) << 2;
+          const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+          if (luma >= max1) {
+            max2 = max1;
+            max1 = luma;
+          } else if (luma > max2) {
+            max2 = luma;
+          }
+        }
+      }
+      grid[sy * sw + sx] = max2 > 0 ? (max1 + max2) * 0.5 : max1;
+    }
   }
 
-  // 上位/下位パーセンタイルで自動レベル補正（暗い影を軽減し文字をくっきり）
-  const lowTarget = Math.floor(pixelCount * (filterMode === 'bw' ? 0.04 : 0.015));
-  const highTarget = Math.floor(pixelCount * (filterMode === 'bw' ? 0.88 : 0.95));
+  // 大きな文字ブロックや暗いロゴが紙地推定に影響しないよう膨張→強めの平滑化
+  const dilated = separableMorph1D(grid, sw, sh, 3, true);
+  let smooth = blurFloat3x3(dilated, sw, sh);
+  smooth = blurFloat3x3(smooth, sw, sh);
+  smooth = blurFloat3x3(smooth, sw, sh);
+  return { map: smooth, sw, sh };
+}
+
+function applyDocumentFilter(data, w, h, filterMode) {
+  if (filterMode === 'original') return;
+
+  // 1. 照明フラット化（Division Normalization：スマホの影や斜め照明ムラを除去）
+  const { map: bgMap, sw, sh } = buildLocalIlluminationMap(data, w, h);
+  const blend = filterMode === 'bw' ? 1.0 : 0.85;
+  const maxGain = filterMode === 'bw' ? 2.5 : 2.25;
+  const sxScale = (sw - 1) / Math.max(1, w - 1);
+  const syScale = (sh - 1) / Math.max(1, h - 1);
+  const hist = new Uint32Array(256);
+
+  let idx = 0;
+  for (let y = 0; y < h; y += 1) {
+    const gy = y * syScale;
+    const gy0 = gy | 0;
+    const gy1 = gy0 + 1 < sh ? gy0 + 1 : sh - 1;
+    const fy = gy - gy0;
+    const ify = 1 - fy;
+    const row0 = gy0 * sw;
+    const row1 = gy1 * sw;
+
+    for (let x = 0; x < w; x += 1) {
+      const gx = x * sxScale;
+      const gx0 = gx | 0;
+      const gx1 = gx0 + 1 < sw ? gx0 + 1 : sw - 1;
+      const fx = gx - gx0;
+      const ifx = 1 - fx;
+
+      const bgLuma =
+        bgMap[row0 + gx0] * (ifx * ify) +
+        bgMap[row0 + gx1] * (fx * ify) +
+        bgMap[row1 + gx0] * (ifx * fy) +
+        bgMap[row1 + gx1] * (fx * fy);
+
+      const rawGain = 248 / Math.max(48, bgLuma);
+      const clampedGain = rawGain < 0.85 ? 0.85 : rawGain > maxGain ? maxGain : rawGain;
+      const effGain = 1 + (clampedGain - 1) * blend;
+
+      let r = Math.round(data[idx] * effGain);
+      let g = Math.round(data[idx + 1] * effGain);
+      let b = Math.round(data[idx + 2] * effGain);
+      if (r > 255) r = 255;
+      if (g > 255) g = 255;
+      if (b > 255) b = 255;
+
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+
+      const luma = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      hist[luma] += 1;
+      idx += 4;
+    }
+  }
+
+  // 2. フラット化後の仕上げレベル補正（黒文字を引き締め、紙地を白く整える）
+  const pixelCount = w * h;
+  const lowTarget = Math.floor(pixelCount * (filterMode === 'bw' ? 0.035 : 0.015));
+  const highTarget = Math.floor(pixelCount * (filterMode === 'bw' ? 0.84 : 0.92));
   let acc = 0;
   let lowVal = 0;
   let highVal = 255;
@@ -1476,7 +1641,7 @@ function applyDocumentFilter(data, filterMode) {
       break;
     }
   }
-  const span = Math.max(32, highVal - lowVal);
+  const span = Math.max(36, highVal - lowVal);
   const scale = 255 / span;
 
   if (filterMode === 'bw') {
@@ -1484,10 +1649,11 @@ function applyDocumentFilter(data, filterMode) {
       const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       let norm = ((luma - lowVal) * scale) / 255;
       norm = Math.max(0, Math.min(1, norm));
-      // 紙地を白に寄せつつ印字文字を濃く残すガンマカーブ
-      const boosted = norm > 0.72
-        ? 0.72 + (norm - 0.72) * 1.15
-        : Math.pow(norm, 1.25);
+      // 紙地を白く飛ばしつつ印字文字を濃く残すS字トーンカーブ
+      const boosted =
+        norm >= 0.78
+          ? 0.78 + ((norm - 0.78) / 0.22) * 0.22
+          : Math.pow(norm / 0.78, 1.35) * 0.78;
       const out = Math.max(0, Math.min(255, Math.round(boosted * 255)));
       data[i] = out;
       data[i + 1] = out;
@@ -1496,18 +1662,20 @@ function applyDocumentFilter(data, filterMode) {
     return;
   }
 
-  // 'enhanced'（カラーを保ちつつ黒文字の濃さを維持して紙地を明るく整える）
-  const gammaLut = new Uint8Array(256);
+  // 'enhanced'（カラーを保ちつつ黒文字を引き締め、紙地を明るく均一化）
+  const toneLut = new Uint8Array(256);
   for (let i = 0; i < 256; i += 1) {
-    gammaLut[i] = Math.min(255, Math.round(Math.pow(i / 255, 0.85) * 255));
+    const n = i / 255;
+    const curved = n >= 0.75 ? Math.pow(n, 0.82) : Math.pow(n, 1.06);
+    toneLut[i] = Math.max(0, Math.min(255, Math.round(curved * 255)));
   }
   for (let i = 0; i < data.length; i += 4) {
     const r = Math.max(0, Math.min(255, Math.round((data[i] - lowVal) * scale)));
     const g = Math.max(0, Math.min(255, Math.round((data[i + 1] - lowVal) * scale)));
     const b = Math.max(0, Math.min(255, Math.round((data[i + 2] - lowVal) * scale)));
-    data[i] = gammaLut[r];
-    data[i + 1] = gammaLut[g];
-    data[i + 2] = gammaLut[b];
+    data[i] = toneLut[r];
+    data[i + 1] = toneLut[g];
+    data[i + 2] = toneLut[b];
   }
 }
 
@@ -1576,6 +1744,20 @@ function estimatePlanarAspectRatio(pts, srcW, srcH) {
   return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
 }
 
+function isFullFrameCorners(ordered) {
+  const eps = 0.002;
+  return (
+    ordered[0].x <= eps &&
+    ordered[0].y <= eps &&
+    ordered[1].x >= 1 - eps &&
+    ordered[1].y <= eps &&
+    ordered[2].x >= 1 - eps &&
+    ordered[2].y >= 1 - eps &&
+    ordered[3].x <= eps &&
+    ordered[3].y >= 1 - eps
+  );
+}
+
 /**
  * 指定された4隅（正規化座標 0..1）から台形補正済みの Canvas を生成する
  * @param {HTMLCanvasElement} sourceCanvas
@@ -1591,6 +1773,27 @@ export function warpReceiptCanvas(
   const srcW = sourceCanvas.width;
   const srcH = sourceCanvas.height;
   const ordered = orderCornersClockwise(normalizedCorners);
+
+  // 「全体」選択時は無駄な射影補間を通さず高画質リサイズで直接出力する
+  if (isFullFrameCorners(ordered)) {
+    const scale = Math.min(1, maxLongEdge / Math.max(srcW, srcH));
+    const outW = Math.max(1, Math.round(srcW * scale));
+    const outH = Math.max(1, Math.round(srcH * scale));
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.drawImage(sourceCanvas, 0, 0, outW, outH);
+    if (filterMode !== 'original') {
+      const outImg = outCtx.getImageData(0, 0, outW, outH);
+      applyDocumentFilter(outImg.data, outW, outH, filterMode);
+      outCtx.putImageData(outImg, 0, 0);
+    }
+    return outCanvas;
+  }
+
   const pts = ordered.map((p) => ({
     x: p.x * (srcW - 1),
     y: p.y * (srcH - 1),
@@ -1696,7 +1899,7 @@ export function warpReceiptCanvas(
     }
   }
 
-  applyDocumentFilter(dstData, filterMode);
+  applyDocumentFilter(dstData, outW, outH, filterMode);
   outCtx.putImageData(outImg, 0, 0);
   return outCanvas;
 }

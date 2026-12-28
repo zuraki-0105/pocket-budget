@@ -15,6 +15,8 @@ export const CHANGELOG_ENTRIES = [
     title: '写真登録の修正',
     items: [
       '写真周りの軽微な問題の修正',
+      '画質補正向上',
+      '利便性向上'
     ],
   },
   {
@@ -343,6 +345,8 @@ export const MONTH_DEFAULT_VIEW_KEY = 'kakeibo_month_default_view';
 export const THEME_MODE_KEY = 'kakeibo_theme_mode';
 
 export const CONTINUOUS_KEEP_CATEGORY_KEY = 'kakeibo_continuous_keep_category';
+
+export const RECEIPT_FILTER_MODE_KEY = 'kakeibo_receipt_filter_mode';
 
 export const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
 

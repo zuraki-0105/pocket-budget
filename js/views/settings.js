@@ -104,7 +104,9 @@ export function renderSettingsView() {
   if (ghConfig) {
     if (state.githubSyncBusy) {
       backupBadgeHtml = '<span class="badge-pill">同期中</span>';
-      backupSubText = `GitHub へバックアップ中（${ghConfig.owner}/${ghConfig.repo}）`;
+      backupSubText = state.githubSyncProgress
+        ? `GitHub 同期中（${state.githubSyncProgress}）`
+        : `GitHub へバックアップ中（${ghConfig.owner}/${ghConfig.repo}）`;
     } else if (hasRemoteBackupUpdate) {
       backupBadgeHtml = '<span class="badge-pill badge-pill--warn">更新あり</span>';
       const remoteAt = state.githubPendingRemoteUpdate?.updatedAt;
@@ -218,7 +220,7 @@ export function renderSettingsView() {
                 <span class="settings-row__label">バックアップ・出力</span>
                 ${backupBadgeHtml}
               </span>
-              <span class="settings-row__sub tabular-nums">${escapeHtml(backupSubText)}</span>
+              <span class="settings-row__sub tabular-nums" id="settings-backup-sub">${escapeHtml(backupSubText)}</span>
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>

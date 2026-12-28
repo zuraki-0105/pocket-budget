@@ -370,6 +370,7 @@ export async function handleSaveTransaction(form) {
         .filter((p) => p && p.blob instanceof Blob)
         .map((p) => ({
           id: p.tempId || generateId('rcpt'),
+          _tempKey: p.tempId || '',
           transactionId: record.id,
           mimeType: p.mimeType || p.blob.type || 'image/jpeg',
           ext: p.ext || (p.mimeType === 'image/webp' ? 'webp' : 'jpg'),
@@ -382,10 +383,43 @@ export async function handleSaveTransaction(form) {
         }))
     : [];
 
-  const finalReceiptIds = [
-    ...remainingExistingReceiptIds,
-    ...newReceiptRecords.map((r) => r.id),
-  ];
+  const existingSet = new Set(remainingExistingReceiptIds);
+  const newByTempKey = new Map(newReceiptRecords.map((r) => [r._tempKey || r.id, r.id]));
+  const orderedIds = [];
+  const seenReceiptIds = new Set();
+  if (Array.isArray(form.receiptOrder) && form.receiptOrder.length > 0) {
+    for (const token of form.receiptOrder) {
+      if (typeof token !== 'string') continue;
+      if (token.startsWith('existing:')) {
+        const id = token.slice(9);
+        if (existingSet.has(id) && !seenReceiptIds.has(id)) {
+          seenReceiptIds.add(id);
+          orderedIds.push(id);
+        }
+      } else if (token.startsWith('pending:')) {
+        const mappedId = newByTempKey.get(token.slice(8));
+        if (mappedId && !seenReceiptIds.has(mappedId)) {
+          seenReceiptIds.add(mappedId);
+          orderedIds.push(mappedId);
+        }
+      }
+    }
+  }
+  for (const id of remainingExistingReceiptIds) {
+    if (!seenReceiptIds.has(id)) {
+      seenReceiptIds.add(id);
+      orderedIds.push(id);
+    }
+  }
+  for (const rec of newReceiptRecords) {
+    delete rec._tempKey;
+    if (!seenReceiptIds.has(rec.id)) {
+      seenReceiptIds.add(rec.id);
+      orderedIds.push(rec.id);
+    }
+  }
+
+  const finalReceiptIds = orderedIds;
   if (finalReceiptIds.length > 0) {
     record.receiptIds = finalReceiptIds;
   }

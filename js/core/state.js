@@ -23,6 +23,7 @@ import {
   LAST_SEEN_VERSION_KEY,
   MONTH_ALL_SCOPE_PAGE_SIZE,
   MONTH_DEFAULT_VIEW_KEY,
+  RECEIPT_FILTER_MODE_KEY,
   TEMPLATE_SORT_BY_KEY,
   TEMPLATE_SORT_DIR_KEY,
   THEME_MODE_KEY,
@@ -145,6 +146,7 @@ export function resetTransientViewFilters() {
   state.monthFilterTypes = [];
   state.monthFilterFlagged = false;
   state.monthFilterFixedCost = false;
+  state.monthFilterHasReceipt = false;
   state.monthFilterCategoryIds = [];
   state.monthSearchQuery = '';
   state.monthSearchScope = 'month';
@@ -175,6 +177,11 @@ export const state = {
   prevRoute: null,
   themeMode: loadStringPref(THEME_MODE_KEY, ['light', 'dark', 'system'], 'light'),
   continuousKeepCategory: loadBoolPref(CONTINUOUS_KEEP_CATEGORY_KEY, false),
+  receiptFilterMode: loadStringPref(
+    RECEIPT_FILTER_MODE_KEY,
+    ['enhanced', 'original', 'bw'],
+    'enhanced'
+  ),
   monthDefaultView: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
   monthMainTab: loadStringPref(MONTH_DEFAULT_VIEW_KEY, ['calendar', 'chart'], 'calendar'),
   monthSelectedDate: null,
@@ -183,6 +190,7 @@ export const state = {
   monthFilterTypes: [],
   monthFilterFlagged: false,
   monthFilterFixedCost: false,
+  monthFilterHasReceipt: false,
   monthFilterCategoryIds: [],
   monthSearchQuery: '',
   monthSearchScope: 'month',
@@ -207,6 +215,7 @@ export const state = {
   lastViewedAnnualFY: getTodayParts().fiscalYear,
   csvExportRange: 'all',
   githubSyncBusy: false,
+  githubSyncProgress: '',
   githubPendingRemoteUpdate: null,
   githubEditingConfig: false,
   githubTokenVisible: false,

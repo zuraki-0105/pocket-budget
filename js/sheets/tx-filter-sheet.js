@@ -56,6 +56,7 @@ export function getActiveMonthFilterCount() {
   if (state.monthFilterTypes.length > 0) count += state.monthFilterTypes.length;
   if (state.monthFilterFlagged) count += 1;
   if (state.monthFilterFixedCost) count += 1;
+  if (state.monthFilterHasReceipt) count += 1;
   if (state.monthFilterCategoryIds.length > 0) {
     count += state.monthFilterCategoryIds.length;
   }
@@ -183,6 +184,7 @@ function syncFilterPopupUi({ animateDrawer = false, forceRebuildCats = false } =
   const isIncomeOn = state.monthFilterTypes.includes('income');
   const isFlaggedOn = Boolean(state.monthFilterFlagged);
   const isFixedOn = Boolean(state.monthFilterFixedCost);
+  const isHasReceiptOn = Boolean(state.monthFilterHasReceipt);
   const selectedCatSet = new Set(state.monthFilterCategoryIds);
   const selectedCatCount = selectedCatSet.size;
   const activeCount = getActiveMonthFilterCount();
@@ -216,6 +218,11 @@ function syncFilterPopupUi({ animateDrawer = false, forceRebuildCats = false } =
   syncOptionButtonState(
     dom.sheetContent.querySelector('[data-filter-attr="fixedCost"]'),
     isFixedOn,
+    'filter-option-btn__check-svg'
+  );
+  syncOptionButtonState(
+    dom.sheetContent.querySelector('[data-filter-attr="hasReceipt"]'),
+    isHasReceiptOn,
     'filter-option-btn__check-svg'
   );
 
@@ -329,6 +336,7 @@ export function renderMonthFilterSheetContent() {
   const isIncomeOn = state.monthFilterTypes.includes('income');
   const isFlaggedOn = Boolean(state.monthFilterFlagged);
   const isFixedOn = Boolean(state.monthFilterFixedCost);
+  const isHasReceiptOn = Boolean(state.monthFilterHasReceipt);
   const selectedCatCount = state.monthFilterCategoryIds.length;
   const activeCount = getActiveMonthFilterCount();
   const matchCount = sheet.getMatchCount ? sheet.getMatchCount() : null;
@@ -407,6 +415,20 @@ export function renderMonthFilterSheetContent() {
               <span class="filter-option-btn__text">固定費</span>
               <span class="filter-option-btn__check" aria-hidden="true">
                 ${isFixedOn ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
+              </span>
+            </button>
+            <button
+              type="button"
+              class="filter-option-btn filter-option-btn--photo ${isHasReceiptOn ? 'is-selected' : ''}"
+              data-filter-attr="hasReceipt"
+              aria-pressed="${isHasReceiptOn}"
+            >
+              <span class="filter-option-btn__icon filter-option-btn__icon--photo" aria-hidden="true">
+                ${renderUiIcon('image', 'filter-option-btn__svg')}
+              </span>
+              <span class="filter-option-btn__text">写真あり</span>
+              <span class="filter-option-btn__check" aria-hidden="true">
+                ${isHasReceiptOn ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
               </span>
             </button>
           </div>
@@ -496,6 +518,7 @@ export function renderMonthFilterSheetContent() {
     state.monthFilterTypes = [];
     state.monthFilterFlagged = false;
     state.monthFilterFixedCost = false;
+    state.monthFilterHasReceipt = false;
     state.monthFilterCategoryIds = [];
     notifyAndSync();
   });
@@ -520,6 +543,8 @@ export function renderMonthFilterSheetContent() {
         state.monthFilterFlagged = !state.monthFilterFlagged;
       } else if (attr === 'fixedCost') {
         state.monthFilterFixedCost = !state.monthFilterFixedCost;
+      } else if (attr === 'hasReceipt') {
+        state.monthFilterHasReceipt = !state.monthFilterHasReceipt;
       }
       notifyAndSync();
     });

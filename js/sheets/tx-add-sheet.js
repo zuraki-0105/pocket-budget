@@ -572,6 +572,7 @@ export function syncAddSheetFooter() {
         receiptIds: activeDraft.receiptIds || [],
         pendingReceipts: activeDraft.pendingReceipts || [],
         removedReceiptIds: activeDraft.removedReceiptIds || [],
+        receiptOrder: activeDraft.receiptOrder || [],
       });
     });
   }

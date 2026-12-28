@@ -15,8 +15,9 @@ import {
   warpReceiptCanvas,
 } from '../receipt-scanner.js';
 import { escapeHtml, formatByteSize } from '../utils.js';
+import { RECEIPT_FILTER_MODE_KEY } from '../core/constants.js';
 import { prefersReducedMotion } from '../core/page-transition.js';
-import { dom } from '../core/state.js';
+import { dom, saveStringPref, state } from '../core/state.js';
 import {
   focusWithoutScroll,
   showConfirmDialog,
@@ -27,6 +28,25 @@ import {
 const LOUPE_SIZE = 112;
 const LOUPE_ZOOM = 2.6;
 const HANDLE_HIT_RADIUS = 38;
+const EDGE_HIT_RADIUS = 28;
+
+function releaseCanvas(canvas) {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // 無視
+  }
+}
+
+function rotateCorners90CW(pts) {
+  const rotated = pts.map((p) => ({
+    x: Math.max(0, Math.min(1, 1 - p.y)),
+    y: Math.max(0, Math.min(1, p.x)),
+  }));
+  return orderCornersClockwise(rotated);
+}
 
 let activeModalSession = null;
 
@@ -100,8 +120,8 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
     finalizeActiveModal(activeModalSession.cancelValue ?? null);
   }
 
-  const batchSuffix =
-    batchTotal > 1 && batchIndex >= 1 ? ` (${batchIndex}/${batchTotal})` : '';
+  const isBatch = batchTotal > 1 && batchIndex >= 1;
+  const batchSuffix = isBatch ? ` (${batchIndex}/${batchTotal})` : '';
 
   return new Promise((resolve) => {
     const previousFocus = capturePreviousFocus();
@@ -109,14 +129,17 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
     let corners = cloneCorners(DEFAULT_RECEIPT_CORNERS);
     let autoDetected = false;
     let step = 'loading'; // 'loading' | 'crop' | 'preview'
-    let filterMode = 'enhanced';
+    let filterMode = state.receiptFilterMode || 'enhanced';
     let warpedCanvas = null;
     let encodedResult = null;
     let encodeSeq = 0;
     let activeHandleIndex = -1;
+    let activeEdgeIndex = -1;
     let activePointerId = null;
     let dragOffset = { x: 0, y: 0 };
+    let edgeDragStart = null;
     let drawRect = { x: 0, y: 0, width: 1, height: 1 };
+    let baseHintText = '';
     let disposed = false;
 
     const onWindowResize = () => {
@@ -128,6 +151,11 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
     const cleanup = () => {
       disposed = true;
       window.removeEventListener('resize', onWindowResize);
+      releaseCanvas(workingCanvas);
+      releaseCanvas(warpedCanvas);
+      releaseCanvas(document.getElementById('receipt-crop-canvas'));
+      releaseCanvas(document.getElementById('receipt-crop-loupe'));
+      releaseCanvas(document.getElementById('receipt-preview-canvas'));
       workingCanvas = null;
       warpedCanvas = null;
       encodedResult = null;
@@ -137,7 +165,7 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
       resolve,
       cleanup,
       previousFocus,
-      cancelValue: null,
+      cancelValue: isBatch ? { action: 'stop' } : null,
     };
 
     dom.receiptOverlay.hidden = false;
@@ -152,11 +180,15 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
       dom.receiptModal.innerHTML = `
         <div class="receipt-crop">
           <div class="receipt-crop__header">
-            <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">キャンセル</button>
+            <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">${isBatch ? 'スキップ' : 'キャンセル'}</button>
             <div class="receipt-crop__title-group">
               <h2 id="receipt-modal-title" class="receipt-crop__title">${escapeHtml(`読み込み中${batchSuffix}`)}</h2>
             </div>
-            <span class="receipt-crop__nav-spacer" aria-hidden="true"></span>
+            ${
+              isBatch
+                ? '<button type="button" class="receipt-crop__nav-btn receipt-crop__nav-btn--end" id="receipt-batch-stop-btn">終了</button>'
+                : '<span class="receipt-crop__nav-spacer" aria-hidden="true"></span>'
+            }
           </div>
           <div class="receipt-crop__loading">
             <div class="receipt-crop__spinner" aria-hidden="true"></div>
@@ -166,25 +198,37 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
       `;
       document
         .getElementById('receipt-crop-cancel-btn')
-        ?.addEventListener('click', () => finalizeActiveModal(null));
+        ?.addEventListener('click', () =>
+          finalizeActiveModal(isBatch ? { action: 'skip' } : null)
+        );
+      document
+        .getElementById('receipt-batch-stop-btn')
+        ?.addEventListener('click', () => finalizeActiveModal({ action: 'stop' }));
     };
 
     const renderCropStep = () => {
       step = 'crop';
-      const hintText = autoDetected
-        ? '四隅を自動認識しました（角をドラッグして微調整できます）'
-        : '四隅の丸をドラッグしてレシートの角に合わせてください';
+      baseHintText = autoDetected
+        ? '四隅や辺の丸をドラッグして微調整できます'
+        : '四隅や辺の丸をドラッグして枠を合わせてください';
 
       dom.receiptModal.innerHTML = `
         <div class="receipt-crop">
           <div class="receipt-crop__header">
-            <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">キャンセル</button>
+            <button type="button" class="receipt-crop__nav-btn" id="receipt-crop-cancel-btn">${isBatch ? 'スキップ' : 'キャンセル'}</button>
             <div class="receipt-crop__title-group">
               <h2 id="receipt-modal-title" class="receipt-crop__title">${escapeHtml(`範囲を調整${batchSuffix}`)}</h2>
             </div>
             <button type="button" class="receipt-crop__nav-btn receipt-crop__nav-btn--primary" id="receipt-crop-next-btn">次へ</button>
           </div>
-          <p class="receipt-crop__hint" id="receipt-crop-hint">${escapeHtml(hintText)}</p>
+          <div class="receipt-crop__hint-bar">
+            <p class="receipt-crop__hint" id="receipt-crop-hint">${escapeHtml(baseHintText)}</p>
+            ${
+              isBatch
+                ? '<button type="button" class="receipt-crop__stop-link" id="receipt-batch-stop-btn">取り込み終了</button>'
+                : ''
+            }
+          </div>
           <div class="receipt-crop__stage" id="receipt-crop-stage">
             <canvas id="receipt-crop-canvas" class="receipt-crop__canvas"></canvas>
             <canvas id="receipt-crop-loupe" class="receipt-crop__loupe" width="${LOUPE_SIZE}" height="${LOUPE_SIZE}" hidden aria-hidden="true"></canvas>
@@ -208,29 +252,29 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
 
       const cancelBtn = document.getElementById('receipt-crop-cancel-btn');
       const nextBtn = document.getElementById('receipt-crop-next-btn');
+      const stopBtn = document.getElementById('receipt-batch-stop-btn');
       const rotateBtn = document.getElementById('receipt-tool-rotate');
       const autoBtn = document.getElementById('receipt-tool-auto');
       const fullBtn = document.getElementById('receipt-tool-full');
       const canvas = document.getElementById('receipt-crop-canvas');
 
-      cancelBtn?.addEventListener('click', () => finalizeActiveModal(null));
+      cancelBtn?.addEventListener('click', () =>
+        finalizeActiveModal(isBatch ? { action: 'skip' } : null)
+      );
+      stopBtn?.addEventListener('click', () => finalizeActiveModal({ action: 'stop' }));
       nextBtn?.addEventListener('click', () => {
+        if (isQuadSelfIntersecting(corners)) return;
         corners = orderCornersClockwise(corners);
         renderPreviewStep();
       });
 
       rotateBtn?.addEventListener('click', () => {
         if (!workingCanvas) return;
-        workingCanvas = rotateCanvas90CW(workingCanvas);
-        const res = detectReceiptCorners(workingCanvas);
-        corners = cloneCorners(res.corners);
-        autoDetected = res.detected;
-        const hintEl = document.getElementById('receipt-crop-hint');
-        if (hintEl) {
-          hintEl.textContent = autoDetected
-            ? '90°回転して四隅を再認識しました'
-            : '90°回転しました（角をドラッグして合わせてください）';
-        }
+        const prevCanvas = workingCanvas;
+        workingCanvas = rotateCanvas90CW(prevCanvas);
+        releaseCanvas(prevCanvas);
+        corners = rotateCorners90CW(corners);
+        baseHintText = '90°回転しました（枠の位置を維持しています）';
         renderCropCanvas();
       });
 
@@ -239,22 +283,16 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
         const res = detectReceiptCorners(workingCanvas);
         corners = cloneCorners(res.corners);
         autoDetected = res.detected;
-        const hintEl = document.getElementById('receipt-crop-hint');
-        if (hintEl) {
-          hintEl.textContent = autoDetected
-            ? '四隅を自動認識しました'
-            : '自動認識できなかったため初期枠を設定しました';
-        }
+        baseHintText = autoDetected
+          ? '四隅を自動認識しました'
+          : '自動認識できなかったため初期枠を設定しました';
         renderCropCanvas();
       });
 
       fullBtn?.addEventListener('click', () => {
         corners = cloneCorners(FULL_RECEIPT_CORNERS);
         autoDetected = false;
-        const hintEl = document.getElementById('receipt-crop-hint');
-        if (hintEl) {
-          hintEl.textContent = '写真全体を選択しています';
-        }
+        baseHintText = '写真全体を選択しています';
         renderCropCanvas();
       });
 
@@ -426,6 +464,41 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
       ctx.lineWidth = 2.2;
       ctx.stroke();
 
+      // 交差中は「次へ」を無効化して警告表示
+      const nextBtn = document.getElementById('receipt-crop-next-btn');
+      const hintEl = document.getElementById('receipt-crop-hint');
+      if (nextBtn) nextBtn.disabled = intersecting;
+      if (hintEl) {
+        hintEl.textContent = intersecting
+          ? '枠線が交差しないように調整してください'
+          : baseHintText;
+        hintEl.classList.toggle('is-warn', intersecting);
+      }
+
+      // 4辺の中点ハンドル（辺ごとの平行移動用）
+      for (let i = 0; i < 4; i += 1) {
+        const a = pts[i];
+        const b = pts[(i + 1) % 4];
+        const mx = (a.x + b.x) * 0.5;
+        const my = (a.y + b.y) * 0.5;
+        const isEdgeActive = i === activeEdgeIndex;
+        const r = isEdgeActive ? 7.5 : 5.5;
+
+        ctx.beginPath();
+        ctx.arc(mx, my, r + 2, 0, Math.PI * 2);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.fillStyle = intersecting
+          ? '#FF453A'
+          : isEdgeActive
+            ? '#0A84FF'
+            : 'rgba(10, 132, 255, 0.78)';
+        ctx.fill();
+      }
+
       // 4隅のドラッグハンドル
       for (let i = 0; i < pts.length; i += 1) {
         const p = pts[i];
@@ -466,23 +539,69 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
       canvas.addEventListener('pointerdown', (e) => {
         if (activePointerId !== null) return;
         const pos = getCanvasPointFromEvent(canvas, e);
-        let bestIdx = -1;
-        let bestDist = HANDLE_HIT_RADIUS;
+
+        // 1. まず4隅ハンドルを優先判定
+        let bestCornerIdx = -1;
+        let bestCornerDist = HANDLE_HIT_RADIUS;
         for (let i = 0; i < corners.length; i += 1) {
           const cp = cornerToCanvasPos(corners[i]);
           const d = Math.hypot(pos.x - cp.x, pos.y - cp.y);
-          if (d <= bestDist) {
-            bestDist = d;
-            bestIdx = i;
+          if (d <= bestCornerDist) {
+            bestCornerDist = d;
+            bestCornerIdx = i;
           }
         }
-        if (bestIdx === -1) return;
+        if (bestCornerIdx >= 0) {
+          e.preventDefault();
+          activeHandleIndex = bestCornerIdx;
+          activeEdgeIndex = -1;
+          activePointerId = e.pointerId;
+          const cp = cornerToCanvasPos(corners[bestCornerIdx]);
+          dragOffset = { x: cp.x - pos.x, y: cp.y - pos.y };
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch {
+            // 未対応環境は無視
+          }
+          renderCropCanvas();
+          return;
+        }
+
+        // 2. 角に該当しなければ4辺の中点ハンドルを判定（辺ごとの平行移動）
+        let bestEdgeIdx = -1;
+        let bestEdgeDist = EDGE_HIT_RADIUS;
+        for (let i = 0; i < 4; i += 1) {
+          const a = cornerToCanvasPos(corners[i]);
+          const b = cornerToCanvasPos(corners[(i + 1) % 4]);
+          const mx = (a.x + b.x) * 0.5;
+          const my = (a.y + b.y) * 0.5;
+          const d = Math.hypot(pos.x - mx, pos.y - my);
+          if (d <= bestEdgeDist) {
+            bestEdgeDist = d;
+            bestEdgeIdx = i;
+          }
+        }
+        if (bestEdgeIdx === -1) return;
 
         e.preventDefault();
-        activeHandleIndex = bestIdx;
+        activeHandleIndex = -1;
+        activeEdgeIndex = bestEdgeIdx;
         activePointerId = e.pointerId;
-        const cp = cornerToCanvasPos(corners[bestIdx]);
-        dragOffset = { x: cp.x - pos.x, y: cp.y - pos.y };
+        const i1 = bestEdgeIdx;
+        const i2 = (bestEdgeIdx + 1) % 4;
+        const a = cornerToCanvasPos(corners[i1]);
+        const b = cornerToCanvasPos(corners[i2]);
+        const ex = b.x - a.x;
+        const ey = b.y - a.y;
+        const elen = Math.hypot(ex, ey) || 1;
+        edgeDragStart = {
+          startX: pos.x,
+          startY: pos.y,
+          nx: -ey / elen,
+          ny: ex / elen,
+          c1: { ...corners[i1] },
+          c2: { ...corners[i2] },
+        };
         try {
           canvas.setPointerCapture(e.pointerId);
         } catch {
@@ -492,20 +611,63 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
       });
 
       canvas.addEventListener('pointermove', (e) => {
-        if (activePointerId !== e.pointerId || activeHandleIndex < 0) return;
-        e.preventDefault();
-        const pos = getCanvasPointFromEvent(canvas, e);
-        corners[activeHandleIndex] = canvasPosToCorner(
-          pos.x + dragOffset.x,
-          pos.y + dragOffset.y
-        );
-        renderCropCanvas();
+        if (activePointerId !== e.pointerId) return;
+        if (activeHandleIndex >= 0) {
+          e.preventDefault();
+          const pos = getCanvasPointFromEvent(canvas, e);
+          corners[activeHandleIndex] = canvasPosToCorner(
+            pos.x + dragOffset.x,
+            pos.y + dragOffset.y
+          );
+          renderCropCanvas();
+          return;
+        }
+        if (activeEdgeIndex >= 0 && edgeDragStart) {
+          e.preventDefault();
+          const pos = getCanvasPointFromEvent(canvas, e);
+          const dxPx = pos.x - edgeDragStart.startX;
+          const dyPx = pos.y - edgeDragStart.startY;
+          const projPx = dxPx * edgeDragStart.nx + dyPx * edgeDragStart.ny;
+          const shiftX = (edgeDragStart.nx * projPx) / Math.max(1, drawRect.width);
+          const shiftY = (edgeDragStart.ny * projPx) / Math.max(1, drawRect.height);
+
+          // 両頂点とも画像範囲 [0, 1] に収まるように移動係数をクランプして辺の傾きを維持
+          const clampShift = (base1, base2, delta) => {
+            if (delta === 0) return 0;
+            if (delta > 0) {
+              return Math.min(delta, 1 - base1, 1 - base2);
+            }
+            return Math.max(delta, -base1, -base2);
+          };
+          let t = 1;
+          if (Math.abs(shiftX) > 1e-6) {
+            const allowedX = clampShift(edgeDragStart.c1.x, edgeDragStart.c2.x, shiftX);
+            t = Math.min(t, Math.max(0, allowedX / shiftX));
+          }
+          if (Math.abs(shiftY) > 1e-6) {
+            const allowedY = clampShift(edgeDragStart.c1.y, edgeDragStart.c2.y, shiftY);
+            t = Math.min(t, Math.max(0, allowedY / shiftY));
+          }
+          const i1 = activeEdgeIndex;
+          const i2 = (activeEdgeIndex + 1) % 4;
+          corners[i1] = {
+            x: Math.max(0, Math.min(1, edgeDragStart.c1.x + shiftX * t)),
+            y: Math.max(0, Math.min(1, edgeDragStart.c1.y + shiftY * t)),
+          };
+          corners[i2] = {
+            x: Math.max(0, Math.min(1, edgeDragStart.c2.x + shiftX * t)),
+            y: Math.max(0, Math.min(1, edgeDragStart.c2.y + shiftY * t)),
+          };
+          renderCropCanvas();
+        }
       });
 
       const finishPointer = (e) => {
         if (activePointerId !== e.pointerId) return;
         activePointerId = null;
         activeHandleIndex = -1;
+        activeEdgeIndex = -1;
+        edgeDragStart = null;
         hideLoupe();
         renderCropCanvas();
       };
@@ -516,6 +678,8 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
 
     const updatePreviewFilter = async (mode) => {
       filterMode = mode;
+      state.receiptFilterMode = mode;
+      saveStringPref(RECEIPT_FILTER_MODE_KEY, mode);
       encodedResult = null;
       const mySeq = ++encodeSeq;
 
@@ -536,9 +700,11 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
       if (disposed || mySeq !== encodeSeq || !workingCanvas) return;
 
       try {
+        const prevWarped = warpedCanvas;
         warpedCanvas = warpReceiptCanvas(workingCanvas, corners, {
           filterMode,
         });
+        releaseCanvas(prevWarped);
 
         if (previewImgCanvas) {
           previewImgCanvas.width = warpedCanvas.width;
@@ -582,10 +748,21 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
             <canvas id="receipt-preview-canvas" class="receipt-crop__preview-canvas"></canvas>
           </div>
           <div class="receipt-crop__preview-footer">
-            <div class="receipt-crop__filter-bar" role="group" aria-label="画質モード">
-              <button type="button" class="receipt-crop__filter-btn ${filterMode === 'enhanced' ? 'is-active' : ''}" data-receipt-filter="enhanced" aria-pressed="${filterMode === 'enhanced'}">くっきり</button>
-              <button type="button" class="receipt-crop__filter-btn ${filterMode === 'original' ? 'is-active' : ''}" data-receipt-filter="original" aria-pressed="${filterMode === 'original'}">カラー</button>
-              <button type="button" class="receipt-crop__filter-btn ${filterMode === 'bw' ? 'is-active' : ''}" data-receipt-filter="bw" aria-pressed="${filterMode === 'bw'}">白黒</button>
+            <div class="receipt-crop__preview-controls">
+              <div class="receipt-crop__filter-bar" role="group" aria-label="画質モード">
+                <button type="button" class="receipt-crop__filter-btn ${filterMode === 'enhanced' ? 'is-active' : ''}" data-receipt-filter="enhanced" aria-pressed="${filterMode === 'enhanced'}">くっきり</button>
+                <button type="button" class="receipt-crop__filter-btn ${filterMode === 'original' ? 'is-active' : ''}" data-receipt-filter="original" aria-pressed="${filterMode === 'original'}">カラー</button>
+                <button type="button" class="receipt-crop__filter-btn ${filterMode === 'bw' ? 'is-active' : ''}" data-receipt-filter="bw" aria-pressed="${filterMode === 'bw'}">白黒</button>
+              </div>
+              <button
+                type="button"
+                class="receipt-crop__preview-rotate-btn"
+                id="receipt-preview-rotate-btn"
+                aria-label="90°回転"
+                title="90°回転"
+              >
+                ${renderUiIcon('rotateCw', 'receipt-crop__preview-rotate-icon')}
+              </button>
             </div>
             <p class="receipt-crop__preview-meta" id="receipt-preview-meta">補正処理中...</p>
           </div>
@@ -597,6 +774,17 @@ export function openReceiptCropModal(file, { batchIndex = 0, batchTotal = 0 } = 
         ?.addEventListener('click', () => {
           encodeSeq += 1;
           renderCropStep();
+        });
+
+      document
+        .getElementById('receipt-preview-rotate-btn')
+        ?.addEventListener('click', () => {
+          if (!workingCanvas) return;
+          const prevCanvas = workingCanvas;
+          workingCanvas = rotateCanvas90CW(prevCanvas);
+          releaseCanvas(prevCanvas);
+          corners = rotateCorners90CW(corners);
+          updatePreviewFilter(filterMode);
         });
 
       document
