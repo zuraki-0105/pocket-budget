@@ -58,6 +58,12 @@ export const sheetPagerState = {
 let keypadPopupEl = null;
 let activeKeypadController = null;
 let keypadCloseTimer = null;
+let keypadLayoutTimer = null;
+
+function getKeypadViewportHeight() {
+  if (typeof window === 'undefined') return 844;
+  return window.visualViewport?.height || window.innerHeight || 844;
+}
 
 function ensureAmountKeypadPopupDom() {
   if (keypadPopupEl && keypadPopupEl.isConnected) return keypadPopupEl;
@@ -93,7 +99,9 @@ function ensureAmountKeypadPopupDom() {
             data-keypad-mode="numpad"
           >テンキー</button>
         </div>
-        <span class="amount-keypad-popup__status tabular-nums" id="amount-keypad-popup-status"></span>
+        <div class="amount-keypad-popup__status tabular-nums is-empty" id="amount-keypad-popup-status" aria-live="polite">
+          <span class="amount-keypad-popup__val">¥0</span>
+        </div>
         <button
           type="button"
           class="amount-keypad__done"
@@ -181,6 +189,21 @@ function ensureAmountKeypadPopupDom() {
   return el;
 }
 
+function syncAmountKeypadLayout() {
+  if (!keypadPopupEl || keypadPopupEl.hidden || !activeKeypadController) return;
+  if (!activeKeypadController.isConnected()) return;
+  const panelEl = keypadPopupEl.querySelector('.amount-keypad-popup__panel');
+  if (!panelEl) return;
+  const panelHeight = Math.ceil(panelEl.offsetHeight || 290);
+  document.documentElement.style.setProperty(
+    '--amount-keypad-height',
+    `${panelHeight + 20}px`
+  );
+  if (typeof activeKeypadController.ensureVisible === 'function') {
+    activeKeypadController.ensureVisible(panelHeight);
+  }
+}
+
 function setAmountKeypadPopupMode(nextMode) {
   const valid = nextMode === 'numpad' ? 'numpad' : 'calc';
   state.amountKeypadMode = valid;
@@ -194,13 +217,43 @@ function setAmountKeypadPopupMode(nextMode) {
   el.querySelectorAll('[data-keypad-panel]').forEach((panel) => {
     panel.hidden = panel.getAttribute('data-keypad-panel') !== valid;
   });
+  if (activeKeypadController && !el.hidden) {
+    requestAnimationFrame(() => syncAmountKeypadLayout());
+  }
 }
 
 function syncAmountKeypadPopupStatus() {
   if (!keypadPopupEl || keypadPopupEl.hidden || !activeKeypadController) return;
   const statusEl = keypadPopupEl.querySelector('#amount-keypad-popup-status');
   if (!statusEl) return;
-  statusEl.textContent = activeKeypadController.getStatusText() || '';
+
+  const info = activeKeypadController.getDisplayInfo?.();
+  if (!info) {
+    statusEl.innerHTML = '';
+    return;
+  }
+
+  statusEl.classList.toggle('is-empty', Boolean(info.isEmpty));
+  statusEl.classList.toggle('is-income', !info.isEmpty && info.type === 'income');
+  statusEl.classList.toggle('is-expense', !info.isEmpty && info.type !== 'income');
+
+  if (info.isEmpty) {
+    statusEl.innerHTML = '<span class="amount-keypad-popup__val">¥0</span>';
+    return;
+  }
+
+  if (info.isExpression) {
+    const evalHtml = info.evalText
+      ? `<span class="amount-keypad-popup__sub">${escapeHtml(info.evalText)}</span>`
+      : '';
+    statusEl.innerHTML = `<span class="amount-keypad-popup__expr">${escapeHtml(info.formatted)}</span>${evalHtml}`;
+    return;
+  }
+
+  const taxHtml = info.taxBadge
+    ? `<span class="amount-keypad-popup__sub">${escapeHtml(info.taxBadge)}</span>`
+    : '';
+  statusEl.innerHTML = `<span class="amount-keypad-popup__val">¥${escapeHtml(info.formatted)}</span>${taxHtml}`;
 }
 
 function openAmountKeypadPopup(controller) {
@@ -208,6 +261,10 @@ function openAmountKeypadPopup(controller) {
   if (keypadCloseTimer) {
     clearTimeout(keypadCloseTimer);
     keypadCloseTimer = null;
+  }
+  if (keypadLayoutTimer) {
+    clearTimeout(keypadLayoutTimer);
+    keypadLayoutTimer = null;
   }
 
   const prev = activeKeypadController;
@@ -227,11 +284,21 @@ function openAmountKeypadPopup(controller) {
     requestAnimationFrame(() => {
       if (activeKeypadController === controller && !el.hidden) {
         el.classList.add('is-open');
+        syncAmountKeypadLayout();
       }
     });
   } else {
     el.classList.add('is-open');
+    requestAnimationFrame(() => syncAmountKeypadLayout());
   }
+
+  // シートの高さ変更・展開アニメーション完了後にも位置を再確認して重なりを確実に解消
+  keypadLayoutTimer = window.setTimeout(() => {
+    keypadLayoutTimer = null;
+    if (activeKeypadController === controller && !el.hidden) {
+      syncAmountKeypadLayout();
+    }
+  }, 290);
 }
 
 export function isAmountKeypadPopupOpen() {
@@ -243,12 +310,17 @@ export function closeAmountKeypadPopup({ immediate = false } = {}) {
     clearTimeout(keypadCloseTimer);
     keypadCloseTimer = null;
   }
+  if (keypadLayoutTimer) {
+    clearTimeout(keypadLayoutTimer);
+    keypadLayoutTimer = null;
+  }
   const prev = activeKeypadController;
   activeKeypadController = null;
   if (prev) {
     prev.onClosed();
   }
   document.body.classList.remove('is-amount-keypad-open');
+  document.documentElement.style.removeProperty('--amount-keypad-height');
   if (!keypadPopupEl || keypadPopupEl.hidden) return;
 
   keypadPopupEl.classList.remove('is-open');
@@ -268,6 +340,29 @@ if (typeof window !== 'undefined') {
   window.addEventListener('kakeibo:close-amount-keypad', () => {
     closeAmountKeypadPopup({ immediate: true });
   });
+  const onViewportResize = () => {
+    if (isAmountKeypadPopupOpen()) {
+      requestAnimationFrame(() => syncAmountKeypadLayout());
+    }
+  };
+  window.addEventListener('resize', onViewportResize, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', onViewportResize, { passive: true });
+  }
+  // 完了ボタンを押さなくても電卓ポップアップの外側をタップしたら自然に閉じる
+  // （キャプチャフェーズで先に閉じるため、直後のタップ先ボタン動作・再描画とも競合しない）
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!isAmountKeypadPopupOpen()) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (keypadPopupEl && keypadPopupEl.contains(target)) return;
+      if (target.closest('.amount-box')) return;
+      closeAmountKeypadPopup();
+    },
+    true
+  );
 }
 
 /**
@@ -463,6 +558,7 @@ export function bindAmountFieldWithCalc(
   const toggleBtn = wrapEl.querySelector(`[data-calc-toggle="${key}"]`);
 
   let temporaryPreviewNote = '';
+  let temporaryTaxBadge = '';
 
   const setDisplayValue = (rawExpr) => {
     if (!inputEl) return;
@@ -480,6 +576,57 @@ export function bindAmountFieldWithCalc(
       return `= ${formatCurrency(av.value)}`;
     }
     return '';
+  };
+
+  const getDisplayInfo = () => {
+    const raw = getValue();
+    const formatted = formatAmountInputDisplay(raw);
+    const av = validateAmount(raw, { allowEmpty });
+    const type = boxEl?.classList.contains('is-income') ? 'income' : 'expense';
+    return {
+      type,
+      raw,
+      formatted,
+      isEmpty: !formatted,
+      isExpression: av.isExpression,
+      evalText: av.isExpression && av.valid ? `= ${formatCurrency(av.value)}` : '',
+      taxBadge: temporaryTaxBadge,
+    };
+  };
+
+  const ensureAmountVisibleAboveKeypad = (panelHeight) => {
+    if (!boxEl || !wrapEl.isConnected) return;
+    const scrollEl =
+      wrapEl.closest('.sheet-pager__pane') || wrapEl.closest('.sheet-content');
+    const sheetPanel = wrapEl.closest('.sheet-panel');
+    if (!scrollEl || !sheetPanel) return;
+
+    const viewportH = getKeypadViewportHeight();
+    const keypadTop = viewportH - panelHeight;
+    const sheetRect = sheetPanel.getBoundingClientRect();
+    const boxRect = boxEl.getBoundingClientRect();
+    const scrollRect = scrollEl.getBoundingClientRect();
+
+    // シート展開アニメーション中（translateY）でも最終収まり位置で正確に計算
+    const settledSheetTop = Math.max(0, viewportH - sheetPanel.offsetHeight);
+    const settledBoxTop = settledSheetTop + (boxRect.top - sheetRect.top);
+    const settledBoxBottom = settledSheetTop + (boxRect.bottom - sheetRect.top);
+    const settledScrollTop = settledSheetTop + (scrollRect.top - sheetRect.top);
+
+    const safeMargin = 10;
+    if (settledBoxBottom > keypadTop - safeMargin) {
+      const needed = settledBoxBottom - (keypadTop - safeMargin);
+      const maxScrollUp = Math.max(0, settledBoxTop - (settledScrollTop + 6));
+      const delta = Math.min(needed, maxScrollUp);
+      if (delta > 1) {
+        scrollEl.scrollTop += delta;
+      }
+    } else if (settledBoxTop < settledScrollTop + 4) {
+      const delta = settledScrollTop + 8 - settledBoxTop;
+      if (delta > 1) {
+        scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop - delta);
+      }
+    }
   };
 
   const syncPreviewVisibility = (popupIsOpen = Boolean(getCalcOpen())) => {
@@ -566,6 +713,7 @@ export function bindAmountFieldWithCalc(
     }
     const next = String(Math.max(1, taxed));
     temporaryPreviewNote = `税込${rate}%（${formatCurrency(res.value)} → ${formatCurrency(taxed)}）`;
+    temporaryTaxBadge = `税込${rate}%`;
     setValue(next);
     setDisplayValue(next);
     syncVisual(false);
@@ -573,6 +721,7 @@ export function bindAmountFieldWithCalc(
 
   const handlePadAction = (k) => {
     temporaryPreviewNote = '';
+    temporaryTaxBadge = '';
     let cur = normalizeAmountExpression(getValue());
 
     if (k === 'clear') {
@@ -651,6 +800,8 @@ export function bindAmountFieldWithCalc(
       !wrapEl.closest('.sheet-pager__pane[inert]'),
     handleKey: handlePadAction,
     getStatusText,
+    getDisplayInfo,
+    ensureVisible: ensureAmountVisibleAboveKeypad,
     onClosed: () => {
       setCalcOpen(false);
       syncOpenIndicator(false);

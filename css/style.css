@@ -5777,12 +5777,55 @@ body.is-cat-reordering {
 .amount-keypad-popup__status {
   flex: 1 1 auto;
   min-width: 0;
-  text-align: center;
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--accent);
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
+  overflow: hidden;
+  padding: 0 2px;
+}
+
+.amount-keypad-popup__val {
+  font-size: 0.96rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.amount-keypad-popup__status.is-empty .amount-keypad-popup__val {
+  color: var(--text-tertiary);
+  font-weight: 700;
+}
+
+.amount-keypad-popup__status.is-expense .amount-keypad-popup__val {
+  color: var(--expense-text);
+}
+
+.amount-keypad-popup__status.is-income .amount-keypad-popup__val {
+  color: var(--income-text);
+}
+
+.amount-keypad-popup__expr {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.amount-keypad-popup__sub {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -5797,9 +5840,9 @@ body.is-cat-reordering {
 
 .amount-keypad__mode-btn {
   min-height: 28px;
-  padding: 0 12px;
+  padding: 0 9px;
   border-radius: 7px;
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: var(--text-secondary);
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
@@ -5813,7 +5856,7 @@ body.is-cat-reordering {
 
 .amount-keypad__done {
   min-height: 30px;
-  padding: 0 12px;
+  padding: 0 10px;
   border-radius: 8px;
   font-size: 0.85rem;
   font-weight: 800;
@@ -5839,9 +5882,25 @@ body.is-cat-reordering {
   gap: 6px;
 }
 
+/* 電卓ポップアップ表示中はシートを上端近くまで広げ、入力欄が電卓とかぶらない領域を確保 */
+body.is-amount-keypad-open .sheet-panel:not(.sheet-panel--popup) {
+  max-height: calc(100vh - max(8px, env(safe-area-inset-top)));
+  max-height: calc(100dvh - max(8px, env(safe-area-inset-top)));
+}
+
+body.is-amount-keypad-open .sheet-panel--add {
+  height: min(calc(100vh - max(8px, env(safe-area-inset-top))), 780px);
+  height: min(calc(100dvh - max(8px, env(safe-area-inset-top))), 780px);
+}
+
+body.is-amount-keypad-open .sheet-panel:not(.sheet-panel--add):not(.sheet-panel--popup) {
+  min-height: min(calc(100vh - max(8px, env(safe-area-inset-top))), 680px);
+  min-height: min(calc(100dvh - max(8px, env(safe-area-inset-top))), 680px);
+}
+
 body.is-amount-keypad-open .sheet-pager__pane,
 body.is-amount-keypad-open .sheet-panel:not(.sheet-panel--add) .sheet-content {
-  padding-bottom: 292px;
+  padding-bottom: var(--amount-keypad-height, 300px);
 }
 
 .calc-key {
@@ -5898,6 +5957,77 @@ body.is-amount-keypad-open .sheet-panel:not(.sheet-panel--add) .sheet-content {
 .calc-key__svg {
   width: 17px;
   height: 17px;
+}
+
+@media (max-height: 700px) {
+  .amount-keypad-popup__panel {
+    gap: 5px;
+    padding: 7px 9px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .amount-keypad__grid--calc,
+  .amount-keypad__grid--numpad {
+    gap: 5px;
+  }
+
+  .calc-key {
+    min-height: 38px;
+    font-size: 1.04rem;
+    border-radius: 9px;
+  }
+
+  .calc-key--numpad {
+    min-height: 44px;
+    font-size: 1.15rem;
+  }
+
+  body.is-amount-keypad-open .sheet-handle-area {
+    padding: 6px 0 4px;
+  }
+
+  body.is-amount-keypad-open .sheet-add-top .sheet-header {
+    margin-bottom: 6px;
+  }
+
+  body.is-amount-keypad-open .sheet-add-tabs {
+    margin-bottom: 6px;
+  }
+
+  body.is-amount-keypad-open .amount-box {
+    padding: 8px 12px;
+  }
+
+  body.is-amount-keypad-open .amount-box__input {
+    font-size: 1.75rem;
+  }
+}
+
+@media (max-height: 580px) {
+  .amount-keypad-popup__panel {
+    gap: 4px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  }
+
+  .amount-keypad__grid--calc,
+  .amount-keypad__grid--numpad {
+    gap: 4px;
+  }
+
+  .calc-key {
+    min-height: 33px;
+    font-size: 0.96rem;
+    border-radius: 8px;
+  }
+
+  .calc-key--numpad {
+    min-height: 38px;
+    font-size: 1.08rem;
+  }
+
+  .calc-key--tax,
+  .calc-key--util {
+    font-size: 0.82rem;
+  }
 }
 
 .amount-field-error {
