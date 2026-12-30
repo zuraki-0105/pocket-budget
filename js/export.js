@@ -4,7 +4,8 @@
  */
 
 import { SYSTEM_CATEGORY_IDS } from './db.js';
-import { hasIconId } from './icons.js';
+import { hasIconId, isValidTagIconId } from './icons.js';
+import { MAX_TAG_NAME_LENGTH } from './core/constants.js';
 import {
   MAX_AMOUNT,
   MAX_CATEGORY_NAME_LENGTH,
@@ -14,6 +15,7 @@ import {
   getFiscalYear,
   getTodayString,
   isValidHexColor,
+  normalizeHexColor,
   parseDateString,
   parseYearMonth,
 } from './utils.js';
@@ -84,7 +86,8 @@ export function buildBackupJson(
   transactions,
   templates = [],
   recurring = [],
-  receipts = []
+  receipts = [],
+  tagSettings = null
 ) {
   const cleanReceipts = Array.isArray(receipts)
     ? receipts
@@ -115,6 +118,9 @@ export function buildBackupJson(
     recurring,
     receipts: cleanReceipts,
   };
+  if (tagSettings && typeof tagSettings === 'object' && !Array.isArray(tagSettings)) {
+    payload.tagSettings = tagSettings;
+  }
   return JSON.stringify(payload, null, 2);
 }
 
@@ -126,9 +132,17 @@ export function downloadBackupJson(
   transactions,
   templates = [],
   recurring = [],
-  receipts = []
+  receipts = [],
+  tagSettings = null
 ) {
-  const json = buildBackupJson(categories, transactions, templates, recurring, receipts);
+  const json = buildBackupJson(
+    categories,
+    transactions,
+    templates,
+    recurring,
+    receipts,
+    tagSettings
+  );
   const filename = `kakeibo_backup_${getTodayString()}.json`;
   triggerBlobDownload(
     new Blob([json], { type: 'application/json;charset=utf-8' }),
@@ -421,6 +435,9 @@ export function validateBackupJson(jsonText) {
     if (t.fixedCost !== undefined && typeof t.fixedCost !== 'boolean') {
       return { ok: false, error: `${label}のfixedCostが真偽値ではありません。` };
     }
+    if (t.customTag !== undefined && typeof t.customTag !== 'boolean') {
+      return { ok: false, error: `${label}のcustomTagが真偽値ではありません。` };
+    }
     if (
       t.previousCategoryId !== undefined &&
       typeof t.previousCategoryId !== 'string'
@@ -497,6 +514,9 @@ export function validateBackupJson(jsonText) {
       cleanTx.fixedCost = true;
     } else if (t.fixedCost === false && t.recurringId !== undefined) {
       cleanTx.fixedCost = false;
+    }
+    if (t.customTag === true) {
+      cleanTx.customTag = true;
     }
     if (t.dayOrder !== undefined) {
       cleanTx.dayOrder = t.dayOrder;
@@ -639,6 +659,9 @@ export function validateBackupJson(jsonText) {
       if (tpl.fixedCost !== undefined && typeof tpl.fixedCost !== 'boolean') {
         return { ok: false, error: `${label}の固定費マークが真偽値ではありません。` };
       }
+      if (tpl.customTag !== undefined && typeof tpl.customTag !== 'boolean') {
+        return { ok: false, error: `${label}のカスタムタグが真偽値ではありません。` };
+      }
 
       tplIdSet.add(cleanTplId);
       const cleanTpl = {
@@ -656,6 +679,9 @@ export function validateBackupJson(jsonText) {
       }
       if (tpl.fixedCost === true) {
         cleanTpl.fixedCost = true;
+      }
+      if (tpl.customTag === true) {
+        cleanTpl.customTag = true;
       }
       if (tpl.order !== undefined) {
         cleanTpl.order = tpl.order;
@@ -792,6 +818,9 @@ export function validateBackupJson(jsonText) {
       if (r.fixedCost !== undefined && typeof r.fixedCost !== 'boolean') {
         return { ok: false, error: `${label}の固定費マークが真偽値ではありません。` };
       }
+      if (r.customTag !== undefined && typeof r.customTag !== 'boolean') {
+        return { ok: false, error: `${label}のカスタムタグが真偽値ではありません。` };
+      }
 
       recIdSet.add(cleanRecId);
       const cleanRec = {
@@ -813,6 +842,9 @@ export function validateBackupJson(jsonText) {
       }
       if (typeof r.fixedCost === 'boolean') {
         cleanRec.fixedCost = r.fixedCost;
+      }
+      if (r.customTag === true) {
+        cleanRec.customTag = true;
       }
       if (r.previousCategoryId !== undefined) {
         cleanRec.previousCategoryId = r.previousCategoryId;
@@ -896,6 +928,88 @@ export function validateBackupJson(jsonText) {
     }
   }
 
+  // タグ設定検証（未定義の旧バックアップでは null 扱い）
+  let normalizedTagSettings = null;
+  if (data.tagSettings !== undefined && data.tagSettings !== null) {
+    if (typeof data.tagSettings !== 'object' || Array.isArray(data.tagSettings)) {
+      return { ok: false, error: 'タグ設定（tagSettings）の形式が不正です。' };
+    }
+    const ts = data.tagSettings;
+    if (ts.flag !== undefined) {
+      if (!ts.flag || typeof ts.flag !== 'object' || Array.isArray(ts.flag)) {
+        return { ok: false, error: 'タグ設定（flag）の形式が不正です。' };
+      }
+      if (
+        ts.flag.name !== undefined &&
+        (typeof ts.flag.name !== 'string' ||
+          !ts.flag.name.trim() ||
+          ts.flag.name.trim().length > MAX_TAG_NAME_LENGTH)
+      ) {
+        return { ok: false, error: 'タグ設定（flag.name）が不正です。' };
+      }
+      if (
+        ts.flag.iconId !== undefined &&
+        (typeof ts.flag.iconId !== 'string' || !isValidTagIconId(ts.flag.iconId))
+      ) {
+        return { ok: false, error: 'タグ設定（flag.iconId）が不正です。' };
+      }
+      if (
+        ts.flag.color !== undefined &&
+        !isValidHexColor(normalizeHexColor(ts.flag.color))
+      ) {
+        return { ok: false, error: 'タグ設定（flag.color）が不正です。' };
+      }
+    }
+    if (ts.fixedCost !== undefined) {
+      if (
+        !ts.fixedCost ||
+        typeof ts.fixedCost !== 'object' ||
+        Array.isArray(ts.fixedCost)
+      ) {
+        return { ok: false, error: 'タグ設定（fixedCost）の形式が不正です。' };
+      }
+      if (
+        ts.fixedCost.iconId !== undefined &&
+        (typeof ts.fixedCost.iconId !== 'string' ||
+          !isValidTagIconId(ts.fixedCost.iconId))
+      ) {
+        return { ok: false, error: 'タグ設定（fixedCost.iconId）が不正です。' };
+      }
+    }
+    let cleanCustom = null;
+    if (ts.custom !== undefined && ts.custom !== null) {
+      if (typeof ts.custom !== 'object' || Array.isArray(ts.custom)) {
+        return { ok: false, error: 'タグ設定（custom）の形式が不正です。' };
+      }
+      const cName = typeof ts.custom.name === 'string' ? ts.custom.name.trim() : '';
+      if (!cName || cName.length > MAX_TAG_NAME_LENGTH) {
+        return { ok: false, error: 'タグ設定（custom.name）が不正です。' };
+      }
+      if (
+        typeof ts.custom.iconId !== 'string' ||
+        !isValidTagIconId(ts.custom.iconId)
+      ) {
+        return { ok: false, error: 'タグ設定（custom.iconId）が不正です。' };
+      }
+      const cColor = normalizeHexColor(ts.custom.color);
+      if (!isValidHexColor(cColor)) {
+        return { ok: false, error: 'タグ設定（custom.color）が不正です。' };
+      }
+      cleanCustom = { name: cName, iconId: ts.custom.iconId, color: cColor };
+    }
+    normalizedTagSettings = {
+      flag: {
+        name: ts.flag?.name ? ts.flag.name.trim() : 'フラグ',
+        iconId: ts.flag?.iconId || 'flag',
+        color: ts.flag?.color ? normalizeHexColor(ts.flag.color) : '#F97316',
+      },
+      fixedCost: {
+        iconId: ts.fixedCost?.iconId || 'repeat',
+      },
+      custom: cleanCustom,
+    };
+  }
+
   return {
     ok: true,
     categories: normalizedCategories,
@@ -903,6 +1017,7 @@ export function validateBackupJson(jsonText) {
     templates: normalizedTemplates,
     recurring: normalizedRecurring,
     receipts: normalizedReceipts,
+    tagSettings: normalizedTagSettings,
   };
 }
 

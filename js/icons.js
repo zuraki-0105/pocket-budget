@@ -1057,8 +1057,24 @@ export const UI_ICONS = {
 
 export const ICON_MAP = new Map(CATEGORY_ICONS.map((item) => [item.id, item]));
 
+export const TAG_ICON_CHOICES = [
+  {
+    id: 'repeat',
+    label: '繰り返し（固定費）',
+    group: 'money',
+    paths: UI_ICONS.repeat,
+  },
+  ...CATEGORY_ICONS,
+];
+
+export const TAG_ICON_MAP = new Map(TAG_ICON_CHOICES.map((item) => [item.id, item]));
+
 export function hasIconId(iconId) {
   return ICON_MAP.has(iconId);
+}
+
+export function isValidTagIconId(iconId) {
+  return TAG_ICON_MAP.has(iconId);
 }
 
 /**
@@ -1066,6 +1082,23 @@ export function hasIconId(iconId) {
  */
 export function renderCategoryIcon(iconId, className = 'icon-svg') {
   const entry = ICON_MAP.get(iconId) || ICON_MAP.get('tag');
+  return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${entry.paths}</svg>`;
+}
+
+/**
+ * タグアイコンのSVG文字列を返す（repeat / flag / star / 全160カテゴリアイコン対応）
+ */
+export function renderTagIcon(iconId, className = 'icon-svg', { filled = false } = {}) {
+  if (iconId === 'repeat') {
+    return renderUiIcon('repeat', className);
+  }
+  if (iconId === 'flag') {
+    return renderUiIcon(filled ? 'flagFilled' : 'flag', className);
+  }
+  if (iconId === 'star') {
+    return renderUiIcon(filled ? 'starFilled' : 'star', className);
+  }
+  const entry = TAG_ICON_MAP.get(iconId) || TAG_ICON_MAP.get('tag');
   return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${entry.paths}</svg>`;
 }
 

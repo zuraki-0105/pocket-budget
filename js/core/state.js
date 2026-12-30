@@ -9,9 +9,17 @@ import {
   getAllRecurringRules,
   getAllTemplates,
   getAllTransactions,
+  notifyDataMutated,
 } from '../db.js';
 import { buildBackupJson } from '../export.js';
-import { formatPercent, getTodayParts, hasAmountValue } from '../utils.js';
+import { isValidTagIconId } from '../icons.js';
+import {
+  formatPercent,
+  getTodayParts,
+  hasAmountValue,
+  isValidHexColor,
+  normalizeHexColor,
+} from '../utils.js';
 import {
   AMOUNT_KEYPAD_MODE_KEY,
   APP_VERSION,
@@ -19,12 +27,16 @@ import {
   CAT_FAV_PIN_TOP_KEY,
   CONTINUOUS_KEEP_CATEGORY_KEY,
   CUSTOM_FOLDER_YEARS_KEY,
+  DEFAULT_TAG_SETTINGS,
+  FIXED_COST_TAG_COLOR,
   HISTORY_SORT_BY_KEY,
   HISTORY_SORT_DIR_KEY,
   LAST_SEEN_VERSION_KEY,
+  MAX_TAG_NAME_LENGTH,
   MONTH_ALL_SCOPE_PAGE_SIZE,
   MONTH_DEFAULT_VIEW_KEY,
   RECEIPT_FILTER_MODE_KEY,
+  TAG_SETTINGS_KEY,
   TEMPLATE_SORT_BY_KEY,
   TEMPLATE_SORT_DIR_KEY,
   THEME_MODE_KEY,
@@ -120,6 +132,121 @@ export function saveCustomFolderYears(yearSet) {
   }
 }
 
+export function normalizeTagSettings(raw) {
+  const def = DEFAULT_TAG_SETTINGS;
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+
+  const rawFlag =
+    src.flag && typeof src.flag === 'object' && !Array.isArray(src.flag)
+      ? src.flag
+      : {};
+  const flagNameRaw = typeof rawFlag.name === 'string' ? rawFlag.name.trim() : '';
+  const flagName =
+    flagNameRaw && flagNameRaw.length <= MAX_TAG_NAME_LENGTH
+      ? flagNameRaw
+      : def.flag.name;
+  const flagIconId =
+    typeof rawFlag.iconId === 'string' && isValidTagIconId(rawFlag.iconId)
+      ? rawFlag.iconId
+      : def.flag.iconId;
+  const flagColorNorm = normalizeHexColor(rawFlag.color);
+  const flagColor = isValidHexColor(flagColorNorm) ? flagColorNorm : def.flag.color;
+
+  const rawFixed =
+    src.fixedCost &&
+    typeof src.fixedCost === 'object' &&
+    !Array.isArray(src.fixedCost)
+      ? src.fixedCost
+      : {};
+  const fixedIconId =
+    typeof rawFixed.iconId === 'string' && isValidTagIconId(rawFixed.iconId)
+      ? rawFixed.iconId
+      : def.fixedCost.iconId;
+
+  let custom = null;
+  if (src.custom && typeof src.custom === 'object' && !Array.isArray(src.custom)) {
+    const customNameRaw =
+      typeof src.custom.name === 'string' ? src.custom.name.trim() : '';
+    if (customNameRaw && customNameRaw.length <= MAX_TAG_NAME_LENGTH) {
+      const customIconId =
+        typeof src.custom.iconId === 'string' && isValidTagIconId(src.custom.iconId)
+          ? src.custom.iconId
+          : 'star';
+      const customColorNorm = normalizeHexColor(src.custom.color);
+      const customColor = isValidHexColor(customColorNorm)
+        ? customColorNorm
+        : '#8B5CF6';
+      custom = {
+        name: customNameRaw,
+        iconId: customIconId,
+        color: customColor,
+      };
+    }
+  }
+
+  return {
+    flag: { name: flagName, iconId: flagIconId, color: flagColor },
+    fixedCost: { iconId: fixedIconId },
+    custom,
+  };
+}
+
+function loadTagSettings() {
+  try {
+    const raw = localStorage.getItem(TAG_SETTINGS_KEY);
+    if (!raw) return normalizeTagSettings(null);
+    return normalizeTagSettings(JSON.parse(raw));
+  } catch {
+    return normalizeTagSettings(null);
+  }
+}
+
+export function saveTagSettings(nextSettings, { triggerSync = true } = {}) {
+  const normalized = normalizeTagSettings(nextSettings);
+  state.tagSettings = normalized;
+  state.dataRevision += 1;
+  if (!normalized.custom) {
+    state.monthFilterCustomTag = false;
+  }
+  try {
+    localStorage.setItem(TAG_SETTINGS_KEY, JSON.stringify(normalized));
+  } catch {
+    // ストレージ制限時は無音スキップ
+  }
+  if (triggerSync) {
+    notifyDataMutated();
+  }
+  return normalized;
+}
+
+export function resetTagSettings() {
+  const normalized = normalizeTagSettings(null);
+  state.tagSettings = normalized;
+  state.monthFilterCustomTag = false;
+  try {
+    localStorage.removeItem(TAG_SETTINGS_KEY);
+  } catch {
+    // ストレージ制限時は無音スキップ
+  }
+  return normalized;
+}
+
+export function getFlagTagConfig() {
+  return state.tagSettings?.flag || DEFAULT_TAG_SETTINGS.flag;
+}
+
+export function getFixedCostTagConfig() {
+  return {
+    name: '固定費',
+    iconId: state.tagSettings?.fixedCost?.iconId || DEFAULT_TAG_SETTINGS.fixedCost.iconId,
+    color: FIXED_COST_TAG_COLOR,
+  };
+}
+
+export function getCustomTagConfig() {
+  return state.tagSettings?.custom || null;
+}
+
 export function applyThemeMode(mode = state.themeMode) {
   const valid = mode === 'dark' || mode === 'system' ? mode : 'light';
   let resolved = valid;
@@ -147,6 +274,7 @@ export function resetTransientViewFilters() {
   state.monthFilterTypes = [];
   state.monthFilterFlagged = false;
   state.monthFilterFixedCost = false;
+  state.monthFilterCustomTag = false;
   state.monthFilterHasReceipt = false;
   state.monthFilterCategoryIds = [];
   state.monthSearchQuery = '';
@@ -179,6 +307,7 @@ export const state = {
   themeMode: loadStringPref(THEME_MODE_KEY, ['light', 'dark', 'system'], 'light'),
   continuousKeepCategory: loadBoolPref(CONTINUOUS_KEEP_CATEGORY_KEY, false),
   amountKeypadMode: loadStringPref(AMOUNT_KEYPAD_MODE_KEY, ['calc', 'numpad'], 'calc'),
+  tagSettings: loadTagSettings(),
   receiptFilterMode: loadStringPref(
     RECEIPT_FILTER_MODE_KEY,
     ['enhanced', 'original', 'bw'],
@@ -192,6 +321,7 @@ export const state = {
   monthFilterTypes: [],
   monthFilterFlagged: false,
   monthFilterFixedCost: false,
+  monthFilterCustomTag: false,
   monthFilterHasReceipt: false,
   monthFilterCategoryIds: [],
   monthSearchQuery: '',
@@ -403,7 +533,8 @@ export function getLocalDataByteSize() {
       state.allTransactions,
       state.allTemplates,
       state.allRecurringRules,
-      state.receiptMetas
+      state.receiptMetas,
+      state.tagSettings
     );
     const jsonBytes =
       typeof TextEncoder !== 'undefined'

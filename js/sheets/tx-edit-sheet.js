@@ -11,8 +11,9 @@ import {
   putTransaction,
   removeReceiptsBatch,
 } from '../db.js';
-import { renderUiIcon } from '../icons.js';
+import { renderTagIcon, renderUiIcon } from '../icons.js';
 import {
+  escapeHtml,
   generateId,
   getFiscalYear,
   parseDateString,
@@ -26,6 +27,9 @@ import { UNDO_TOAST_DURATION_MS } from '../core/constants.js';
 import { renderCurrentRoute } from '../core/router.js';
 import {
   dom,
+  getCustomTagConfig,
+  getFixedCostTagConfig,
+  getFlagTagConfig,
   getNextTemplateTopOrder,
   state,
   syncDerivedLists,
@@ -38,7 +42,11 @@ import {
 } from '../core/ui-feedback.js';
 import { renderAddSheetPane } from './tx-add-panes.js';
 import { resetAddSheetForContinuousEntry } from './tx-add-sheet.js';
-import { bindInlineTxEditor, renderInlineTxEditorHtml } from './tx-form-helpers.js';
+import {
+  bindInlineTxEditor,
+  buildTagStyleAttr,
+  renderInlineTxEditorHtml,
+} from './tx-form-helpers.js';
 
 function syncEditSheetSaveButtonState() {
   const sheet = state.sheet;
@@ -84,13 +92,21 @@ function syncEditSheetFooter() {
 
   const saveLabel = form.saveAsTemplate ? '保存して定型にも追加' : '保存する';
 
-  // 初回のみ DOM を構築し、以降は既存要素を破棄せず差分更新（タップ空振り防止）
-  if (dock.getAttribute('data-dock-mode') !== 'edit') {
+  const flagCfg = getFlagTagConfig();
+  const fixedCfg = getFixedCostTagConfig();
+  const customCfg = getCustomTagConfig();
+  const dockTagKey = `${flagCfg.name}|${flagCfg.iconId}|${flagCfg.color}|${fixedCfg.iconId}|${customCfg ? `${customCfg.name}|${customCfg.iconId}|${customCfg.color}` : 'none'}`;
+
+  // 初回またはタグ設定変更時のみ DOM を構築し、以降は既存要素を破棄せず差分更新（タップ空振り防止）
+  if (
+    dock.getAttribute('data-dock-mode') !== 'edit' ||
+    dock.getAttribute('data-dock-tags') !== dockTagKey
+  ) {
     dock.setAttribute('data-dock-mode', 'edit');
+    dock.setAttribute('data-dock-tags', dockTagKey);
     dock.innerHTML = `
       <div class="sheet-dock__date-row">
         <div class="sheet-dock__date-wrap">
-          <label class="sheet-dock__date-label" for="tx-date-input">日付</label>
           <div class="date-stepper">
             <button
               type="button"
@@ -104,6 +120,7 @@ function syncEditSheetFooter() {
               type="date"
               id="tx-date-input"
               class="date-stepper__input tabular-nums"
+              aria-label="日付"
               required
             >
             <button
@@ -117,21 +134,35 @@ function syncEditSheetFooter() {
           </div>
         </div>
         <div class="sheet-dock__marks">
+          ${
+            customCfg
+              ? `<button
+                  type="button"
+                  class="dock-tag-btn dock-custom-tag-btn"
+                  id="tx-custom-tag-toggle-btn"
+                  style="${buildTagStyleAttr(customCfg.color)}"
+                  aria-pressed="false"
+                  aria-label="${escapeHtml(customCfg.name)}を切り替え"
+                  title="${escapeHtml(customCfg.name)}"
+                ></button>`
+              : ''
+          }
           <button
             type="button"
-            class="dock-flag-btn"
+            class="dock-tag-btn dock-flag-btn"
             id="tx-flag-toggle-btn"
+            style="${buildTagStyleAttr(flagCfg.color)}"
             aria-pressed="false"
-            aria-label="フラグを切り替え"
-            title="フラグ"
+            aria-label="${escapeHtml(flagCfg.name)}を切り替え"
+            title="${escapeHtml(flagCfg.name)}"
           ></button>
           <button
             type="button"
-            class="dock-fixed-btn"
+            class="dock-tag-btn dock-fixed-btn"
             id="tx-fixed-toggle-btn"
             aria-pressed="false"
-            aria-label="固定費マークを切り替え"
-            title="固定費"
+            aria-label="${escapeHtml(fixedCfg.name)}を切り替え"
+            title="${escapeHtml(fixedCfg.name)}"
           ></button>
         </div>
       </div>
@@ -163,6 +194,16 @@ function syncEditSheetFooter() {
         syncEditSheetFooter();
       });
     });
+
+    const customTagBtnInit = document.getElementById('tx-custom-tag-toggle-btn');
+    if (customTagBtnInit) {
+      customTagBtnInit.addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || !cur.isEdit) return;
+        cur.form.customTag = !cur.form.customTag;
+        syncEditSheetFooter();
+      });
+    }
 
     document.getElementById('tx-flag-toggle-btn').addEventListener('click', () => {
       const cur = state.sheet;
@@ -196,28 +237,45 @@ function syncEditSheetFooter() {
     dateInput.value = form.date;
   }
 
+  const customTagBtn = document.getElementById('tx-custom-tag-toggle-btn');
+  if (customTagBtn && customCfg) {
+    const customActive = Boolean(form.customTag);
+    const customStr = `${customActive}:${customCfg.iconId}`;
+    customTagBtn.classList.toggle('is-active', customActive);
+    customTagBtn.setAttribute('aria-pressed', String(customActive));
+    if (customTagBtn.getAttribute('data-custom-rendered') !== customStr) {
+      customTagBtn.setAttribute('data-custom-rendered', customStr);
+      customTagBtn.innerHTML = renderTagIcon(
+        customCfg.iconId,
+        'dock-flag-btn__svg',
+        { filled: customActive }
+      );
+    }
+  }
+
   const flagBtn = document.getElementById('tx-flag-toggle-btn');
   if (flagBtn) {
-    const flagStr = String(Boolean(form.flagged));
-    flagBtn.classList.toggle('is-active', Boolean(form.flagged));
-    flagBtn.setAttribute('aria-pressed', flagStr);
+    const flagActive = Boolean(form.flagged);
+    const flagStr = `${flagActive}:${flagCfg.iconId}`;
+    flagBtn.classList.toggle('is-active', flagActive);
+    flagBtn.setAttribute('aria-pressed', String(flagActive));
     if (flagBtn.getAttribute('data-flag-rendered') !== flagStr) {
       flagBtn.setAttribute('data-flag-rendered', flagStr);
-      flagBtn.innerHTML = renderUiIcon(
-        form.flagged ? 'flagFilled' : 'flag',
-        'dock-flag-btn__svg'
-      );
+      flagBtn.innerHTML = renderTagIcon(flagCfg.iconId, 'dock-flag-btn__svg', {
+        filled: flagActive,
+      });
     }
   }
 
   const fixedBtn = document.getElementById('tx-fixed-toggle-btn');
   if (fixedBtn) {
-    const fixedStr = String(Boolean(form.fixedCost));
-    fixedBtn.classList.toggle('is-active', Boolean(form.fixedCost));
-    fixedBtn.setAttribute('aria-pressed', fixedStr);
+    const fixedActive = Boolean(form.fixedCost);
+    const fixedStr = `${fixedActive}:${fixedCfg.iconId}`;
+    fixedBtn.classList.toggle('is-active', fixedActive);
+    fixedBtn.setAttribute('aria-pressed', String(fixedActive));
     if (fixedBtn.getAttribute('data-fixed-rendered') !== fixedStr) {
       fixedBtn.setAttribute('data-fixed-rendered', fixedStr);
-      fixedBtn.innerHTML = renderUiIcon('repeat', 'dock-fixed-btn__svg');
+      fixedBtn.innerHTML = renderTagIcon(fixedCfg.iconId, 'dock-fixed-btn__svg');
     }
   }
 
@@ -345,6 +403,9 @@ export async function handleSaveTransaction(form) {
   } else if (form.isEdit && form.recurringId !== undefined) {
     record.fixedCost = false;
   }
+  if (form.customTag && getCustomTagConfig()) {
+    record.customTag = true;
+  }
   if (form.isEdit && form.historyDeletedAt !== undefined) {
     record.historyDeletedAt = form.historyDeletedAt;
   }
@@ -449,6 +510,7 @@ export async function handleSaveTransaction(form) {
         memo: mv.value,
         ...(form.flagged ? { flagged: true } : {}),
         ...(form.fixedCost ? { fixedCost: true } : {}),
+        ...(form.customTag && getCustomTagConfig() ? { customTag: true } : {}),
         order: getNextTemplateTopOrder(),
         createdAt: now,
         updatedAt: now,

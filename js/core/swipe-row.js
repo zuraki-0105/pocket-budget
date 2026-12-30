@@ -10,6 +10,7 @@ import {
   putTemplate,
   restoreTemplateFromTrash,
   restoreTransactionFromTrash,
+  setTransactionCustomTag,
   setTransactionFlagged,
   setTransactionHistoryDeleted,
 } from '../db.js';
@@ -19,6 +20,8 @@ import { SWIPE_EDGE_GUARD_PX, prefersReducedMotion, rubberBand } from './page-tr
 import { renderCurrentRoute } from './router.js';
 import {
   dom,
+  getCustomTagConfig,
+  getFlagTagConfig,
   getNextTemplateTopOrder,
   reloadMemoryState,
   state,
@@ -38,7 +41,7 @@ import { renderTrashView } from '../views/trash.js';
 
 const SWIPE_ROW_ACTION_W = 76;
 
-const SWIPE_ROW_REVEAL_W = SWIPE_ROW_ACTION_W * 2;
+const SWIPE_ROW_ACTION_W_3 = 72;
 
 const SWIPE_ROW_LOCK_PX = 8;
 
@@ -64,18 +67,31 @@ function setSwipeActionsInteractive(parts, interactive) {
   if (!parts.actions) return;
   parts.actions.setAttribute('aria-hidden', interactive ? 'false' : 'true');
   const tabIdx = interactive ? '0' : '-1';
-  if (parts.secondaryBtn) parts.secondaryBtn.setAttribute('tabindex', tabIdx);
-  if (parts.primaryBtn) parts.primaryBtn.setAttribute('tabindex', tabIdx);
+  for (const btn of parts.actionBtns) {
+    btn.setAttribute('tabindex', tabIdx);
+  }
 }
 
 function getSwipeRowParts(row) {
+  const tertiaryBtn = row.querySelector('[data-swipe-action="tertiary"]');
+  const secondaryBtn = row.querySelector('[data-swipe-action="secondary"]');
+  const primaryBtn = row.querySelector('[data-swipe-action="primary"]');
+  const actionBtns = [tertiaryBtn, secondaryBtn, primaryBtn].filter(Boolean);
   return {
     content: row.querySelector('.swipe-row__content'),
     actions: row.querySelector('.swipe-row__actions'),
-    secondaryBtn: row.querySelector('[data-swipe-action="secondary"]'),
-    primaryBtn: row.querySelector('[data-swipe-action="primary"]'),
+    tertiaryBtn,
+    secondaryBtn,
+    primaryBtn,
+    actionBtns,
     dragHandle: row.querySelector('.cat-drag-handle, .drag-handle'),
   };
+}
+
+function getSwipeRevealWidth(parts) {
+  const count = parts.actionBtns.length;
+  if (count >= 3) return SWIPE_ROW_ACTION_W_3 * count;
+  return SWIPE_ROW_ACTION_W * Math.max(1, count);
 }
 
 function applySwipeRowVisual(parts, offset, isFullSwipe) {
@@ -93,26 +109,25 @@ function applySwipeRowVisual(parts, offset, isFullSwipe) {
       parts.dragHandle.style.pointerEvents = '';
     }
   }
-  if (!parts.primaryBtn) {
-    if (parts.secondaryBtn) {
-      parts.secondaryBtn.style.width = reveal > 0 ? `${reveal}px` : '';
+  const btns = parts.actionBtns;
+  if (btns.length === 0) return;
+  if (btns.length === 1) {
+    btns[0].style.width = reveal > 0 ? `${reveal}px` : '';
+    return;
+  }
+  if (isFullSwipe && parts.primaryBtn) {
+    for (const btn of btns) {
+      btn.style.width = btn === parts.primaryBtn ? `${reveal}px` : '0px';
     }
-    return;
-  }
-  if (!parts.secondaryBtn) {
-    parts.primaryBtn.style.width = reveal > 0 ? `${reveal}px` : '';
-    return;
-  }
-  if (isFullSwipe) {
-    parts.primaryBtn.style.width = `${reveal}px`;
-    parts.secondaryBtn.style.width = '0px';
   } else if (reveal > 0) {
-    const half = reveal / 2;
-    parts.secondaryBtn.style.width = `${half}px`;
-    parts.primaryBtn.style.width = `${half}px`;
+    const each = reveal / btns.length;
+    for (const btn of btns) {
+      btn.style.width = `${each}px`;
+    }
   } else {
-    parts.secondaryBtn.style.width = '';
-    parts.primaryBtn.style.width = '';
+    for (const btn of btns) {
+      btn.style.width = '';
+    }
   }
 }
 
@@ -126,7 +141,7 @@ function closeSwipeRow(row, { immediate = false } = {}) {
   else row.classList.remove('is-dragging');
   row.classList.remove('is-open', 'is-full-swipe');
   setSwipeActionsInteractive(parts, false);
-  if (parts.content && (parts.secondaryBtn || parts.primaryBtn)) {
+  if (parts.content && parts.actionBtns.length > 0) {
     applySwipeRowVisual(parts, 0, false);
   }
   if (immediate) {
@@ -149,7 +164,7 @@ function openSwipeRowSnap(row) {
     closeSwipeRow(swipeRowState.openRow);
   }
   const parts = getSwipeRowParts(row);
-  const revealWidth = parts.primaryBtn ? SWIPE_ROW_REVEAL_W : SWIPE_ROW_ACTION_W;
+  const revealWidth = getSwipeRevealWidth(parts);
   row.classList.remove('is-dragging', 'is-full-swipe');
   row.classList.add('is-open');
   setSwipeActionsInteractive(parts, true);
@@ -192,19 +207,20 @@ export function setupSwipeRowGestures() {
       swipeRowState.suppressAnyClickUntil = performance.now() + 400;
     }
     const parts = getSwipeRowParts(row);
-    if (!parts.content || (!parts.secondaryBtn && !parts.primaryBtn)) return;
+    if (!parts.content || parts.actionBtns.length === 0) return;
     const hasPrimary = Boolean(parts.primaryBtn);
     const isQuickDelete =
       row.getAttribute('data-swipe-mode') === 'quick-delete' &&
-      !parts.secondaryBtn &&
+      parts.actionBtns.length === 1 &&
       hasPrimary;
-    const revealWidth =
-      hasPrimary && parts.secondaryBtn ? SWIPE_ROW_REVEAL_W : SWIPE_ROW_ACTION_W;
+    const revealWidth = getSwipeRevealWidth(parts);
     const isOpen = row.classList.contains('is-open');
     const rowWidth = row.offsetWidth || 360;
     const fullThreshold = isQuickDelete
       ? Math.max(68, Math.min(108, Math.round(rowWidth * 0.24)))
-      : Math.max(185, Math.min(240, Math.round(rowWidth * 0.56)));
+      : parts.actionBtns.length >= 3
+        ? Math.max(245, Math.min(285, Math.round(rowWidth * 0.72)))
+        : Math.max(185, Math.min(240, Math.round(rowWidth * 0.56)));
     swipeRowState.active = {
       row,
       parts,
@@ -481,7 +497,9 @@ export function setupSwipeRowGestures() {
 
 async function handleSwipeRowAction(scope, id, action) {
   if (scope === 'tx') {
-    if (action === 'secondary') {
+    if (action === 'tertiary') {
+      await handleToggleTransactionCustomTag(id);
+    } else if (action === 'secondary') {
       await handleToggleTransactionFlag(id);
     } else if (action === 'primary') {
       await handleSwipeDeleteTransaction(id);
@@ -536,6 +554,7 @@ async function handleSwipeRowAction(scope, id, action) {
 async function handleToggleTransactionFlag(txId) {
   const target = state.transactions.find((t) => t.id === txId);
   if (!target) return;
+  const flagCfg = getFlagTagConfig();
   const nextFlagged = !target.flagged;
   const snapshot = state.allTransactions;
   const scrollY = window.scrollY;
@@ -551,7 +570,11 @@ async function handleToggleTransactionFlag(txId) {
   syncDerivedLists();
   renderCurrentRoute('none');
   window.scrollTo(0, scrollY);
-  showToast(nextFlagged ? 'フラグを付けました' : 'フラグを解除しました', 'info', 1800);
+  showToast(
+    nextFlagged ? `${flagCfg.name}を付けました` : `${flagCfg.name}を解除しました`,
+    'info',
+    1800
+  );
 
   try {
     await setTransactionFlagged(txId, nextFlagged);
@@ -561,7 +584,45 @@ async function handleToggleTransactionFlag(txId) {
     syncDerivedLists();
     renderCurrentRoute('none');
     window.scrollTo(0, scrollY);
-    showToast('フラグの更新に失敗しました。', 'error');
+    showToast(`${flagCfg.name}の更新に失敗しました。`, 'error');
+  }
+}
+
+async function handleToggleTransactionCustomTag(txId) {
+  const customCfg = getCustomTagConfig();
+  if (!customCfg) return;
+  const target = state.transactions.find((t) => t.id === txId);
+  if (!target) return;
+  const nextVal = !target.customTag;
+  const snapshot = state.allTransactions;
+  const scrollY = window.scrollY;
+  const now = Date.now();
+
+  state.allTransactions = state.allTransactions.map((t) => {
+    if (t.id !== txId) return t;
+    const updated = { ...t, updatedAt: now };
+    if (nextVal) updated.customTag = true;
+    else delete updated.customTag;
+    return updated;
+  });
+  syncDerivedLists();
+  renderCurrentRoute('none');
+  window.scrollTo(0, scrollY);
+  showToast(
+    nextVal ? `${customCfg.name}を付けました` : `${customCfg.name}を解除しました`,
+    'info',
+    1800
+  );
+
+  try {
+    await setTransactionCustomTag(txId, nextVal);
+  } catch (err) {
+    console.error(err);
+    state.allTransactions = snapshot;
+    syncDerivedLists();
+    renderCurrentRoute('none');
+    window.scrollTo(0, scrollY);
+    showToast(`${customCfg.name}の更新に失敗しました。`, 'error');
   }
 }
 
@@ -667,6 +728,7 @@ async function handleRegisterTemplateFromHistory(txId) {
     memo: (tx.memo || '').trim(),
     ...(tx.flagged ? { flagged: true } : {}),
     ...(isTransactionFixedCost(tx) ? { fixedCost: true } : {}),
+    ...(tx.customTag && getCustomTagConfig() ? { customTag: true } : {}),
     order: getNextTemplateTopOrder(),
     createdAt: now,
     updatedAt: now,

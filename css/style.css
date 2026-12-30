@@ -1506,7 +1506,8 @@ path.donut-segment:focus-visible {
 }
 
 .cal-cell__flag-dot,
-.cal-cell__fixed-dot {
+.cal-cell__fixed-dot,
+.cal-cell__custom-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -1880,6 +1881,12 @@ path.donut-segment:focus-visible {
   color: #C2410C;
 }
 
+.tx-active-chip--custom-tag {
+  background: var(--tag-bg, rgba(255, 149, 0, 0.14));
+  border-color: var(--tag-border, rgba(249, 115, 22, 0.38));
+  color: var(--tag-color, #C2410C);
+}
+
 .tx-active-chip--fixed {
   background: rgba(13, 148, 136, 0.14);
   border-color: rgba(13, 148, 136, 0.38);
@@ -2107,6 +2114,21 @@ path.donut-segment:focus-visible {
 .filter-option-btn--flag.is-selected .filter-option-btn__check {
   background: #C2410C;
   border-color: #C2410C;
+}
+
+.filter-option-btn--custom-tag .filter-option-btn__icon--custom-tag {
+  color: var(--tag-color, #F97316);
+}
+
+.filter-option-btn--custom-tag.is-selected {
+  background: var(--tag-bg, rgba(255, 149, 0, 0.14));
+  border-color: var(--tag-border, rgba(249, 115, 22, 0.48));
+  color: var(--tag-color, #C2410C);
+}
+
+.filter-option-btn--custom-tag.is-selected .filter-option-btn__check {
+  background: var(--tag-color, #C2410C);
+  border-color: var(--tag-color, #C2410C);
 }
 
 .filter-option-btn--fixed.is-selected {
@@ -2532,8 +2554,16 @@ path.donut-segment:focus-visible {
   flex-shrink: 0;
 }
 
+.swipe-row__btn--custom-tag:active,
+.swipe-row__btn--flag:active {
+  filter: brightness(0.88);
+}
+
 .swipe-row__label {
   line-height: 1.1;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .swipe-row__content {
@@ -2647,7 +2677,8 @@ path.donut-segment:focus-visible {
   font-weight: 500;
 }
 
-.tx-flag-badge {
+.tx-flag-badge,
+.tx-custom-tag-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2655,7 +2686,8 @@ path.donut-segment:focus-visible {
   flex-shrink: 0;
 }
 
-.tx-flag-badge__svg {
+.tx-flag-badge__svg,
+.tx-custom-tag-badge__svg {
   width: 14px;
   height: 14px;
 }
@@ -5367,12 +5399,14 @@ body.is-cat-reordering {
 .sheet-dock__date-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .sheet-dock__date-wrap {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: 224px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -5470,6 +5504,7 @@ body.is-cat-reordering {
   flex-shrink: 0;
 }
 
+.dock-tag-btn,
 .dock-flag-btn,
 .dock-fixed-btn {
   width: 38px;
@@ -5485,15 +5520,17 @@ body.is-cat-reordering {
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease, transform 100ms var(--ease-ios);
 }
 
+.dock-tag-btn:active,
 .dock-flag-btn:active,
 .dock-fixed-btn:active {
   transform: scale(0.93);
 }
 
-.dock-flag-btn.is-active {
-  background: rgba(255, 149, 0, 0.14);
-  border-color: rgba(249, 115, 22, 0.45);
-  color: #F97316;
+.dock-flag-btn.is-active,
+.dock-custom-tag-btn.is-active {
+  background: var(--tag-bg, rgba(255, 149, 0, 0.14));
+  border-color: var(--tag-border, rgba(249, 115, 22, 0.45));
+  color: var(--tag-color, #F97316);
 }
 
 .dock-fixed-btn.is-active {
@@ -5528,6 +5565,7 @@ body.is-cat-reordering {
     flex-basis: 30px;
   }
 
+  .dock-tag-btn,
   .dock-flag-btn,
   .dock-fixed-btn {
     width: 36px;
@@ -8167,8 +8205,8 @@ html[data-theme="dark"] .tx-list-slot.is-edit-mode .tx-row-with-photo {
   height: 14px;
 }
 
-/* 絞り込みポップアップ・適用チップ：写真あり */
-.filter-option-btn--photo {
+/* 絞り込みポップアップ・適用チップ：写真あり（3項目時のみ全幅、4項目時は2x2グリッド） */
+.filter-option-btn--photo:nth-child(3):last-child {
   grid-column: 1 / -1;
 }
 
@@ -8309,4 +8347,77 @@ html[data-theme="dark"] .calc-key--tax {
 html[data-theme="dark"] .calc-key--util {
   background: rgba(255, 255, 255, 0.1);
   color: #D1D1D6;
+}
+
+/* ==========================================================================
+   タグ管理画面・カスタムタグカラー（v3.1.0）
+   ========================================================================== */
+
+.tag-manage-row {
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  position: relative;
+  transition: background-color 110ms ease;
+}
+
+.tag-manage-row + .tag-manage-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 66px;
+  right: 0;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.tag-manage-row:active {
+  background: var(--bg-pressed);
+}
+
+.tag-manage-row__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tag-manage-row__title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tag-manage-row__name {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-manage-row__sub {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.tag-add-card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+html[data-theme="dark"] .tx-active-chip--custom-tag,
+html[data-theme="dark"] .filter-option-btn--custom-tag.is-selected,
+html[data-theme="dark"] .dock-flag-btn.is-active,
+html[data-theme="dark"] .dock-custom-tag-btn.is-active {
+  background: var(--tag-bg-dark, rgba(255, 149, 0, 0.22));
 }

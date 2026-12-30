@@ -25,7 +25,7 @@ import {
 import { closeBottomSheet, openBottomSheet } from '../core/bottom-sheet.js';
 import { processDueRecurringRules } from '../core/recurring-engine.js';
 import { renderCurrentRoute } from '../core/router.js';
-import { dom, state, syncDerivedLists } from '../core/state.js';
+import { dom, getCustomTagConfig, state, syncDerivedLists } from '../core/state.js';
 import { closeOpenSwipeRow, handleSwipeDeleteTemplate } from '../core/swipe-row.js';
 import {
   focusWithoutScroll,
@@ -79,6 +79,7 @@ export function openTemplateSheet(existingTemplate = null) {
     memo: isEdit ? existingTemplate.memo || '' : '',
     flagged: isEdit ? Boolean(existingTemplate.flagged) : false,
     fixedCost: isEdit ? Boolean(existingTemplate.fixedCost) : false,
+    customTag: isEdit ? Boolean(existingTemplate.customTag) : false,
   };
 
   state.sheet = { mode: 'template', form };
@@ -189,6 +190,7 @@ export function renderTemplateSheetContent() {
           key: 'tplsheet',
           flagged: form.flagged,
           fixedCost: form.fixedCost,
+          customTag: form.customTag,
         })}
       </div>
 
@@ -284,6 +286,10 @@ export function renderTemplateSheetContent() {
     setFixedCost: (v) => {
       form.fixedCost = v;
     },
+    getCustomTag: () => Boolean(form.customTag),
+    setCustomTag: (v) => {
+      form.customTag = v;
+    },
   });
 
   const deleteBtn = document.getElementById('tpl-sheet-delete-btn');
@@ -334,6 +340,7 @@ export function openRecurringSheet(existingRule = null) {
     memo: isEdit ? existingRule.memo || '' : '',
     flagged: isEdit ? Boolean(existingRule.flagged) : false,
     fixedCost: isEdit ? isRecurringRuleFixedCost(existingRule) : true,
+    customTag: isEdit ? Boolean(existingRule.customTag) : false,
     dayOfMonth: isEdit ? existingRule.dayOfMonth : Math.min(today.day, 28),
     enabled: isEdit ? Boolean(existingRule.enabled) : true,
     initialEnabled: isEdit ? Boolean(existingRule.enabled) : false,
@@ -463,6 +470,7 @@ export function renderRecurringSheetContent() {
           key: 'recurring',
           flagged: form.flagged,
           fixedCost: form.fixedCost,
+          customTag: form.customTag,
         })}
       </div>
 
@@ -576,6 +584,10 @@ export function renderRecurringSheetContent() {
     getFixedCost: () => Boolean(form.fixedCost),
     setFixedCost: (v) => {
       form.fixedCost = v;
+    },
+    getCustomTag: () => Boolean(form.customTag),
+    setCustomTag: (v) => {
+      form.customTag = v;
     },
   });
 
@@ -694,6 +706,9 @@ async function handleSaveRecurringRule(form) {
     };
     if (form.flagged) {
       record.flagged = true;
+    }
+    if (form.customTag && getCustomTagConfig()) {
+      record.customTag = true;
     }
     if (
       form.isEdit &&

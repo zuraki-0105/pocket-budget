@@ -44,6 +44,7 @@ import {
   getLocalReceiptStats,
   reloadMemoryState,
   resetTransientViewFilters,
+  saveTagSettings,
   state,
 } from '../core/state.js';
 import {
@@ -695,7 +696,8 @@ export function renderBackupView() {
         state.allTransactions,
         state.allTemplates,
         state.allRecurringRules,
-        state.receiptMetas
+        state.receiptMetas,
+        state.tagSettings
       );
       showToast(`${filename} を保存しました`, 'success');
       renderBackupView();
@@ -803,6 +805,9 @@ async function handleJsonImportFile(file) {
       result.templates || [],
       result.recurring || []
     );
+    if (result.tagSettings) {
+      saveTagSettings(result.tagSettings, { triggerSync: false });
+    }
     await reloadMemoryState();
     resetTransientViewFilters();
     if (!state.githubPendingRemoteUpdate) {

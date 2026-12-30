@@ -3,7 +3,7 @@
  */
 
 import { SYSTEM_CATEGORY_IDS, getReceiptsByIds } from '../db.js';
-import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import { renderCategoryIcon, renderTagIcon, renderUiIcon } from '../icons.js';
 import {
   MAX_AMOUNT,
   MAX_MEMO_LENGTH,
@@ -31,6 +31,9 @@ import { ensureReceiptBlobFromGithub } from '../core/github-sync-controller.js';
 import {
   getCategoriesByType,
   getCategoryMap,
+  getCustomTagConfig,
+  getFixedCostTagConfig,
+  getFlagTagConfig,
   saveBoolPref,
   saveStringPref,
   state,
@@ -1867,24 +1870,63 @@ function bindReceiptAttachmentControls(paneEl, draft, key) {
   loadExistingReceipts();
 }
 
-/* --- 共通：定型・固定費フォーム用タグ選択（フラグ・固定費） --- */
-export function renderTagPickerFieldHtml({ key, flagged = false, fixedCost = false }) {
+/* --- 共通：タグ表示用カスタムCSS変数・一覧行バッジ描画 --- */
+export function buildTagStyleAttr(color) {
+  const safeColor = escapeHtml(color);
+  return `--tag-color:${safeColor}; --tag-bg:${hexToRgba(color, 0.14)}; --tag-bg-dark:${hexToRgba(color, 0.24)}; --tag-border:${hexToRgba(color, 0.48)};`;
+}
+
+export function renderTagBadgesHtml({ flagged = false, fixedCost = false, customTag = false }) {
+  const flagCfg = getFlagTagConfig();
+  const fixedCfg = getFixedCostTagConfig();
+  const customCfg = getCustomTagConfig();
+  const parts = [];
+  if (flagged) {
+    parts.push(
+      `<span class="tx-flag-badge" style="color:${escapeHtml(flagCfg.color)}" aria-label="${escapeHtml(flagCfg.name)}" title="${escapeHtml(flagCfg.name)}">${renderTagIcon(flagCfg.iconId, 'tx-flag-badge__svg', { filled: true })}</span>`
+    );
+  }
+  if (fixedCost) {
+    parts.push(
+      `<span class="tx-fixed-badge" aria-label="${escapeHtml(fixedCfg.name)}" title="${escapeHtml(fixedCfg.name)}">${renderTagIcon(fixedCfg.iconId, 'tx-fixed-badge__svg')}</span>`
+    );
+  }
+  if (customCfg && customTag) {
+    parts.push(
+      `<span class="tx-custom-tag-badge" style="color:${escapeHtml(customCfg.color)}" aria-label="${escapeHtml(customCfg.name)}" title="${escapeHtml(customCfg.name)}">${renderTagIcon(customCfg.iconId, 'tx-custom-tag-badge__svg', { filled: true })}</span>`
+    );
+  }
+  return parts.join('');
+}
+
+/* --- 共通：定型・固定費フォーム用タグ選択（フラグ・固定費・任意タグ） --- */
+export function renderTagPickerFieldHtml({
+  key,
+  flagged = false,
+  fixedCost = false,
+  customTag = false,
+}) {
+  const flagCfg = getFlagTagConfig();
+  const fixedCfg = getFixedCostTagConfig();
+  const customCfg = getCustomTagConfig();
   const isFlagged = Boolean(flagged);
   const isFixed = Boolean(fixedCost);
+  const isCustom = Boolean(customCfg && customTag);
   return `
     <div class="field-group" data-tag-picker="${escapeHtml(key)}">
       <span class="field-label">タグ</span>
       <div class="filter-option-grid">
         <button
           type="button"
-          class="filter-option-btn filter-option-btn--flag ${isFlagged ? 'is-selected' : ''}"
+          class="filter-option-btn filter-option-btn--custom-tag ${isFlagged ? 'is-selected' : ''}"
+          style="${buildTagStyleAttr(flagCfg.color)}"
           data-tag-toggle="flagged"
           aria-pressed="${isFlagged}"
         >
-          <span class="filter-option-btn__icon filter-option-btn__icon--flag" aria-hidden="true">
-            ${renderUiIcon(isFlagged ? 'flagFilled' : 'flag', 'filter-option-btn__svg')}
+          <span class="filter-option-btn__icon filter-option-btn__icon--custom-tag" aria-hidden="true">
+            ${renderTagIcon(flagCfg.iconId, 'filter-option-btn__svg', { filled: isFlagged })}
           </span>
-          <span class="filter-option-btn__text">フラグ</span>
+          <span class="filter-option-btn__text">${escapeHtml(flagCfg.name)}</span>
           <span class="filter-option-btn__check" aria-hidden="true">
             ${isFlagged ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
           </span>
@@ -1896,13 +1938,34 @@ export function renderTagPickerFieldHtml({ key, flagged = false, fixedCost = fal
           aria-pressed="${isFixed}"
         >
           <span class="filter-option-btn__icon filter-option-btn__icon--fixed" aria-hidden="true">
-            ${renderUiIcon('repeat', 'filter-option-btn__svg')}
+            ${renderTagIcon(fixedCfg.iconId, 'filter-option-btn__svg')}
           </span>
-          <span class="filter-option-btn__text">固定費</span>
+          <span class="filter-option-btn__text">${escapeHtml(fixedCfg.name)}</span>
           <span class="filter-option-btn__check" aria-hidden="true">
             ${isFixed ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
           </span>
         </button>
+        ${
+          customCfg
+            ? `
+              <button
+                type="button"
+                class="filter-option-btn filter-option-btn--custom-tag ${isCustom ? 'is-selected' : ''}"
+                style="${buildTagStyleAttr(customCfg.color)}"
+                data-tag-toggle="customTag"
+                aria-pressed="${isCustom}"
+              >
+                <span class="filter-option-btn__icon filter-option-btn__icon--custom-tag" aria-hidden="true">
+                  ${renderTagIcon(customCfg.iconId, 'filter-option-btn__svg', { filled: isCustom })}
+                </span>
+                <span class="filter-option-btn__text">${escapeHtml(customCfg.name)}</span>
+                <span class="filter-option-btn__check" aria-hidden="true">
+                  ${isCustom ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
+                </span>
+              </button>
+            `
+            : ''
+        }
       </div>
     </div>
   `;
@@ -1910,13 +1973,24 @@ export function renderTagPickerFieldHtml({ key, flagged = false, fixedCost = fal
 
 export function bindTagPickerField(
   scopeEl,
-  { key, getFlagged, setFlagged, getFixedCost, setFixedCost }
+  {
+    key,
+    getFlagged,
+    setFlagged,
+    getFixedCost,
+    setFixedCost,
+    getCustomTag,
+    setCustomTag,
+  }
 ) {
   const wrapEl = scopeEl.querySelector(`[data-tag-picker="${key}"]`);
   if (!wrapEl) return;
 
+  const flagCfg = getFlagTagConfig();
+  const customCfg = getCustomTagConfig();
   const flagBtn = wrapEl.querySelector('[data-tag-toggle="flagged"]');
   const fixedBtn = wrapEl.querySelector('[data-tag-toggle="fixedCost"]');
+  const customBtn = wrapEl.querySelector('[data-tag-toggle="customTag"]');
 
   if (flagBtn) {
     flagBtn.addEventListener('click', () => {
@@ -1924,12 +1998,11 @@ export function bindTagPickerField(
       setFlagged(next);
       flagBtn.classList.toggle('is-selected', next);
       flagBtn.setAttribute('aria-pressed', String(next));
-      const iconEl = flagBtn.querySelector('.filter-option-btn__icon--flag');
+      const iconEl = flagBtn.querySelector('.filter-option-btn__icon--custom-tag');
       if (iconEl) {
-        iconEl.innerHTML = renderUiIcon(
-          next ? 'flagFilled' : 'flag',
-          'filter-option-btn__svg'
-        );
+        iconEl.innerHTML = renderTagIcon(flagCfg.iconId, 'filter-option-btn__svg', {
+          filled: next,
+        });
       }
       const checkEl = flagBtn.querySelector('.filter-option-btn__check');
       if (checkEl) {
@@ -1945,6 +2018,25 @@ export function bindTagPickerField(
       fixedBtn.classList.toggle('is-selected', next);
       fixedBtn.setAttribute('aria-pressed', String(next));
       const checkEl = fixedBtn.querySelector('.filter-option-btn__check');
+      if (checkEl) {
+        checkEl.innerHTML = next ? renderUiIcon('check', 'filter-option-btn__check-svg') : '';
+      }
+    });
+  }
+
+  if (customBtn && customCfg && typeof getCustomTag === 'function' && typeof setCustomTag === 'function') {
+    customBtn.addEventListener('click', () => {
+      const next = !getCustomTag();
+      setCustomTag(next);
+      customBtn.classList.toggle('is-selected', next);
+      customBtn.setAttribute('aria-pressed', String(next));
+      const iconEl = customBtn.querySelector('.filter-option-btn__icon--custom-tag');
+      if (iconEl) {
+        iconEl.innerHTML = renderTagIcon(customCfg.iconId, 'filter-option-btn__svg', {
+          filled: next,
+        });
+      }
+      const checkEl = customBtn.querySelector('.filter-option-btn__check');
       if (checkEl) {
         checkEl.innerHTML = next ? renderUiIcon('check', 'filter-option-btn__check-svg') : '';
       }

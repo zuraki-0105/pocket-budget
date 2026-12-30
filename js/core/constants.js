@@ -5,13 +5,23 @@
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-export const APP_VERSION = '3.0.3';
+export const APP_VERSION = '3.1.0';
 
 export const CHANGELOG_ENTRIES = [
   {
-    version: '3.0.3',
+    version: '3.1.0',
     date: '2026-12-30',
     tag: '最新',
+    title: 'タグ管理・カスタマイズ機能を追加',
+    items: [
+      '設定の「管理・データ」に「タグ」を追加し、フラグ名・アイコン・色や固定費のアイコンを自由にカスタマイズ可能に',
+      '任意のタグを1つ追加可能に',
+    ],
+  },
+  {
+    version: '3.0.3',
+    date: '2026-12-30',
+    tag: '',
     title: '利便性向上',
     items: [
       '金額入力を＋ボタンから自動で開くポップアップ電卓へ刷新',
@@ -374,6 +384,24 @@ export const CONTINUOUS_KEEP_CATEGORY_KEY = 'kakeibo_continuous_keep_category';
 export const RECEIPT_FILTER_MODE_KEY = 'kakeibo_receipt_filter_mode';
 
 export const AMOUNT_KEYPAD_MODE_KEY = 'kakeibo_amount_keypad_mode';
+
+export const TAG_SETTINGS_KEY = 'kakeibo_tag_settings';
+
+export const MAX_TAG_NAME_LENGTH = 12;
+
+export const FIXED_COST_TAG_COLOR = '#0D9488';
+
+export const DEFAULT_TAG_SETTINGS = {
+  flag: {
+    name: 'フラグ',
+    iconId: 'flag',
+    color: '#F97316',
+  },
+  fixedCost: {
+    iconId: 'repeat',
+  },
+  custom: null,
+};
 
 export const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
 

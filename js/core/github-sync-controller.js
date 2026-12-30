@@ -39,6 +39,7 @@ import {
   dom,
   reloadMemoryState,
   resetTransientViewFilters,
+  saveTagSettings,
   state,
   syncDerivedLists,
 } from './state.js';
@@ -545,7 +546,8 @@ export async function runGithubBackup({ manual = false, forceOverwrite = false }
         transactions,
         templates,
         recurring,
-        receiptMetas
+        receiptMetas,
+        state.tagSettings
       );
       const res = await uploadBackupToGithub(config, jsonText, {
         expectedSha: ghStateBefore.lastSyncedSha,
@@ -727,6 +729,9 @@ export async function handleGithubRestore({ skipConfirm = false } = {}) {
         result.templates || [],
         result.recurring || []
       );
+      if (result.tagSettings) {
+        saveTagSettings(result.tagSettings, { triggerSync: false });
+      }
       dbRestored = true;
     } catch (err) {
       console.error(err);

@@ -10,7 +10,7 @@ import {
   saveGithubSyncConfig,
   updateGithubSyncState,
 } from '../github-sync.js';
-import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import { renderCategoryIcon, renderTagIcon, renderUiIcon } from '../icons.js';
 import {
   daysSinceIso,
   escapeHtml,
@@ -33,11 +33,15 @@ import { navigateTo, renderCurrentRoute } from '../core/router.js';
 import {
   applyThemeMode,
   dom,
+  getCustomTagConfig,
+  getFixedCostTagConfig,
+  getFlagTagConfig,
   getLocalDataByteSize,
   getLocalReceiptStats,
   hasPendingAppUpdate,
   hasUnreadChangelog,
   reloadMemoryState,
+  resetTagSettings,
   resetTransientViewFilters,
   saveBoolPref,
   saveCustomFolderYears,
@@ -139,6 +143,13 @@ export function renderSettingsView() {
     state.recurringRules.length > 0 || tplActiveCount > 0
       ? `固定費 ${enabledRecurringCount}件・定型 ${tplActiveCount}件`
       : '固定費の自動登録・定型明細の管理';
+  const flagTagCfg = getFlagTagConfig();
+  const fixedTagCfg = getFixedCostTagConfig();
+  const customTagCfg = getCustomTagConfig();
+  const tagCount = customTagCfg ? 3 : 2;
+  const tagSubText = [flagTagCfg.name, fixedTagCfg.name, customTagCfg?.name]
+    .filter(Boolean)
+    .join('・');
 
   const trashedTxCount = state.trashedTransactions.length;
   const trashedCatCount = state.trashedCategories.length;
@@ -189,17 +200,29 @@ export function renderSettingsView() {
           <button type="button" class="settings-row" id="open-categories-btn">
             <span class="settings-row__icon settings-row__icon--blue">${renderCategoryIcon('tag', 'settings-row__svg')}</span>
             <span class="settings-row__body">
-              <span class="settings-row__label">カテゴリ管理</span>
+              <span class="settings-row__label">カテゴリ</span>
               <span class="settings-row__sub">追加・編集・アイコン・カラー・並び替え（全${state.categories.length}件）</span>
             </span>
             <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
           </button>
 
-          <button type="button" class="settings-row" id="open-recurring-btn">
-            <span class="settings-row__icon settings-row__icon--teal">${renderUiIcon('repeat', 'settings-row__svg')}</span>
+          <button type="button" class="settings-row" id="open-tags-btn">
+            <span class="settings-row__icon settings-row__icon--amber">${renderTagIcon(flagTagCfg.iconId, 'settings-row__svg', { filled: true })}</span>
             <span class="settings-row__body">
               <span class="settings-row__label-row">
-                <span class="settings-row__label">固定費・定型管理</span>
+                <span class="settings-row__label">タグ</span>
+                <span class="badge-pill badge-pill--muted tabular-nums">${tagCount}件</span>
+              </span>
+              <span class="settings-row__sub">${escapeHtml(tagSubText)}</span>
+            </span>
+            <span class="row-chevron">${renderUiIcon('chevronRight', 'row-chevron__svg')}</span>
+          </button>
+
+          <button type="button" class="settings-row" id="open-recurring-btn">
+            <span class="settings-row__icon settings-row__icon--teal">${renderTagIcon(fixedTagCfg.iconId, 'settings-row__svg')}</span>
+            <span class="settings-row__body">
+              <span class="settings-row__label-row">
+                <span class="settings-row__label">固定費・定型</span>
                 ${
                   enabledRecurringCount + tplActiveCount > 0
                     ? `<span class="badge-pill badge-pill--muted tabular-nums">${enabledRecurringCount + tplActiveCount}件</span>`
@@ -436,6 +459,9 @@ export function renderSettingsView() {
   }
   document.getElementById('open-categories-btn').addEventListener('click', () => {
     navigateTo('#/settings/categories');
+  });
+  document.getElementById('open-tags-btn').addEventListener('click', () => {
+    navigateTo('#/settings/tags');
   });
   document.getElementById('open-recurring-btn').addEventListener('click', () => {
     navigateTo('#/settings/recurring');
@@ -725,6 +751,7 @@ function openResetFlowDialog() {
         bumpGithubSyncGeneration();
         cancelGithubAutoSyncTimer();
         await resetAllData();
+        resetTagSettings();
         clearLastBackupAt();
         // 初期化後の空データで GitHub 上のバックアップが自動上書きされないよう自動同期を一時 OFF にする
         const existingGh = getGithubSyncConfig();

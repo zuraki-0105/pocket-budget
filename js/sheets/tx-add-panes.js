@@ -3,7 +3,7 @@
  */
 
 import { SYSTEM_CATEGORY_IDS } from '../db.js';
-import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import { renderCategoryIcon, renderTagIcon, renderUiIcon } from '../icons.js';
 import {
   MAX_MEMO_LENGTH,
   MAX_TRANSACTION_NAME_LENGTH,
@@ -26,6 +26,7 @@ import { navigateTo } from '../core/router.js';
 import {
   dom,
   getCategoryMap,
+  getFixedCostTagConfig,
   getSortedTemplates,
   saveStringPref,
   state,
@@ -46,6 +47,7 @@ import {
   renderAmountFieldWithCalcHtml,
   renderCategoryPickerSectionHtml,
   renderInlineTxEditorHtml,
+  renderTagBadgesHtml,
   renderTagPickerFieldHtml,
   revokeDraftReceiptUrls,
 } from './tx-form-helpers.js';
@@ -161,6 +163,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             key: 'tplform',
             flagged: tf.flagged,
             fixedCost: tf.fixedCost,
+            customTag: tf.customTag,
           })}
         </div>
       `;
@@ -247,6 +250,10 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
         getFixedCost: () => Boolean(tf.fixedCost),
         setFixedCost: (v) => {
           tf.fixedCost = v;
+        },
+        getCustomTag: () => Boolean(tf.customTag),
+        setCustomTag: (v) => {
+          tf.customTag = v;
         },
       });
     } else if (sheet.templateMode === 'pick' && sheet.templatePick) {
@@ -340,16 +347,11 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                           <span class="tx-row__body">
                             <span class="tx-row__title-row">
                               <span class="tx-row__cat">${renderTransactionTitleHtml(catName, tpl.name, color)}</span>
-                              ${
-                                tpl.flagged
-                                  ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
-                                  : ''
-                              }
-                              ${
-                                tpl.fixedCost
-                                  ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
-                                  : ''
-                              }
+                              ${renderTagBadgesHtml({
+                                flagged: Boolean(tpl.flagged),
+                                fixedCost: Boolean(tpl.fixedCost),
+                                customTag: Boolean(tpl.customTag),
+                              })}
                             </span>
                             ${
                               tpl.memo
@@ -396,7 +398,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             <span class="sheet-tab-toolbar__title">登録済みの定型（${state.templates.length}件）</span>
             <div class="sheet-tab-toolbar__btns">
               <button type="button" class="sheet-mini-btn" id="open-recurring-from-sheet-btn">
-                ${renderUiIcon('repeat', 'sheet-mini-btn__svg')}
+                ${renderTagIcon(getFixedCostTagConfig().iconId, 'sheet-mini-btn__svg')}
                 <span>固定費・管理</span>
               </button>
               <button type="button" class="sheet-mini-btn sheet-mini-btn--primary" id="open-template-create-btn">
@@ -442,6 +444,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
           sheet.templateMode = 'pick';
           sheet.flagged = Boolean(tpl.flagged);
           sheet.fixedCost = Boolean(tpl.fixedCost);
+          sheet.customTag = Boolean(tpl.customTag);
           sheet.templatePick = {
             sourceId: tpl.id,
             type: tpl.type,

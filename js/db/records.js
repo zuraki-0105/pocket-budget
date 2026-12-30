@@ -154,6 +154,78 @@ export async function setTransactionFlagged(id, flagged) {
 }
 
 /**
+ * トランザクションの任意タグ状態を更新
+ */
+export async function setTransactionCustomTag(id, customTag) {
+  const db = await initDatabase();
+  const tx = db.transaction(STORE_TRANSACTIONS, 'readwrite');
+  const store = tx.objectStore(STORE_TRANSACTIONS);
+  const item = await requestToPromise(store.get(id));
+  if (!item) {
+    tx.abort();
+    throw new Error('対象の記録が見つかりません。');
+  }
+  const updated = { ...item, customTag: Boolean(customTag), updatedAt: Date.now() };
+  if (!updated.customTag) delete updated.customTag;
+  store.put(updated);
+  await transactionToPromise(tx);
+  notifyDataMutated();
+  return updated;
+}
+
+/**
+ * 全明細・定型・固定費ルールから任意タグ（customTag）を一括削除（任意タグ削除時の整合性確保）
+ */
+export async function clearAllCustomTags() {
+  const db = await initDatabase();
+  const tx = db.transaction(
+    [STORE_TRANSACTIONS, STORE_TEMPLATES, STORE_RECURRING],
+    'readwrite'
+  );
+  const txStore = tx.objectStore(STORE_TRANSACTIONS);
+  const tplStore = tx.objectStore(STORE_TEMPLATES);
+  const recStore = tx.objectStore(STORE_RECURRING);
+
+  const [txs, tpls, recs] = await Promise.all([
+    requestToPromise(txStore.getAll()),
+    requestToPromise(tplStore.getAll()),
+    requestToPromise(recStore.getAll()),
+  ]);
+
+  const now = Date.now();
+  let mutated = false;
+  for (const item of txs) {
+    if (item && item.customTag) {
+      const next = { ...item, updatedAt: now };
+      delete next.customTag;
+      txStore.put(next);
+      mutated = true;
+    }
+  }
+  for (const item of tpls) {
+    if (item && item.customTag) {
+      const next = { ...item, updatedAt: now };
+      delete next.customTag;
+      tplStore.put(next);
+      mutated = true;
+    }
+  }
+  for (const item of recs) {
+    if (item && item.customTag) {
+      const next = { ...item, updatedAt: now };
+      delete next.customTag;
+      recStore.put(next);
+      mutated = true;
+    }
+  }
+
+  await transactionToPromise(tx);
+  if (mutated) {
+    notifyDataMutated();
+  }
+}
+
+/**
  * トランザクションの履歴表示削除フラグを更新（null で復元）
  */
 export async function setTransactionHistoryDeleted(id, deletedAt) {

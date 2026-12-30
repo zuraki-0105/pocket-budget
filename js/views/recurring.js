@@ -9,7 +9,7 @@ import {
   putTemplatesBatch,
   removeRecurringRule,
 } from '../db.js';
-import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import { renderCategoryIcon, renderTagIcon, renderUiIcon } from '../icons.js';
 import {
   escapeHtml,
   formatCurrency,
@@ -39,6 +39,7 @@ import { navigateTo, renderCurrentRoute } from '../core/router.js';
 import {
   dom,
   getCategoryMap,
+  getFixedCostTagConfig,
   getSortedTemplates,
   saveStringPref,
   state,
@@ -53,6 +54,7 @@ import {
 } from '../core/ui-feedback.js';
 import { openRecurringSheet, openTemplateSheet } from '../sheets/recurring-sheet.js';
 import { renderAddSheetPane } from '../sheets/tx-add-panes.js';
+import { renderTagBadgesHtml } from '../sheets/tx-form-helpers.js';
 import { abortCategoryReorder } from './categories.js';
 
 export function renderTemplateSortControlsHtml() {
@@ -198,7 +200,7 @@ export function renderRecurringView() {
         ${renderUiIcon('chevronLeft', 'back-btn__svg')}
         <span>設定</span>
       </button>
-      <h1 class="header-title">固定費・定型管理</h1>
+      <h1 class="header-title">固定費・定型</h1>
       <button type="button" class="header-text-btn" id="rec-add-btn">＋ 追加</button>
     </div>
   `;
@@ -222,7 +224,7 @@ export function renderRecurringView() {
         aria-selected="${activeTab === 'recurring'}"
         class="segmented__btn ${activeTab === 'recurring' ? 'is-active' : ''}"
         data-rec-manage-tab="recurring"
-      >${renderUiIcon('repeat', 'segmented__icon')}<span>固定費 (${state.recurringRules.length})</span></button>
+      >${renderTagIcon(getFixedCostTagConfig().iconId, 'segmented__icon')}<span>固定費 (${state.recurringRules.length})</span></button>
       <button
         type="button"
         role="tab"
@@ -304,16 +306,11 @@ export function renderRecurringView() {
                         <span class="tx-row__body">
                           <span class="tx-row__title-row">
                             <span class="tx-row__cat">${renderTransactionTitleHtml(catName, tpl.name, color)}</span>
-                            ${
-                              tpl.flagged
-                                ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
-                                : ''
-                            }
-                            ${
-                              tpl.fixedCost
-                                ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
-                                : ''
-                            }
+                            ${renderTagBadgesHtml({
+                              flagged: Boolean(tpl.flagged),
+                              fixedCost: Boolean(tpl.fixedCost),
+                              customTag: Boolean(tpl.customTag),
+                            })}
                           </span>
                           ${
                             tpl.memo
@@ -491,16 +488,11 @@ export function renderRecurringView() {
                       <span class="rec-row__body">
                         <span class="rec-row__title-row">
                           <span class="rec-row__title">${renderTransactionTitleHtml(catName, rule.name, color)}</span>
-                          ${
-                            rule.flagged
-                              ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
-                              : ''
-                          }
-                          ${
-                            isRecurringRuleFixedCost(rule)
-                              ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
-                              : ''
-                          }
+                          ${renderTagBadgesHtml({
+                            flagged: Boolean(rule.flagged),
+                            fixedCost: isRecurringRuleFixedCost(rule),
+                            customTag: Boolean(rule.customTag),
+                          })}
                         </span>
                         <span class="rec-row__meta">
                           <span class="rec-day-pill">${escapeHtml(dayLabel)}</span>
@@ -570,7 +562,7 @@ export function renderRecurringView() {
         pendingCount > 0
           ? `
             <button type="button" class="btn btn--secondary btn--full rec-apply-btn" id="rec-apply-month-btn">
-              ${renderUiIcon('repeat', 'btn__svg')}
+              ${renderTagIcon(getFixedCostTagConfig().iconId, 'btn__svg')}
               <span>${today.month}月分の未反映（${pendingCount}件）を今すぐまとめて登録</span>
             </button>
           `

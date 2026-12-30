@@ -424,7 +424,7 @@ export function renderCategoriesView() {
         ${renderUiIcon('chevronLeft', 'back-btn__svg')}
         <span>設定</span>
       </button>
-      <h1 class="header-title">カテゴリ管理</h1>
+      <h1 class="header-title">カテゴリ</h1>
       <button type="button" class="header-text-btn" id="cat-add-btn">＋ 追加</button>
     </div>
   `;

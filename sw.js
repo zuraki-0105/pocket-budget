@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-shell-v39';
+const CACHE_NAME = 'kakeibo-shell-v40';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -36,6 +36,7 @@ const APP_SHELL_ASSETS = [
   './js/views/changelog.js',
   './js/views/trash.js',
   './js/views/categories.js',
+  './js/views/tags.js',
   './js/views/recurring.js',
   './js/sheets/tx-form-helpers.js',
   './js/sheets/tx-add-panes.js',
@@ -44,6 +45,7 @@ const APP_SHELL_ASSETS = [
   './js/sheets/tx-filter-sheet.js',
   './js/sheets/receipt-modal.js',
   './js/sheets/category-sheet.js',
+  './js/sheets/tag-sheet.js',
   './js/sheets/recurring-sheet.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

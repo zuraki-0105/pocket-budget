@@ -35,6 +35,7 @@ import { cleanupGuideScrollSpy, renderGuideView } from '../views/guide.js';
 import { renderMonthView } from '../views/month.js';
 import { renderRecurringView } from '../views/recurring.js';
 import { renderSettingsView } from '../views/settings.js';
+import { renderTagsView } from '../views/tags.js';
 import { renderTrashView } from '../views/trash.js';
 
 export function parseHashRoute(hashStr) {
@@ -80,6 +81,10 @@ export function parseHashRoute(hashStr) {
 
   if (clean === '/settings/categories' || clean === '/settings/categories/') {
     return { view: 'categories' };
+  }
+
+  if (clean === '/settings/tags' || clean === '/settings/tags/') {
+    return { view: 'tags' };
   }
 
   if (clean === '/settings/recurring' || clean === '/settings/recurring/') {
@@ -130,6 +135,7 @@ function getTransitionKind(prev, next) {
   if (prev.view === 'folderYear' && next.view === 'month') return 'slide-forward';
   const settingsSubViews = new Set([
     'categories',
+    'tags',
     'recurring',
     'backup',
     'trash',
@@ -242,6 +248,9 @@ export function renderRouteContent(route) {
     case 'categories':
       renderCategoriesView();
       break;
+    case 'tags':
+      renderTagsView();
+      break;
     case 'recurring':
       renderRecurringView();
       break;
@@ -274,9 +283,11 @@ function getRouteDocumentTitle(route) {
     case 'settings':
       return '設定 | 家計簿';
     case 'categories':
-      return 'カテゴリ管理 | 家計簿';
+      return 'カテゴリ | 家計簿';
+    case 'tags':
+      return 'タグ | 家計簿';
     case 'recurring':
-      return '固定費・定型管理 | 家計簿';
+      return '固定費・定型 | 家計簿';
     case 'backup':
       return 'バックアップ・出力 | 家計簿';
     case 'guide':
@@ -343,6 +354,7 @@ export function renderBottomNav() {
       active:
         activeView === 'settings' ||
         activeView === 'categories' ||
+        activeView === 'tags' ||
         activeView === 'recurring' ||
         activeView === 'backup' ||
         activeView === 'trash' ||

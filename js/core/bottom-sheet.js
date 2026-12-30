@@ -178,7 +178,7 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
 /* --- 旧世代 iOS でのキーボード表示中・保存ボタン 1 回目タップ空振り防止 --- */
 export function setupReliableSheetSaveTap() {
   const SAVE_BTN_SELECTOR =
-    '#tx-top-save-btn, #tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn, #filter-popup-done-btn';
+    '#tx-top-save-btn, #tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn, #tag-save-btn, #filter-popup-done-btn';
   const MAX_TAP_MOVE_PX = 16;
 
   let activeTap = null;

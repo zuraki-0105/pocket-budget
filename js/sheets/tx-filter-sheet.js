@@ -1,11 +1,11 @@
 /**
  * 月別画面・明細絞り込みポップアップ
- * - 収支（支出 / 収入）、フラグ（フラグ / 固定費）をそれぞれ独立して選択可能
+ * - 収支（支出 / 収入）、タグ（フラグ / 固定費 / 任意タグ / 写真あり）をそれぞれ独立して選択可能
  * - 「カテゴリ」をタップするとアイコン付きカテゴリ一覧が下に展開し、複数選択可能
  * - タップ時は DOM を作り直さず差分のみ部分更新し、ちらつき・レイアウトズレを防止
  */
 
-import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import { renderCategoryIcon, renderTagIcon, renderUiIcon } from '../icons.js';
 import { escapeHtml, hexToRgba } from '../utils.js';
 import { closeBottomSheet, openBottomSheet } from '../core/bottom-sheet.js';
 import { MONTH_ALL_SCOPE_PAGE_SIZE } from '../core/constants.js';
@@ -13,10 +13,14 @@ import {
   dom,
   getCategoriesByType,
   getCategoryMap,
+  getCustomTagConfig,
+  getFixedCostTagConfig,
+  getFlagTagConfig,
   state,
 } from '../core/state.js';
 import { closeOpenSwipeRow } from '../core/swipe-row.js';
 import { focusWithoutScroll } from '../core/ui-feedback.js';
+import { buildTagStyleAttr } from './tx-form-helpers.js';
 
 /**
  * 絞り込み状態の整合性を補正（削除済みカテゴリ・選択種別と不整合なカテゴリを除外）
@@ -46,6 +50,9 @@ export function sanitizeMonthFilterState() {
     cleaned.push(id);
   }
   state.monthFilterCategoryIds = cleaned;
+  if (!getCustomTagConfig()) {
+    state.monthFilterCustomTag = false;
+  }
 }
 
 /**
@@ -56,6 +63,7 @@ export function getActiveMonthFilterCount() {
   if (state.monthFilterTypes.length > 0) count += state.monthFilterTypes.length;
   if (state.monthFilterFlagged) count += 1;
   if (state.monthFilterFixedCost) count += 1;
+  if (state.monthFilterCustomTag && getCustomTagConfig()) count += 1;
   if (state.monthFilterHasReceipt) count += 1;
   if (state.monthFilterCategoryIds.length > 0) {
     count += state.monthFilterCategoryIds.length;
@@ -182,8 +190,11 @@ function syncFilterPopupUi({ animateDrawer = false, forceRebuildCats = false } =
 
   const isExpenseOn = state.monthFilterTypes.includes('expense');
   const isIncomeOn = state.monthFilterTypes.includes('income');
+  const flagCfg = getFlagTagConfig();
+  const customCfg = getCustomTagConfig();
   const isFlaggedOn = Boolean(state.monthFilterFlagged);
   const isFixedOn = Boolean(state.monthFilterFixedCost);
+  const isCustomTagOn = Boolean(customCfg && state.monthFilterCustomTag);
   const isHasReceiptOn = Boolean(state.monthFilterHasReceipt);
   const selectedCatSet = new Set(state.monthFilterCategoryIds);
   const selectedCatCount = selectedCatSet.size;
@@ -202,17 +213,16 @@ function syncFilterPopupUi({ animateDrawer = false, forceRebuildCats = false } =
     'filter-option-btn__check-svg'
   );
 
-  // フラグ・固定費ボタン
+  // タグ・写真ありボタン
   const flagBtn = dom.sheetContent.querySelector('[data-filter-attr="flagged"]');
   const wasFlagged = flagBtn?.classList.contains('is-selected') ?? false;
   syncOptionButtonState(flagBtn, isFlaggedOn, 'filter-option-btn__check-svg');
   if (flagBtn && wasFlagged !== isFlaggedOn) {
-    const flagIconEl = flagBtn.querySelector('.filter-option-btn__icon--flag');
+    const flagIconEl = flagBtn.querySelector('.filter-option-btn__icon--custom-tag');
     if (flagIconEl) {
-      flagIconEl.innerHTML = renderUiIcon(
-        isFlaggedOn ? 'flagFilled' : 'flag',
-        'filter-option-btn__svg'
-      );
+      flagIconEl.innerHTML = renderTagIcon(flagCfg.iconId, 'filter-option-btn__svg', {
+        filled: isFlaggedOn,
+      });
     }
   }
   syncOptionButtonState(
@@ -220,6 +230,19 @@ function syncFilterPopupUi({ animateDrawer = false, forceRebuildCats = false } =
     isFixedOn,
     'filter-option-btn__check-svg'
   );
+  const customTagBtn = dom.sheetContent.querySelector('[data-filter-attr="customTag"]');
+  if (customTagBtn && customCfg) {
+    const wasCustom = customTagBtn.classList.contains('is-selected');
+    syncOptionButtonState(customTagBtn, isCustomTagOn, 'filter-option-btn__check-svg');
+    if (wasCustom !== isCustomTagOn) {
+      const iconEl = customTagBtn.querySelector('.filter-option-btn__icon--custom-tag');
+      if (iconEl) {
+        iconEl.innerHTML = renderTagIcon(customCfg.iconId, 'filter-option-btn__svg', {
+          filled: isCustomTagOn,
+        });
+      }
+    }
+  }
   syncOptionButtonState(
     dom.sheetContent.querySelector('[data-filter-attr="hasReceipt"]'),
     isHasReceiptOn,
@@ -334,8 +357,12 @@ export function renderMonthFilterSheetContent() {
 
   const isExpenseOn = state.monthFilterTypes.includes('expense');
   const isIncomeOn = state.monthFilterTypes.includes('income');
+  const flagCfg = getFlagTagConfig();
+  const fixedCfg = getFixedCostTagConfig();
+  const customCfg = getCustomTagConfig();
   const isFlaggedOn = Boolean(state.monthFilterFlagged);
   const isFixedOn = Boolean(state.monthFilterFixedCost);
+  const isCustomTagOn = Boolean(customCfg && state.monthFilterCustomTag);
   const isHasReceiptOn = Boolean(state.monthFilterHasReceipt);
   const selectedCatCount = state.monthFilterCategoryIds.length;
   const activeCount = getActiveMonthFilterCount();
@@ -385,20 +412,21 @@ export function renderMonthFilterSheetContent() {
           </div>
         </section>
 
-        <!-- フラグ・固定費・写真あり -->
-        <section class="filter-popup__section" aria-label="フラグ・固定費・写真ありで絞り込み">
-          <h3 class="filter-popup__label">フラグ</h3>
+        <!-- タグ・写真あり -->
+        <section class="filter-popup__section" aria-label="タグ・写真ありで絞り込み">
+          <h3 class="filter-popup__label">タグ</h3>
           <div class="filter-option-grid">
             <button
               type="button"
-              class="filter-option-btn filter-option-btn--flag ${isFlaggedOn ? 'is-selected' : ''}"
+              class="filter-option-btn filter-option-btn--custom-tag ${isFlaggedOn ? 'is-selected' : ''}"
+              style="${buildTagStyleAttr(flagCfg.color)}"
               data-filter-attr="flagged"
               aria-pressed="${isFlaggedOn}"
             >
-              <span class="filter-option-btn__icon filter-option-btn__icon--flag" aria-hidden="true">
-                ${renderUiIcon(isFlaggedOn ? 'flagFilled' : 'flag', 'filter-option-btn__svg')}
+              <span class="filter-option-btn__icon filter-option-btn__icon--custom-tag" aria-hidden="true">
+                ${renderTagIcon(flagCfg.iconId, 'filter-option-btn__svg', { filled: isFlaggedOn })}
               </span>
-              <span class="filter-option-btn__text">フラグ</span>
+              <span class="filter-option-btn__text">${escapeHtml(flagCfg.name)}</span>
               <span class="filter-option-btn__check" aria-hidden="true">
                 ${isFlaggedOn ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
               </span>
@@ -410,13 +438,34 @@ export function renderMonthFilterSheetContent() {
               aria-pressed="${isFixedOn}"
             >
               <span class="filter-option-btn__icon filter-option-btn__icon--fixed" aria-hidden="true">
-                ${renderUiIcon('repeat', 'filter-option-btn__svg')}
+                ${renderTagIcon(fixedCfg.iconId, 'filter-option-btn__svg')}
               </span>
-              <span class="filter-option-btn__text">固定費</span>
+              <span class="filter-option-btn__text">${escapeHtml(fixedCfg.name)}</span>
               <span class="filter-option-btn__check" aria-hidden="true">
                 ${isFixedOn ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
               </span>
             </button>
+            ${
+              customCfg
+                ? `
+                  <button
+                    type="button"
+                    class="filter-option-btn filter-option-btn--custom-tag ${isCustomTagOn ? 'is-selected' : ''}"
+                    style="${buildTagStyleAttr(customCfg.color)}"
+                    data-filter-attr="customTag"
+                    aria-pressed="${isCustomTagOn}"
+                  >
+                    <span class="filter-option-btn__icon filter-option-btn__icon--custom-tag" aria-hidden="true">
+                      ${renderTagIcon(customCfg.iconId, 'filter-option-btn__svg', { filled: isCustomTagOn })}
+                    </span>
+                    <span class="filter-option-btn__text">${escapeHtml(customCfg.name)}</span>
+                    <span class="filter-option-btn__check" aria-hidden="true">
+                      ${isCustomTagOn ? renderUiIcon('check', 'filter-option-btn__check-svg') : ''}
+                    </span>
+                  </button>
+                `
+                : ''
+            }
             <button
               type="button"
               class="filter-option-btn filter-option-btn--photo ${isHasReceiptOn ? 'is-selected' : ''}"
@@ -518,6 +567,7 @@ export function renderMonthFilterSheetContent() {
     state.monthFilterTypes = [];
     state.monthFilterFlagged = false;
     state.monthFilterFixedCost = false;
+    state.monthFilterCustomTag = false;
     state.monthFilterHasReceipt = false;
     state.monthFilterCategoryIds = [];
     notifyAndSync();
@@ -543,6 +593,8 @@ export function renderMonthFilterSheetContent() {
         state.monthFilterFlagged = !state.monthFilterFlagged;
       } else if (attr === 'fixedCost') {
         state.monthFilterFixedCost = !state.monthFilterFixedCost;
+      } else if (attr === 'customTag') {
+        state.monthFilterCustomTag = !state.monthFilterCustomTag;
       } else if (attr === 'hasReceipt') {
         state.monthFilterHasReceipt = !state.monthFilterHasReceipt;
       }

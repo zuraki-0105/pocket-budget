@@ -4,7 +4,7 @@
 
 import { renderDonutChart } from '../charts.js';
 import { SYSTEM_CATEGORY_IDS, getReceiptsByIds, putTransactionsBatch } from '../db.js';
-import { renderCategoryIcon, renderUiIcon } from '../icons.js';
+import { renderCategoryIcon, renderTagIcon, renderUiIcon } from '../icons.js';
 import {
   escapeHtml,
   formatCalendarCompactAmount,
@@ -12,6 +12,7 @@ import {
   formatDateString,
   formatMonthDateLabel,
   formatTransactionDisplayTitle,
+  getContrastIconColor,
   getDaysInMonth,
   getJapaneseHolidaysForYear,
   getNextYearMonth,
@@ -30,6 +31,9 @@ import {
   aggregateByCategory,
   dom,
   getCategoryMap,
+  getCustomTagConfig,
+  getFixedCostTagConfig,
+  getFlagTagConfig,
   state,
   summarizeTransactions,
   syncDerivedLists,
@@ -43,6 +47,7 @@ import {
   openMonthFilterSheet,
   sanitizeMonthFilterState,
 } from '../sheets/tx-filter-sheet.js';
+import { buildTagStyleAttr, renderTagBadgesHtml } from '../sheets/tx-form-helpers.js';
 
 let openingReceiptViewer = false;
 
@@ -321,6 +326,9 @@ export function renderMonthView(route) {
     const amountPrefix = tx.type === 'income' ? '+' : '-';
     const isFlagged = Boolean(tx.flagged);
     const isFixedCost = isTransactionFixedCost(tx);
+    const flagCfg = getFlagTagConfig();
+    const customCfg = getCustomTagConfig();
+    const isCustomTagged = Boolean(customCfg && tx.customTag);
     const receiptCount = Array.isArray(tx.receiptIds) ? tx.receiptIds.length : 0;
     const subParts = [];
     if (showFullDate) subParts.push(tx.date.replace(/-/g, '/'));
@@ -338,16 +346,11 @@ export function renderMonthView(route) {
       <span class="tx-row__body">
         <span class="tx-row__title-row">
           <span class="tx-row__cat">${renderTransactionTitleHtml(catName, tx.name, color)}</span>
-          ${
-            isFlagged
-              ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
-              : ''
-          }
-          ${
-            isFixedCost
-              ? `<span class="tx-fixed-badge" aria-label="固定費">${renderUiIcon('repeat', 'tx-fixed-badge__svg')}</span>`
-              : ''
-          }
+          ${renderTagBadgesHtml({
+            flagged: isFlagged,
+            fixedCost: isFixedCost,
+            customTag: isCustomTagged,
+          })}
         </span>
         ${
           subLine
@@ -442,6 +445,23 @@ export function renderMonthView(route) {
       `;
     }
 
+    const flagBtnTextColor = getContrastIconColor(flagCfg.color);
+    const customActionHtml = customCfg
+      ? `
+          <button
+            type="button"
+            class="swipe-row__btn swipe-row__btn--custom-tag"
+            style="background:${escapeHtml(customCfg.color)}; color:${getContrastIconColor(customCfg.color)}"
+            data-swipe-action="tertiary"
+            tabindex="-1"
+            aria-label="${escapeHtml(isCustomTagged ? `${customCfg.name}を解除` : `${customCfg.name}を付ける`)}"
+          >
+            ${renderTagIcon(customCfg.iconId, 'swipe-row__icon', { filled: isCustomTagged })}
+            <span class="swipe-row__label">${escapeHtml(isCustomTagged ? '解除' : customCfg.name)}</span>
+          </button>
+        `
+      : '';
+
     return `
       <div
         class="swipe-row"
@@ -449,15 +469,17 @@ export function renderMonthView(route) {
         data-swipe-id="${escapeHtml(tx.id)}"
       >
         <div class="swipe-row__actions" aria-hidden="true">
+          ${customActionHtml}
           <button
             type="button"
             class="swipe-row__btn swipe-row__btn--flag"
+            style="background:${escapeHtml(flagCfg.color)}; color:${flagBtnTextColor}"
             data-swipe-action="secondary"
             tabindex="-1"
-            aria-label="${isFlagged ? 'フラグを解除' : 'フラグを付ける'}"
+            aria-label="${escapeHtml(isFlagged ? `${flagCfg.name}を解除` : `${flagCfg.name}を付ける`)}"
           >
-            ${renderUiIcon(isFlagged ? 'flagFilled' : 'flag', 'swipe-row__icon')}
-            <span class="swipe-row__label">${isFlagged ? '解除' : 'フラグ'}</span>
+            ${renderTagIcon(flagCfg.iconId, 'swipe-row__icon', { filled: isFlagged })}
+            <span class="swipe-row__label">${escapeHtml(isFlagged ? '解除' : flagCfg.name)}</span>
           </button>
           <button
             type="button"
@@ -484,12 +506,21 @@ export function renderMonthView(route) {
 
   const activeMonthTab = state.monthMainTab === 'chart' ? 'chart' : 'calendar';
 
-  // カレンダー用：日別集計マップ（収入・支出・件数・フラグ／固定費有無）
+  // カレンダー用：日別集計マップ（収入・支出・件数・タグ有無）
+  const calFlagCfg = getFlagTagConfig();
+  const calCustomCfg = getCustomTagConfig();
   const daySummaryMap = new Map();
   for (const tx of monthTxs) {
     let entry = daySummaryMap.get(tx.date);
     if (!entry) {
-      entry = { income: 0, expense: 0, count: 0, hasFlag: false, hasFixedCost: false };
+      entry = {
+        income: 0,
+        expense: 0,
+        count: 0,
+        hasFlag: false,
+        hasFixedCost: false,
+        hasCustomTag: false,
+      };
       daySummaryMap.set(tx.date, entry);
     }
     if (tx.type === 'income') entry.income += tx.amount;
@@ -497,6 +528,7 @@ export function renderMonthView(route) {
     entry.count += 1;
     if (tx.flagged) entry.hasFlag = true;
     if (isTransactionFixedCost(tx)) entry.hasFixedCost = true;
+    if (calCustomCfg && tx.customTag) entry.hasCustomTag = true;
   }
 
   const buildCalendarCardHtml = () => {
@@ -538,11 +570,17 @@ export function renderMonthView(route) {
         >
           <span class="cal-cell__day tabular-nums">${day}</span>
           ${
-            ds?.hasFlag || ds?.hasFixedCost
+            ds?.hasFlag || ds?.hasFixedCost || ds?.hasCustomTag
               ? `<span class="cal-cell__dots" aria-hidden="true">${
-                  ds.hasFlag ? '<span class="cal-cell__flag-dot"></span>' : ''
+                  ds.hasFlag
+                    ? `<span class="cal-cell__flag-dot" style="background:${escapeHtml(calFlagCfg.color)}"></span>`
+                    : ''
                 }${
                   ds.hasFixedCost ? '<span class="cal-cell__fixed-dot"></span>' : ''
+                }${
+                  ds.hasCustomTag && calCustomCfg
+                    ? `<span class="cal-cell__custom-dot" style="background:${escapeHtml(calCustomCfg.color)}"></span>`
+                    : ''
                 }</span>`
               : ''
           }
@@ -648,6 +686,9 @@ export function renderMonthView(route) {
       if (state.monthFilterFixedCost && !isTransactionFixedCost(tx)) {
         return false;
       }
+      if (state.monthFilterCustomTag && getCustomTagConfig() && !tx.customTag) {
+        return false;
+      }
       if (
         state.monthFilterHasReceipt &&
         (!Array.isArray(tx.receiptIds) || tx.receiptIds.length === 0)
@@ -714,6 +755,7 @@ export function renderMonthView(route) {
       state.monthFilterTypes.length > 0 ||
       state.monthFilterFlagged ||
       state.monthFilterFixedCost ||
+      Boolean(state.monthFilterCustomTag && getCustomTagConfig()) ||
       state.monthFilterHasReceipt ||
       state.monthFilterCategoryIds.length > 0 ||
       searchTerms.length > 0 ||
@@ -903,20 +945,32 @@ export function renderMonthView(route) {
         </button>
       `);
     }
+    const flagCfg = getFlagTagConfig();
+    const fixedCfg = getFixedCostTagConfig();
+    const customCfg = getCustomTagConfig();
     if (state.monthFilterFlagged) {
       activeChips.push(`
-        <button type="button" class="tx-active-chip tx-active-chip--flag" data-remove-filter="attr:flagged" aria-label="フラグの絞り込みを解除">
-          ${renderUiIcon('flagFilled', 'tx-active-chip__icon')}
-          <span>フラグ</span>
+        <button type="button" class="tx-active-chip tx-active-chip--custom-tag" style="${buildTagStyleAttr(flagCfg.color)}" data-remove-filter="attr:flagged" aria-label="${escapeHtml(flagCfg.name)}の絞り込みを解除">
+          ${renderTagIcon(flagCfg.iconId, 'tx-active-chip__icon', { filled: true })}
+          <span>${escapeHtml(flagCfg.name)}</span>
           ${renderUiIcon('close', 'tx-active-chip__close')}
         </button>
       `);
     }
     if (state.monthFilterFixedCost) {
       activeChips.push(`
-        <button type="button" class="tx-active-chip tx-active-chip--fixed" data-remove-filter="attr:fixedCost" aria-label="固定費の絞り込みを解除">
-          ${renderUiIcon('repeat', 'tx-active-chip__icon')}
-          <span>固定費</span>
+        <button type="button" class="tx-active-chip tx-active-chip--fixed" data-remove-filter="attr:fixedCost" aria-label="${escapeHtml(fixedCfg.name)}の絞り込みを解除">
+          ${renderTagIcon(fixedCfg.iconId, 'tx-active-chip__icon')}
+          <span>${escapeHtml(fixedCfg.name)}</span>
+          ${renderUiIcon('close', 'tx-active-chip__close')}
+        </button>
+      `);
+    }
+    if (state.monthFilterCustomTag && customCfg) {
+      activeChips.push(`
+        <button type="button" class="tx-active-chip tx-active-chip--custom-tag" style="${buildTagStyleAttr(customCfg.color)}" data-remove-filter="attr:customTag" aria-label="${escapeHtml(customCfg.name)}の絞り込みを解除">
+          ${renderTagIcon(customCfg.iconId, 'tx-active-chip__icon', { filled: true })}
+          <span>${escapeHtml(customCfg.name)}</span>
           ${renderUiIcon('close', 'tx-active-chip__close')}
         </button>
       `);
@@ -1268,6 +1322,7 @@ export function renderMonthView(route) {
     state.monthFilterTypes = [];
     state.monthFilterFlagged = false;
     state.monthFilterFixedCost = false;
+    state.monthFilterCustomTag = false;
     state.monthFilterHasReceipt = false;
     state.monthFilterCategoryIds = [];
     state.monthSearchQuery = '';
@@ -1697,6 +1752,8 @@ export function renderMonthView(route) {
             state.monthFilterFlagged = false;
           } else if (kind === 'attr' && val === 'fixedCost') {
             state.monthFilterFixedCost = false;
+          } else if (kind === 'attr' && val === 'customTag') {
+            state.monthFilterCustomTag = false;
           } else if (kind === 'attr' && val === 'hasReceipt') {
             state.monthFilterHasReceipt = false;
           } else if (kind === 'cat') {

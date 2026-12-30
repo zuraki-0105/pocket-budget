@@ -183,6 +183,9 @@ export async function processDueRecurringRules({
         if (rule.flagged) {
           txRecord.flagged = true;
         }
+        if (rule.customTag) {
+          txRecord.customTag = true;
+        }
         newTxs.push(txRecord);
         if (shouldAdvanceLastGenerated && (!latestYm || ym > latestYm)) {
           latestYm = ym;

@@ -3,8 +3,9 @@
  */
 
 import { SYSTEM_CATEGORY_IDS, isQuotaExceededError, putTemplate } from '../db.js';
-import { renderUiIcon } from '../icons.js';
+import { renderTagIcon, renderUiIcon } from '../icons.js';
 import {
+  escapeHtml,
   formatDateString,
   generateId,
   getTodayParts,
@@ -22,6 +23,9 @@ import { SWIPE_LOCK_SLOP_PX, rubberBand } from '../core/page-transition.js';
 import { renderCurrentRoute } from '../core/router.js';
 import {
   dom,
+  getCustomTagConfig,
+  getFixedCostTagConfig,
+  getFlagTagConfig,
   getNextTemplateTopOrder,
   state,
   syncDerivedLists,
@@ -32,6 +36,7 @@ import { renderAddSheetPane } from './tx-add-panes.js';
 import { handleSaveTransaction, renderEditTransactionSheet } from './tx-edit-sheet.js';
 import {
   ADD_SHEET_TABS,
+  buildTagStyleAttr,
   closeAmountKeypadPopup,
   createEmptyAddDraft,
   getActiveAddDraft,
@@ -101,6 +106,7 @@ export function openTransactionSheet(existingTx) {
       memo: existingTx.memo || '',
       flagged: Boolean(existingTx.flagged),
       fixedCost: isTransactionFixedCost(existingTx),
+      customTag: Boolean(existingTx.customTag),
       saveAsTemplate: false,
       receiptIds: Array.isArray(existingTx.receiptIds) ? [...existingTx.receiptIds] : [],
       pendingReceipts: [],
@@ -121,6 +127,7 @@ export function openTransactionSheet(existingTx) {
       continuousMode: false,
       flagged: false,
       fixedCost: false,
+      customTag: false,
       manualForm: createEmptyAddDraft('expense'),
       templateMode: 'list',    // 'list' | 'pick' | 'create' | 'edit'
       templatePick: null,
@@ -171,6 +178,7 @@ export function openTemplateFormInSheet(existingTemplate = null) {
     memo: isEdit ? existingTemplate.memo || '' : '',
     flagged: isEdit ? Boolean(existingTemplate.flagged) : false,
     fixedCost: isEdit ? Boolean(existingTemplate.fixedCost) : false,
+    customTag: isEdit ? Boolean(existingTemplate.customTag) : false,
   };
 
   setAddSheetTab('templates', { animate: true });
@@ -386,6 +394,7 @@ function submitActiveAddSheet() {
     date: cur.date,
     flagged: cur.flagged,
     fixedCost: cur.fixedCost,
+    customTag: cur.customTag,
     saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
     receiptIds: activeDraft.receiptIds || [],
     pendingReceipts: activeDraft.pendingReceipts || [],
@@ -528,13 +537,21 @@ export function syncAddSheetFooter() {
       ? '定型を選択してください'
       : '履歴を選択してください';
 
-  // 初回のみ DOM を構築し、以降は既存ボタン要素を破棄せず差分更新（タップ空振り防止）
-  if (dock.getAttribute('data-dock-mode') !== 'tx') {
+  const flagCfg = getFlagTagConfig();
+  const fixedCfg = getFixedCostTagConfig();
+  const customCfg = getCustomTagConfig();
+  const dockTagKey = `${flagCfg.name}|${flagCfg.iconId}|${flagCfg.color}|${fixedCfg.iconId}|${customCfg ? `${customCfg.name}|${customCfg.iconId}|${customCfg.color}` : 'none'}`;
+
+  // 初回またはタグ設定変更時のみ DOM を構築し、以降は既存ボタン要素を破棄せず差分更新（タップ空振り防止）
+  if (
+    dock.getAttribute('data-dock-mode') !== 'tx' ||
+    dock.getAttribute('data-dock-tags') !== dockTagKey
+  ) {
     dock.setAttribute('data-dock-mode', 'tx');
+    dock.setAttribute('data-dock-tags', dockTagKey);
     dock.innerHTML = `
       <div class="sheet-dock__date-row">
         <div class="sheet-dock__date-wrap">
-          <label class="sheet-dock__date-label" for="tx-date-input">日付</label>
           <div class="date-stepper">
             <button
               type="button"
@@ -548,6 +565,7 @@ export function syncAddSheetFooter() {
               type="date"
               id="tx-date-input"
               class="date-stepper__input tabular-nums"
+              aria-label="日付"
               required
             >
             <button
@@ -561,21 +579,35 @@ export function syncAddSheetFooter() {
           </div>
         </div>
         <div class="sheet-dock__marks">
+          ${
+            customCfg
+              ? `<button
+                  type="button"
+                  class="dock-tag-btn dock-custom-tag-btn"
+                  id="tx-custom-tag-toggle-btn"
+                  style="${buildTagStyleAttr(customCfg.color)}"
+                  aria-pressed="false"
+                  aria-label="${escapeHtml(customCfg.name)}を切り替え"
+                  title="${escapeHtml(customCfg.name)}"
+                ></button>`
+              : ''
+          }
           <button
             type="button"
-            class="dock-flag-btn"
+            class="dock-tag-btn dock-flag-btn"
             id="tx-flag-toggle-btn"
+            style="${buildTagStyleAttr(flagCfg.color)}"
             aria-pressed="false"
-            aria-label="フラグを切り替え"
-            title="フラグ"
+            aria-label="${escapeHtml(flagCfg.name)}を切り替え"
+            title="${escapeHtml(flagCfg.name)}"
           ></button>
           <button
             type="button"
-            class="dock-fixed-btn"
+            class="dock-tag-btn dock-fixed-btn"
             id="tx-fixed-toggle-btn"
             aria-pressed="false"
-            aria-label="固定費マークを切り替え"
-            title="固定費"
+            aria-label="${escapeHtml(fixedCfg.name)}を切り替え"
+            title="${escapeHtml(fixedCfg.name)}"
           ></button>
         </div>
       </div>
@@ -609,6 +641,16 @@ export function syncAddSheetFooter() {
       });
     });
 
+    const customTagBtnInit = document.getElementById('tx-custom-tag-toggle-btn');
+    if (customTagBtnInit) {
+      customTagBtnInit.addEventListener('click', () => {
+        const cur = state.sheet;
+        if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+        cur.customTag = !cur.customTag;
+        syncAddSheetFooter();
+      });
+    }
+
     document.getElementById('tx-flag-toggle-btn').addEventListener('click', () => {
       const cur = state.sheet;
       if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
@@ -633,28 +675,45 @@ export function syncAddSheetFooter() {
     dateInput.value = sheet.date;
   }
 
+  const customTagBtn = document.getElementById('tx-custom-tag-toggle-btn');
+  if (customTagBtn && customCfg) {
+    const customActive = Boolean(sheet.customTag);
+    const customStr = `${customActive}:${customCfg.iconId}`;
+    customTagBtn.classList.toggle('is-active', customActive);
+    customTagBtn.setAttribute('aria-pressed', String(customActive));
+    if (customTagBtn.getAttribute('data-custom-rendered') !== customStr) {
+      customTagBtn.setAttribute('data-custom-rendered', customStr);
+      customTagBtn.innerHTML = renderTagIcon(
+        customCfg.iconId,
+        'dock-flag-btn__svg',
+        { filled: customActive }
+      );
+    }
+  }
+
   const flagBtn = document.getElementById('tx-flag-toggle-btn');
   if (flagBtn) {
-    const flagStr = String(Boolean(sheet.flagged));
-    flagBtn.classList.toggle('is-active', Boolean(sheet.flagged));
-    flagBtn.setAttribute('aria-pressed', flagStr);
+    const flagActive = Boolean(sheet.flagged);
+    const flagStr = `${flagActive}:${flagCfg.iconId}`;
+    flagBtn.classList.toggle('is-active', flagActive);
+    flagBtn.setAttribute('aria-pressed', String(flagActive));
     if (flagBtn.getAttribute('data-flag-rendered') !== flagStr) {
       flagBtn.setAttribute('data-flag-rendered', flagStr);
-      flagBtn.innerHTML = renderUiIcon(
-        sheet.flagged ? 'flagFilled' : 'flag',
-        'dock-flag-btn__svg'
-      );
+      flagBtn.innerHTML = renderTagIcon(flagCfg.iconId, 'dock-flag-btn__svg', {
+        filled: flagActive,
+      });
     }
   }
 
   const fixedBtn = document.getElementById('tx-fixed-toggle-btn');
   if (fixedBtn) {
-    const fixedStr = String(Boolean(sheet.fixedCost));
-    fixedBtn.classList.toggle('is-active', Boolean(sheet.fixedCost));
-    fixedBtn.setAttribute('aria-pressed', fixedStr);
+    const fixedActive = Boolean(sheet.fixedCost);
+    const fixedStr = `${fixedActive}:${fixedCfg.iconId}`;
+    fixedBtn.classList.toggle('is-active', fixedActive);
+    fixedBtn.setAttribute('aria-pressed', String(fixedActive));
     if (fixedBtn.getAttribute('data-fixed-rendered') !== fixedStr) {
       fixedBtn.setAttribute('data-fixed-rendered', fixedStr);
-      fixedBtn.innerHTML = renderUiIcon('repeat', 'dock-fixed-btn__svg');
+      fixedBtn.innerHTML = renderTagIcon(fixedCfg.iconId, 'dock-fixed-btn__svg');
     }
   }
 
@@ -691,6 +750,7 @@ export function resetAddSheetForContinuousEntry(savedForm, { createdTemplate = f
 
   sheet.flagged = false;
   sheet.fixedCost = false;
+  sheet.customTag = false;
 
   if (sheet.tab === 'manual') {
     revokeDraftReceiptUrls(sheet.manualForm);
@@ -991,6 +1051,9 @@ export async function handleSaveTemplate(tf) {
   }
   if (tf.fixedCost) {
     record.fixedCost = true;
+  }
+  if (tf.customTag && getCustomTagConfig()) {
+    record.customTag = true;
   }
   if (
     tf.isEdit &&

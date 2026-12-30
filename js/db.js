@@ -13,11 +13,13 @@ export {
   getInitialSeedCategories,
   initDatabase,
   isQuotaExceededError,
+  notifyDataMutated,
   setOnDataMutated,
 } from './db/connection.js';
 
 export {
   applyRecurringTransactionsBatch,
+  clearAllCustomTags,
   countTransactionsByCategory,
   getAllCategories,
   getAllRecurringRules,
@@ -34,6 +36,7 @@ export {
   removeTemplate,
   removeTransaction,
   setCategoryFavorite,
+  setTransactionCustomTag,
   setTransactionFlagged,
   setTransactionHistoryDeleted,
 } from './db/records.js';
