@@ -769,6 +769,25 @@ export function formatTransactionDisplayTitle(categoryName, itemName) {
 }
 
 /**
+ * 明細・定型・固定費の表示タイトル HTML を生成
+ * - カテゴリ名にカテゴリ色を薄くしたマーカー背景を塗り、名前がある場合は「-名前」をカテゴリ未満・メモ以上のサイズで表示
+ */
+export function renderTransactionTitleHtml(
+  categoryName,
+  itemName,
+  categoryColor = '#64748B'
+) {
+  const base = String(categoryName || '未分類');
+  const trimmedName = String(itemName ?? '').trim();
+  const markerLight = hexToRgba(categoryColor, 0.18);
+  const markerDark = hexToRgba(categoryColor, 0.30);
+  const markerStyle = `--tx-cat-marker:${markerLight}; --tx-cat-marker-dark:${markerDark};`;
+  const catSpan = `<span class="tx-title__cat ${trimmedName ? 'has-name' : ''}" style="${markerStyle}">${escapeHtml(base)}</span>`;
+  if (!trimmedName) return catSpan;
+  return `${catSpan}<span class="tx-title__name"><span class="tx-title__sep" aria-hidden="true">-</span>${escapeHtml(trimmedName)}</span>`;
+}
+
+/**
  * メモの検証（trim後 0〜100文字）
  */
 export function validateMemo(raw) {

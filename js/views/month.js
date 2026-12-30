@@ -20,6 +20,7 @@ import {
   hexToRgba,
   isTransactionFixedCost,
   parseDateString,
+  renderTransactionTitleHtml,
 } from '../utils.js';
 import { CALENDAR_DATE_HOLD_MS, MONTH_ALL_SCOPE_PAGE_SIZE } from '../core/constants.js';
 import { ensureReceiptBlobFromGithub } from '../core/github-sync-controller.js';
@@ -336,7 +337,7 @@ export function renderMonthView(route) {
       </span>
       <span class="tx-row__body">
         <span class="tx-row__title-row">
-          <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+          <span class="tx-row__cat">${renderTransactionTitleHtml(catName, tx.name, color)}</span>
           ${
             isFlagged
               ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
@@ -612,6 +613,8 @@ export function renderMonthView(route) {
     const isAllScope = state.monthSearchScope === 'all';
     const activeCalDate =
       activeMonthTab === 'calendar' && !isAllScope ? state.monthSelectedDate : null;
+    const activeChartCategoryId =
+      activeMonthTab === 'chart' && !isAllScope ? state.monthSelectedCategoryId : null;
     const sourceTxs = isAllScope ? state.transactions : monthTxs;
     const rawQuery = (state.monthSearchQuery || '').trim();
     const searchTerms = rawQuery
@@ -625,6 +628,12 @@ export function renderMonthView(route) {
 
     const filteredTxs = sourceTxs.filter((tx) => {
       if (activeCalDate && tx.date !== activeCalDate) {
+        return false;
+      }
+      if (
+        activeChartCategoryId &&
+        (tx.categoryId !== activeChartCategoryId || tx.type !== state.monthChartType)
+      ) {
         return false;
       }
       if (
@@ -657,6 +666,7 @@ export function renderMonthView(route) {
     return {
       isAllScope,
       activeCalDate,
+      activeChartCategoryId,
       sourceTxs,
       rawQuery,
       searchTerms,
@@ -670,6 +680,7 @@ export function renderMonthView(route) {
     const {
       isAllScope,
       activeCalDate,
+      activeChartCategoryId,
       sourceTxs,
       rawQuery,
       searchTerms,
@@ -708,7 +719,8 @@ export function renderMonthView(route) {
       searchTerms.length > 0 ||
       isAllScope;
 
-    const hasActiveFilter = hasOtherFilter || Boolean(activeCalDate);
+    const hasActiveFilter =
+      hasOtherFilter || Boolean(activeCalDate) || Boolean(activeChartCategoryId);
 
     // 全期間など大量件数時は表示上限を設け、残り件数を「さらに表示」で段階描画する
     const maxVisible = isAllScope
@@ -845,15 +857,22 @@ export function renderMonthView(route) {
         `
       : '';
 
-    const countText = activeCalDate
-      ? `${sortedTxs.length}件`
-      : hasActiveFilter
-        ? `${sortedTxs.length} / ${sourceTxs.length}件`
-        : `${sourceTxs.length}件`;
+    const chartSelectedCat = activeChartCategoryId
+      ? catMap.get(activeChartCategoryId) || null
+      : null;
+
+    const countText =
+      activeCalDate || (activeChartCategoryId && !hasOtherFilter)
+        ? `${sortedTxs.length}件`
+        : hasActiveFilter
+          ? `${sortedTxs.length} / ${sourceTxs.length}件`
+          : `${sourceTxs.length}件`;
 
     const headingText = activeCalDate
       ? `${formatMonthDateLabel(activeCalDate)}の明細`
-      : '明細一覧';
+      : chartSelectedCat
+        ? `${chartSelectedCat.name}の明細`
+        : '明細一覧';
 
     return {
       hasActiveFilter,
@@ -929,6 +948,31 @@ export function renderMonthView(route) {
           ${renderUiIcon('close', 'tx-active-chip__close')}
         </button>
       `);
+    }
+    if (
+      activeMonthTab === 'chart' &&
+      state.monthSearchScope !== 'all' &&
+      state.monthSelectedCategoryId &&
+      !state.monthFilterCategoryIds.includes(state.monthSelectedCategoryId)
+    ) {
+      const chartCat = catMap.get(state.monthSelectedCategoryId);
+      if (chartCat) {
+        activeChips.push(`
+          <button
+            type="button"
+            class="tx-active-chip tx-active-chip--cat"
+            data-remove-filter="chartCat:${escapeHtml(chartCat.id)}"
+            aria-label="グラフ選択中の${escapeHtml(chartCat.name)}の絞り込みを解除"
+          >
+            <span
+              class="tx-active-chip__cat-icon"
+              style="background:${hexToRgba(chartCat.color, 0.16)}; color:${escapeHtml(chartCat.color)}"
+            >${renderCategoryIcon(chartCat.iconId, 'tx-active-chip__cat-svg')}</span>
+            <span>${escapeHtml(chartCat.name)}</span>
+            ${renderUiIcon('close', 'tx-active-chip__close')}
+          </button>
+        `);
+      }
     }
 
     return `
@@ -1140,31 +1184,7 @@ export function renderMonthView(route) {
     });
   });
 
-  // 円グラフ描画（グラフタブ表示時のみ）
   const donutSlot = document.getElementById('month-donut-slot');
-  const syncMonthDonut = () => {
-    if (!donutSlot) return;
-    renderDonutChart(donutSlot, {
-      items: agg.items,
-      totalAmount: agg.totalAmount,
-      type: chartType,
-      selectedCategoryId: state.monthSelectedCategoryId,
-      onSelect: (catId) => {
-        state.monthSelectedCategoryId = catId;
-        syncMonthDonut();
-      },
-    });
-    dom.main.querySelectorAll('[data-breakdown-cat]').forEach((el) => {
-      el.classList.toggle(
-        'is-selected',
-        el.getAttribute('data-breakdown-cat') === state.monthSelectedCategoryId
-      );
-    });
-  };
-  if (donutSlot) {
-    syncMonthDonut();
-  }
-
   const searchInputEl = document.getElementById('tx-search-input');
   const filterBarEl = document.getElementById('tx-filter-bar');
   const sortDirBtnEl = document.getElementById('month-sort-dir-btn');
@@ -1201,13 +1221,43 @@ export function renderMonthView(route) {
       const isAllScope = state.monthSearchScope === 'all';
       const activeCalDate =
         activeMonthTab === 'calendar' && !isAllScope ? state.monthSelectedDate : null;
+      const activeChartCat =
+        activeMonthTab === 'chart' && !isAllScope ? state.monthSelectedCategoryId : null;
       const hasAnyFilter =
         getActiveMonthFilterCount() > 0 ||
         Boolean((state.monthSearchQuery || '').trim()) ||
         isAllScope ||
-        Boolean(activeCalDate);
+        Boolean(activeCalDate) ||
+        Boolean(activeChartCat);
       filterBarEl.innerHTML = renderFilterBarInnerHtml(hasAnyFilter);
     }
+  };
+
+  // 円グラフ描画（グラフタブ表示時のみ・タップ＆ドラッグで下の明細一覧も絞り込み連動）
+  const syncMonthDonut = () => {
+    if (!donutSlot) return;
+    renderDonutChart(donutSlot, {
+      items: agg.items,
+      totalAmount: agg.totalAmount,
+      type: chartType,
+      selectedCategoryId: state.monthSelectedCategoryId,
+      hintText: 'タップ・なぞりで絞り込み',
+      onSelect: (catId) => {
+        state.monthSelectedCategoryId = catId;
+        if (catId && state.monthSearchScope === 'all') {
+          state.monthSearchScope = 'month';
+        }
+        syncMonthDonut();
+        syncMonthFilterAndSortUi();
+        updateMonthTxListSection();
+      },
+    });
+    dom.main.querySelectorAll('[data-breakdown-cat]').forEach((el) => {
+      el.classList.toggle(
+        'is-selected',
+        el.getAttribute('data-breakdown-cat') === state.monthSelectedCategoryId
+      );
+    });
   };
 
   const resetMonthFilters = () => {
@@ -1224,6 +1274,8 @@ export function renderMonthView(route) {
     state.monthSearchScope = 'month';
     state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
     state.monthSelectedDate = null;
+    state.monthSelectedCategoryId = null;
+    syncMonthDonut();
     syncMonthFilterAndSortUi();
     syncCalendarSelectedUi();
     updateMonthTxListSection();
@@ -1517,13 +1569,22 @@ export function renderMonthView(route) {
     });
   });
 
-  // カテゴリ集計リストタップで円グラフと連動ハイライト
+  if (donutSlot) {
+    syncMonthDonut();
+  }
+
+  // カテゴリ集計リストタップで円グラフと明細一覧を連動絞り込み
   dom.main.querySelectorAll('[data-breakdown-cat]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const catId = btn.getAttribute('data-breakdown-cat');
       state.monthSelectedCategoryId =
         state.monthSelectedCategoryId === catId ? null : catId;
+      if (state.monthSelectedCategoryId && state.monthSearchScope === 'all') {
+        state.monthSearchScope = 'month';
+      }
       syncMonthDonut();
+      syncMonthFilterAndSortUi();
+      updateMonthTxListSection();
     });
   });
 
@@ -1584,6 +1645,10 @@ export function renderMonthView(route) {
         state.monthSelectedDate = null;
         syncCalendarSelectedUi();
       }
+      if (nextScope === 'all' && state.monthSelectedCategoryId) {
+        state.monthSelectedCategoryId = null;
+        syncMonthDonut();
+      }
       syncMonthFilterAndSortUi();
       updateMonthTxListSection();
     });
@@ -1638,6 +1703,9 @@ export function renderMonthView(route) {
             state.monthFilterCategoryIds = state.monthFilterCategoryIds.filter(
               (id) => id !== val
             );
+          } else if (kind === 'chartCat') {
+            state.monthSelectedCategoryId = null;
+            syncMonthDonut();
           }
           state.monthListLimit = MONTH_ALL_SCOPE_PAGE_SIZE;
           syncMonthFilterAndSortUi();

@@ -73,7 +73,7 @@ export function openTemplateSheet(existingTemplate = null) {
       isEdit && hasAmountValue(existingTemplate.amount)
         ? String(existingTemplate.amount)
         : '',
-    calcOpen: false,
+    calcOpen: !isEdit,
     categoryId: validCat,
     name: isEdit ? existingTemplate.name || '' : '',
     memo: isEdit ? existingTemplate.memo || '' : '',
@@ -328,7 +328,7 @@ export function openRecurringSheet(existingRule = null) {
     previousCategoryId: isEdit ? existingRule.previousCategoryId : undefined,
     type,
     amountRaw: isEdit ? String(existingRule.amount) : '',
-    calcOpen: false,
+    calcOpen: !isEdit,
     categoryId: validCat,
     name: isEdit ? existingRule.name || '' : '',
     memo: isEdit ? existingRule.memo || '' : '',

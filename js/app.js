@@ -45,6 +45,10 @@ import {
 } from './core/ui-feedback.js';
 import { closeReceiptModal } from './sheets/receipt-modal.js';
 import { openTransactionSheet, setupSheetPagerGestures } from './sheets/tx-add-sheet.js';
+import {
+  closeAmountKeypadPopup,
+  isAmountKeypadPopupOpen,
+} from './sheets/tx-form-helpers.js';
 import { setupCategoryDragReorder } from './views/categories.js';
 import { purgeExpiredTrashIfNeeded } from './views/trash.js';
 
@@ -168,6 +172,8 @@ function setupStaticInteractions() {
         resolveDialog(hasChoiceCancel ? null : false);
       } else if (receiptOpen) {
         closeReceiptModal();
+      } else if (isAmountKeypadPopupOpen()) {
+        closeAmountKeypadPopup();
       } else if (sheetOpen) {
         closeBottomSheet();
       }

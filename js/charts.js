@@ -49,7 +49,14 @@ function describeDonutArc(cx, cy, outerR, innerR, startAngle, endAngle) {
  * @param {(categoryId: string|null) => void} options.onSelect
  */
 export function renderDonutChart(container, options) {
-  const { items, totalAmount, type, selectedCategoryId, onSelect } = options;
+  const {
+    items,
+    totalAmount,
+    type,
+    selectedCategoryId,
+    onSelect,
+    hintText = 'タップ・なぞりで内訳表示',
+  } = options;
 
   const size = 220;
   const cx = size / 2;
@@ -59,6 +66,7 @@ export function renderDonutChart(container, options) {
   const innerR = 59;
 
   if (!items.length || totalAmount <= 0) {
+    container._donutState = null;
     container.innerHTML = `
       <div class="donut-wrap">
         <svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="記録なし">
@@ -84,9 +92,11 @@ export function renderDonutChart(container, options) {
   const hasSelection = Boolean(selectedItem);
 
   let shapesHtml = '';
+  const sliceAngles = [];
 
   if (items.length === 1) {
     const it = items[0];
+    sliceAngles.push({ categoryId: it.categoryId, startDeg: 0, endDeg: 360 });
     const outerR = hasSelection ? activeOuterR : baseOuterR;
     const strokeW = outerR - innerR;
     const midR = innerR + strokeW / 2;
@@ -136,9 +146,16 @@ export function renderDonutChart(container, options) {
     shapesHtml = items
       .map((it, idx) => {
         const sweep = adjustedSweeps[idx];
-        const startAngle = currentAngle + gapDeg / 2;
-        const endAngle = currentAngle + sweep - gapDeg / 2;
-        currentAngle += sweep;
+        const sliceStart = currentAngle;
+        const sliceEnd = currentAngle + sweep;
+        sliceAngles.push({
+          categoryId: it.categoryId,
+          startDeg: sliceStart,
+          endDeg: sliceEnd,
+        });
+        const startAngle = sliceStart + gapDeg / 2;
+        const endAngle = sliceEnd - gapDeg / 2;
+        currentAngle = sliceEnd;
 
         const isSelected = selectedCategoryId === it.categoryId;
         const outerR = isSelected ? activeOuterR : baseOuterR;
@@ -177,7 +194,7 @@ export function renderDonutChart(container, options) {
     : `
       <div class="donut-center__label">${type === 'expense' ? '支出合計' : '収入合計'}</div>
       <div class="donut-center__amount tabular-nums">${formatCurrency(totalAmount)}</div>
-      <div class="donut-center__hint">タップで内訳表示</div>
+      <div class="donut-center__hint">${escapeHtml(hintText)}</div>
     `;
 
   container.innerHTML = `
@@ -191,19 +208,133 @@ export function renderDonutChart(container, options) {
     </div>
   `;
 
-  // タップ・ホバー・キーボード操作
-  const segments = container.querySelectorAll('.donut-segment');
-  segments.forEach((seg) => {
-    const catId = seg.getAttribute('data-category-id');
-    seg.addEventListener('click', (e) => {
-      e.stopPropagation();
-      onSelect(selectedCategoryId === catId ? null : catId);
+  const centerEl = container.querySelector('[data-donut-reset="true"]');
+  if (centerEl && hasSelection) {
+    centerEl.style.cursor = 'pointer';
+  }
+
+  container._donutState = {
+    size,
+    innerR,
+    activeOuterR,
+    sliceAngles,
+    selectedCategoryId,
+    onSelect,
+  };
+
+  if (!container._donutBound) {
+    container._donutBound = true;
+
+    const hitTestDonut = (clientX, clientY, allowLooseRadius = false) => {
+      const st = container._donutState;
+      const svgEl = container.querySelector('.donut-svg');
+      if (!st || !svgEl) return { zone: 'outside', categoryId: null };
+      const rect = svgEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return { zone: 'outside', categoryId: null };
+      const scale = rect.width / st.size;
+      const dx = (clientX - (rect.left + rect.width / 2)) / scale;
+      const dy = (clientY - (rect.top + rect.height / 2)) / scale;
+      const dist = Math.hypot(dx, dy);
+
+      if (!allowLooseRadius) {
+        if (dist < st.innerR - 6) return { zone: 'center', categoryId: null };
+        if (dist > st.activeOuterR + 14) return { zone: 'outside', categoryId: null };
+      } else if (dist < st.innerR * 0.42) {
+        return { zone: 'center', categoryId: null };
+      }
+
+      let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+      if (deg < 0) deg += 360;
+      if (deg >= 360) deg -= 360;
+
+      for (const s of st.sliceAngles) {
+        if (deg >= s.startDeg && deg <= s.endDeg) {
+          return { zone: 'ring', categoryId: s.categoryId };
+        }
+      }
+      const last = st.sliceAngles[st.sliceAngles.length - 1];
+      return last ? { zone: 'ring', categoryId: last.categoryId } : { zone: 'outside', categoryId: null };
+    };
+
+    let activeDrag = null;
+
+    const detachWindowListeners = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+    };
+
+    const onPointerMove = (e) => {
+      if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+      const st = container._donutState;
+      if (!st || !container.isConnected) {
+        activeDrag = null;
+        detachWindowListeners();
+        return;
+      }
+      const distMoved = Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY);
+      if (!activeDrag.moved && distMoved >= 6) {
+        activeDrag.moved = true;
+      }
+      if (!activeDrag.moved) return;
+      if (activeDrag.zone !== 'ring') return;
+      if (e.cancelable) e.preventDefault();
+
+      const hit = hitTestDonut(e.clientX, e.clientY, true);
+      if (hit.zone === 'ring' && hit.categoryId && hit.categoryId !== st.selectedCategoryId) {
+        st.onSelect(hit.categoryId);
+      }
+    };
+
+    const finishPointer = (e, cancelled) => {
+      if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+      const drag = activeDrag;
+      activeDrag = null;
+      detachWindowListeners();
+      if (cancelled) return;
+      const st = container._donutState;
+      if (!st) return;
+
+      if (!drag.moved) {
+        if (drag.zone === 'ring' && drag.downCatId) {
+          st.onSelect(st.selectedCategoryId === drag.downCatId ? null : drag.downCatId);
+        } else if (drag.zone === 'center' && st.selectedCategoryId) {
+          st.onSelect(null);
+        }
+      }
+    };
+
+    const onPointerUp = (e) => finishPointer(e, false);
+    const onPointerCancel = (e) => finishPointer(e, true);
+
+    container.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (!container._donutState) return;
+      const hit = hitTestDonut(e.clientX, e.clientY, false);
+      if (hit.zone === 'outside') return;
+
+      detachWindowListeners();
+      activeDrag = {
+        pointerId: e.pointerId,
+        zone: hit.zone,
+        downCatId: hit.categoryId,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
+      window.addEventListener('pointermove', onPointerMove, { passive: false });
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
     });
-    seg.addEventListener('keydown', (e) => {
+
+    container.addEventListener('keydown', (e) => {
+      const seg = e.target.closest('.donut-segment');
+      const st = container._donutState;
+      if (!seg || !st) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        onSelect(selectedCategoryId === catId ? null : catId);
-        // 再描画後にキーボードフォーカスを維持
+        const catId = seg.getAttribute('data-category-id');
+        st.onSelect(st.selectedCategoryId === catId ? null : catId);
         const escaped =
           typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
             ? CSS.escape(catId)
@@ -214,18 +345,6 @@ export function renderDonutChart(container, options) {
         }
       }
     });
-    // マウスホバー時のみプレビュー的に選択（タッチ端末の二重発火を防ぐ）
-    seg.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'mouse' && selectedCategoryId !== catId) {
-        onSelect(catId);
-      }
-    });
-  });
-
-  const centerEl = container.querySelector('[data-donut-reset="true"]');
-  if (centerEl && hasSelection) {
-    centerEl.style.cursor = 'pointer';
-    centerEl.addEventListener('click', () => onSelect(null));
   }
 }
 

@@ -5,13 +5,25 @@
 /**
  * アプリバージョン・バージョン履歴（新しいバージョンを先頭に追加）
  */
-export const APP_VERSION = '3.0.2';
+export const APP_VERSION = '3.0.3';
 
 export const CHANGELOG_ENTRIES = [
   {
+    version: '3.0.3',
+    date: '2026-12-30',
+    tag: '最新',
+    title: '利便性向上',
+    items: [
+      '金額入力を＋ボタンから自動で開くポップアップ電卓（四則演算・+8%・+10%税計算）へ刷新し、数字キーパッド（テンキー）との切替に対応',
+      '明細入力・編集画面の上部に保存ボタンを常設し、文字入力中でもそのまま保存できるように改善（通知も上部表示へ変更）',
+      '月別円グラフのカテゴリ選択で下の明細一覧を絞り込み連動し、指でなぞるドラッグ操作にも対応',
+      '明細の「カテゴリ-名前」表示でカテゴリに薄色マーカーを塗り、名前のサイズ・視認性を調整',
+    ],
+  },
+  {
     version: '3.0.2',
     date: '2026-12-29',
-    tag: '最新',
+    tag: '',
     title: '安定性・同期・写真操作の改善',
     items: [
       'GitHub同期・バックアップ復元の安全性と大容量データ対応を強化',
@@ -360,6 +372,8 @@ export const THEME_MODE_KEY = 'kakeibo_theme_mode';
 export const CONTINUOUS_KEEP_CATEGORY_KEY = 'kakeibo_continuous_keep_category';
 
 export const RECEIPT_FILTER_MODE_KEY = 'kakeibo_receipt_filter_mode';
+
+export const AMOUNT_KEYPAD_MODE_KEY = 'kakeibo_amount_keypad_mode';
 
 export const LAST_SEEN_VERSION_KEY = 'kakeibo_last_seen_version';
 

@@ -21,6 +21,7 @@ import {
   hexToRgba,
   isRecurringRuleFixedCost,
   parseYearMonth,
+  renderTransactionTitleHtml,
   resolveRecurringDateInMonth,
 } from '../utils.js';
 import {
@@ -302,7 +303,7 @@ export function renderRecurringView() {
                         </span>
                         <span class="tx-row__body">
                           <span class="tx-row__title-row">
-                            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                            <span class="tx-row__cat">${renderTransactionTitleHtml(catName, tpl.name, color)}</span>
                             ${
                               tpl.flagged
                                 ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
@@ -489,7 +490,7 @@ export function renderRecurringView() {
                       </span>
                       <span class="rec-row__body">
                         <span class="rec-row__title-row">
-                          <span class="rec-row__title">${escapeHtml(displayTitle)}</span>
+                          <span class="rec-row__title">${renderTransactionTitleHtml(catName, rule.name, color)}</span>
                           ${
                             rule.flagged
                               ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`

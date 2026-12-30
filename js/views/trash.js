@@ -22,6 +22,7 @@ import {
   formatTransactionDisplayTitle,
   hasAmountValue,
   hexToRgba,
+  renderTransactionTitleHtml,
 } from '../utils.js';
 import { TRASH_RETENTION_DAYS, TRASH_RETENTION_MS } from '../core/constants.js';
 import { navigateTo, renderCurrentRoute } from '../core/router.js';
@@ -149,7 +150,7 @@ export function renderTrashView() {
                     </span>
                     <div class="trash-item__body">
                       <div class="trash-item__title-row">
-                        <span class="trash-item__title">${escapeHtml(displayTitle)}</span>
+                        <span class="trash-item__title">${renderTransactionTitleHtml(catName, tx.name, color)}</span>
                         <span class="trash-item__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tx.amount)}</span>
                       </div>
                       <span class="trash-item__sub tabular-nums">
@@ -268,7 +269,7 @@ export function renderTrashView() {
                   </span>
                   <div class="trash-item__body">
                     <div class="trash-item__title-row">
-                      <span class="trash-item__title">${escapeHtml(displayTitle)}</span>
+                      <span class="trash-item__title">${renderTransactionTitleHtml(catName, tpl.name, color)}</span>
                       ${
                         hasAmt
                           ? `<span class="trash-item__amount ${amountClass} tabular-nums">${amountPrefix}${formatCurrency(tpl.amount)}</span>`

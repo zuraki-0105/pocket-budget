@@ -32,6 +32,7 @@ import { renderAddSheetPane } from './tx-add-panes.js';
 import { handleSaveTransaction, renderEditTransactionSheet } from './tx-edit-sheet.js';
 import {
   ADD_SHEET_TABS,
+  closeAmountKeypadPopup,
   createEmptyAddDraft,
   getActiveAddDraft,
   getDisplayCategoriesForPicker,
@@ -47,6 +48,7 @@ import {
 
 export function openTransactionSheet(existingTx) {
   closeOpenSwipeRow({ immediate: true });
+  closeAmountKeypadPopup({ immediate: true });
   if (state.sheet) {
     revokeSheetReceiptUrls(state.sheet);
   }
@@ -163,7 +165,7 @@ export function openTemplateFormInSheet(existingTemplate = null) {
       isEdit && hasAmountValue(existingTemplate.amount)
         ? String(existingTemplate.amount)
         : '',
-    calcOpen: false,
+    calcOpen: !isEdit,
     categoryId: validCat,
     name: isEdit ? existingTemplate.name || '' : '',
     memo: isEdit ? existingTemplate.memo || '' : '',
@@ -220,25 +222,33 @@ function renderAddTransactionShell(sheet) {
   dom.sheetContent.innerHTML = `
     <div class="sheet-add-shell">
       <div class="sheet-add-top">
-        <div class="sheet-header">
-          <div class="sheet-header__title-row">
-            <h2 id="sheet-title" class="sheet-title">収支を追加</h2>
-            <label class="sheet-continuous-toggle" for="tx-continuous-toggle">
-              <span class="sheet-continuous-toggle__label">連続</span>
-              <span class="ios-switch ios-switch--sm">
-                <input
-                  type="checkbox"
-                  id="tx-continuous-toggle"
-                  class="ios-switch__input"
-                  ${sheet.continuousMode ? 'checked' : ''}
-                >
-                <span class="ios-switch__track" aria-hidden="true"></span>
-              </span>
-            </label>
+        <div class="sheet-header sheet-header--with-save">
+          <div class="sheet-header__left">
+            <button type="button" class="sheet-close-btn sheet-close-btn--left" id="sheet-close-btn" aria-label="閉じる">
+              ${renderUiIcon('close', 'sheet-close-btn__svg')}
+            </button>
+            <div class="sheet-header__title-row">
+              <h2 id="sheet-title" class="sheet-title">収支を追加</h2>
+              <label class="sheet-continuous-toggle" for="tx-continuous-toggle">
+                <span class="sheet-continuous-toggle__label">連続</span>
+                <span class="ios-switch ios-switch--sm">
+                  <input
+                    type="checkbox"
+                    id="tx-continuous-toggle"
+                    class="ios-switch__input"
+                    ${sheet.continuousMode ? 'checked' : ''}
+                  >
+                  <span class="ios-switch__track" aria-hidden="true"></span>
+                </span>
+              </label>
+            </div>
           </div>
-          <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="閉じる">
-            ${renderUiIcon('close', 'sheet-close-btn__svg')}
-          </button>
+          <button
+            type="button"
+            class="sheet-top-save-btn"
+            id="tx-top-save-btn"
+            disabled
+          >保存</button>
         </div>
 
         <div class="segmented segmented--full sheet-mode-tabs" role="tablist" aria-label="収支追加の方法">
@@ -286,6 +296,10 @@ function renderAddTransactionShell(sheet) {
     closeBottomSheet();
   });
 
+  document.getElementById('tx-top-save-btn')?.addEventListener('click', () => {
+    submitActiveAddSheet();
+  });
+
   const continuousToggleEl = document.getElementById('tx-continuous-toggle');
   if (continuousToggleEl) {
     continuousToggleEl.addEventListener('change', (e) => {
@@ -316,6 +330,9 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
 
   closeOpenSwipeRow({ immediate: true });
   abortCategoryReorder();
+  if (sheet.tab !== nextTab) {
+    closeAmountKeypadPopup();
+  }
   sheet.tab = nextTab;
   ensureAddSheetPaneRendered(nextTab);
 
@@ -346,32 +363,71 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
   syncAddSheetFooter();
 }
 
+function submitActiveAddSheet() {
+  const cur = state.sheet;
+  if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+  if (
+    cur.tab === 'templates' &&
+    (cur.templateMode === 'create' || cur.templateMode === 'edit') &&
+    cur.templateForm
+  ) {
+    handleSaveTemplate(cur.templateForm);
+    return;
+  }
+  const activeDraft = getActiveAddDraft(cur);
+  if (!activeDraft) return;
+  handleSaveTransaction({
+    isEdit: false,
+    type: activeDraft.type,
+    amountRaw: activeDraft.amountRaw,
+    categoryId: activeDraft.categoryId,
+    name: activeDraft.name,
+    memo: activeDraft.memo,
+    date: cur.date,
+    flagged: cur.flagged,
+    fixedCost: cur.fixedCost,
+    saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
+    receiptIds: activeDraft.receiptIds || [],
+    pendingReceipts: activeDraft.pendingReceipts || [],
+    removedReceiptIds: activeDraft.removedReceiptIds || [],
+    receiptOrder: activeDraft.receiptOrder || [],
+  });
+}
+
 /* --- 同一画面下部：共通の日付入力・フラグ・保存バー（定型登録中は定型保存バー） --- */
 export function syncAddSheetSaveButtonState() {
   const sheet = state.sheet;
   if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
+  const topSaveBtn = document.getElementById('tx-top-save-btn');
 
   if (
     sheet.tab === 'templates' &&
     (sheet.templateMode === 'create' || sheet.templateMode === 'edit')
   ) {
     const tf = sheet.templateForm;
-    const btn = document.getElementById('tpl-save-btn');
-    if (btn && tf) {
-      btn.disabled = !(
+    const canSaveTpl = Boolean(
+      tf &&
         validateAmount(tf.amountRaw, { allowEmpty: true }).valid &&
         validateTransactionName(tf.name).valid &&
         validateMemo(tf.memo).valid
-      );
+    );
+    const btn = document.getElementById('tpl-save-btn');
+    if (btn) btn.disabled = !canSaveTpl;
+    if (topSaveBtn) {
+      topSaveBtn.textContent = tf?.isEdit ? '更新' : '登録';
+      topSaveBtn.disabled = !canSaveTpl;
     }
     return;
   }
 
   const saveBtn = document.getElementById('tx-save-btn');
-  if (!saveBtn) return;
   const draft = getActiveAddDraft(sheet);
   if (!draft) {
-    saveBtn.disabled = true;
+    if (saveBtn) saveBtn.disabled = true;
+    if (topSaveBtn) {
+      topSaveBtn.textContent = '保存';
+      topSaveBtn.disabled = true;
+    }
     return;
   }
   const canSave =
@@ -379,7 +435,11 @@ export function syncAddSheetSaveButtonState() {
     validateTransactionName(draft.name).valid &&
     validateMemo(draft.memo).valid &&
     Boolean(parseDateString(sheet.date));
-  saveBtn.disabled = !canSave;
+  if (saveBtn) saveBtn.disabled = !canSave;
+  if (topSaveBtn) {
+    topSaveBtn.textContent = '保存';
+    topSaveBtn.disabled = !canSave;
+  }
 }
 
 export function syncAddSheetFooter() {
@@ -412,6 +472,7 @@ export function syncAddSheetFooter() {
       document.getElementById('tpl-cancel-btn').addEventListener('click', () => {
         const cur = state.sheet;
         if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
+        closeAmountKeypadPopup();
         cur.templateMode = 'list';
         cur.templateForm = null;
         renderAddSheetPane('templates', { resetScroll: true });
@@ -428,6 +489,11 @@ export function syncAddSheetFooter() {
     if (tplSaveBtn) {
       tplSaveBtn.textContent = tplSaveLabel;
       tplSaveBtn.disabled = !canSaveTpl;
+    }
+    const topSaveBtn = document.getElementById('tx-top-save-btn');
+    if (topSaveBtn) {
+      topSaveBtn.textContent = tf.isEdit ? '更新' : '登録';
+      topSaveBtn.disabled = !canSaveTpl;
     }
     return;
   }
@@ -558,26 +624,7 @@ export function syncAddSheetFooter() {
     });
 
     document.getElementById('tx-save-btn').addEventListener('click', () => {
-      const cur = state.sheet;
-      if (!cur || cur.mode !== 'transaction' || cur.isEdit) return;
-      const activeDraft = getActiveAddDraft(cur);
-      if (!activeDraft) return;
-      handleSaveTransaction({
-        isEdit: false,
-        type: activeDraft.type,
-        amountRaw: activeDraft.amountRaw,
-        categoryId: activeDraft.categoryId,
-        name: activeDraft.name,
-        memo: activeDraft.memo,
-        date: cur.date,
-        flagged: cur.flagged,
-        fixedCost: cur.fixedCost,
-        saveAsTemplate: Boolean(activeDraft.saveAsTemplate),
-        receiptIds: activeDraft.receiptIds || [],
-        pendingReceipts: activeDraft.pendingReceipts || [],
-        removedReceiptIds: activeDraft.removedReceiptIds || [],
-        receiptOrder: activeDraft.receiptOrder || [],
-      });
+      submitActiveAddSheet();
     });
   }
 
@@ -628,6 +675,11 @@ export function syncAddSheetFooter() {
     saveBtn.textContent = saveLabel;
     saveBtn.disabled = !canSave;
   }
+  const topSaveBtn = document.getElementById('tx-top-save-btn');
+  if (topSaveBtn) {
+    topSaveBtn.textContent = '保存';
+    topSaveBtn.disabled = !canSave;
+  }
 }
 
 /**
@@ -651,7 +703,7 @@ export function resetAddSheetForContinuousEntry(savedForm, { createdTemplate = f
       sheet.manualForm = {
         type: keepType,
         amountRaw: '',
-        calcOpen: false,
+        calcOpen: true,
         categoryId: validCat
           ? validCat.id
           : nextCats[0]?.id || SYSTEM_CATEGORY_IDS[keepType],

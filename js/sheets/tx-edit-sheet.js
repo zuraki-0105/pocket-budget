@@ -43,15 +43,16 @@ import { bindInlineTxEditor, renderInlineTxEditorHtml } from './tx-form-helpers.
 function syncEditSheetSaveButtonState() {
   const sheet = state.sheet;
   if (!sheet || sheet.mode !== 'transaction' || !sheet.isEdit || !sheet.form) return;
-  const saveBtn = document.getElementById('tx-save-btn');
-  if (!saveBtn) return;
   const { form } = sheet;
   const canSave =
     validateAmount(form.amountRaw).valid &&
     validateTransactionName(form.name).valid &&
     validateMemo(form.memo).valid &&
     Boolean(parseDateString(form.date));
-  saveBtn.disabled = !canSave;
+  const saveBtn = document.getElementById('tx-save-btn');
+  if (saveBtn) saveBtn.disabled = !canSave;
+  const topSaveBtn = document.getElementById('tx-top-save-btn');
+  if (topSaveBtn) topSaveBtn.disabled = !canSave;
 }
 
 function syncEditSheetFooter() {
@@ -237,6 +238,10 @@ function syncEditSheetFooter() {
     saveBtn.textContent = saveLabel;
     saveBtn.disabled = !canSave;
   }
+  const topSaveBtn = document.getElementById('tx-top-save-btn');
+  if (topSaveBtn) {
+    topSaveBtn.disabled = !canSave;
+  }
 }
 
 function renderEditSheetPane(sheet, { preserveScroll = false } = {}) {
@@ -269,11 +274,14 @@ export function renderEditTransactionSheet(sheet) {
     dom.sheetContent.innerHTML = `
       <div class="sheet-add-shell sheet-edit-shell">
         <div class="sheet-add-top">
-          <div class="sheet-header">
-            <h2 id="sheet-title" class="sheet-title">記録を編集</h2>
-            <button type="button" class="sheet-close-btn" id="sheet-close-btn" aria-label="閉じる">
-              ${renderUiIcon('close', 'sheet-close-btn__svg')}
-            </button>
+          <div class="sheet-header sheet-header--with-save">
+            <div class="sheet-header__left">
+              <button type="button" class="sheet-close-btn sheet-close-btn--left" id="sheet-close-btn" aria-label="閉じる">
+                ${renderUiIcon('close', 'sheet-close-btn__svg')}
+              </button>
+              <h2 id="sheet-title" class="sheet-title">記録を編集</h2>
+            </div>
+            <button type="button" class="sheet-top-save-btn" id="tx-top-save-btn">保存</button>
           </div>
         </div>
 
@@ -287,6 +295,11 @@ export function renderEditTransactionSheet(sheet) {
 
     document.getElementById('sheet-close-btn').addEventListener('click', () => {
       closeBottomSheet();
+    });
+    document.getElementById('tx-top-save-btn')?.addEventListener('click', () => {
+      const cur = state.sheet;
+      if (!cur || cur.mode !== 'transaction' || !cur.isEdit) return;
+      handleSaveTransaction(cur.form);
     });
   }
 

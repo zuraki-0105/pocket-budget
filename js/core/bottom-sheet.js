@@ -7,7 +7,11 @@ import { dom, state } from './state.js';
 import { closeOpenSwipeRow, swipeRowState } from './swipe-row.js';
 import { focusWithoutScroll, syncModalInertState } from './ui-feedback.js';
 import { restoreReturnSheet } from '../sheets/category-sheet.js';
-import { revokeSheetReceiptUrls, sheetPagerState } from '../sheets/tx-form-helpers.js';
+import {
+  closeAmountKeypadPopup,
+  revokeSheetReceiptUrls,
+  sheetPagerState,
+} from '../sheets/tx-form-helpers.js';
 import {
   abortCategoryReorder,
   cancelCategoryReorderPending,
@@ -75,6 +79,7 @@ export function openBottomSheet() {
 }
 
 export function closeBottomSheet({ immediate = false, force = false } = {}) {
+  closeAmountKeypadPopup({ immediate });
   // 明細作成画面等からカテゴリ編集へ遷移していた場合は、シートを閉じず元の入力画面へ戻す
   if (
     !immediate &&
@@ -173,7 +178,7 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
 /* --- 旧世代 iOS でのキーボード表示中・保存ボタン 1 回目タップ空振り防止 --- */
 export function setupReliableSheetSaveTap() {
   const SAVE_BTN_SELECTOR =
-    '#tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn, #filter-popup-done-btn';
+    '#tx-top-save-btn, #tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn, #filter-popup-done-btn';
   const MAX_TAP_MOVE_PX = 16;
 
   let activeTap = null;
@@ -356,6 +361,7 @@ export function setupBottomSheetGestures() {
           return;
         }
         cancelCategoryReorderPending();
+        closeAmountKeypadPopup();
         lockedAxis = 'y';
         if (state.sheetSettleTimer) {
           clearTimeout(state.sheetSettleTimer);

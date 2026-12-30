@@ -12,6 +12,7 @@ import {
   formatTransactionDisplayTitle,
   hasAmountValue,
   hexToRgba,
+  renderTransactionTitleHtml,
   validateMemo,
   validateTransactionName,
 } from '../utils.js';
@@ -40,6 +41,7 @@ import {
   bindCategoryPickerSection,
   bindInlineTxEditor,
   bindTagPickerField,
+  closeAmountKeypadPopup,
   getDisplayCategoriesForPicker,
   renderAmountFieldWithCalcHtml,
   renderCategoryPickerSectionHtml,
@@ -164,6 +166,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
       `;
 
       document.getElementById('tpl-form-back-btn').addEventListener('click', () => {
+        closeAmountKeypadPopup();
         sheet.templateMode = 'list';
         sheet.templateForm = null;
         renderAddSheetPane('templates', { resetScroll: true });
@@ -258,6 +261,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
       `;
       paneEl.innerHTML = renderInlineTxEditorHtml(sheet.templatePick, 'template', bannerHtml);
       document.getElementById('tpl-pick-back-btn').addEventListener('click', () => {
+        closeAmountKeypadPopup();
         revokeDraftReceiptUrls(sheet.templatePick);
         sheet.templateMode = 'list';
         sheet.templatePick = null;
@@ -335,7 +339,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                           </span>
                           <span class="tx-row__body">
                             <span class="tx-row__title-row">
-                              <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                              <span class="tx-row__cat">${renderTransactionTitleHtml(catName, tpl.name, color)}</span>
                               ${
                                 tpl.flagged
                                   ? `<span class="tx-flag-badge" aria-label="フラグ付き">${renderUiIcon('flagFilled', 'tx-flag-badge__svg')}</span>`
@@ -442,7 +446,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
             sourceId: tpl.id,
             type: tpl.type,
             amountRaw: hasAmt ? String(tpl.amount) : '',
-            calcOpen: false,
+            calcOpen: !hasAmt,
             categoryId: validCat ? validCat.id : SYSTEM_CATEGORY_IDS[tpl.type],
             name: tpl.name || '',
             memo: tpl.memo || '',
@@ -476,6 +480,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
       `;
       paneEl.innerHTML = renderInlineTxEditorHtml(sheet.historyPick, 'history', bannerHtml);
       document.getElementById('hist-pick-back-btn').addEventListener('click', () => {
+        closeAmountKeypadPopup();
         revokeDraftReceiptUrls(sheet.historyPick);
         sheet.historyPick = null;
         renderAddSheetPane('history', { resetScroll: true });
@@ -577,7 +582,7 @@ export function renderAddSheetPane(tabKey, { preserveScroll = false, resetScroll
                         </span>
                         <span class="tx-row__body">
                           <span class="tx-row__title-row">
-                            <span class="tx-row__cat">${escapeHtml(displayTitle)}</span>
+                            <span class="tx-row__cat">${renderTransactionTitleHtml(catName, tx.name, color)}</span>
                             <span class="history-date-tag tabular-nums">${escapeHtml(displayDate)}</span>
                           </span>
                           ${

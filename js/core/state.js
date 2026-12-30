@@ -13,6 +13,7 @@ import {
 import { buildBackupJson } from '../export.js';
 import { formatPercent, getTodayParts, hasAmountValue } from '../utils.js';
 import {
+  AMOUNT_KEYPAD_MODE_KEY,
   APP_VERSION,
   CAT_FAV_ONLY_KEY,
   CAT_FAV_PIN_TOP_KEY,
@@ -177,6 +178,7 @@ export const state = {
   prevRoute: null,
   themeMode: loadStringPref(THEME_MODE_KEY, ['light', 'dark', 'system'], 'light'),
   continuousKeepCategory: loadBoolPref(CONTINUOUS_KEEP_CATEGORY_KEY, false),
+  amountKeypadMode: loadStringPref(AMOUNT_KEYPAD_MODE_KEY, ['calc', 'numpad'], 'calc'),
   receiptFilterMode: loadStringPref(
     RECEIPT_FILTER_MODE_KEY,
     ['enhanced', 'original', 'bw'],

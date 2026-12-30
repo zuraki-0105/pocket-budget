@@ -5,6 +5,7 @@
 import { SYSTEM_CATEGORY_IDS, getReceiptsByIds } from '../db.js';
 import { renderCategoryIcon, renderUiIcon } from '../icons.js';
 import {
+  MAX_AMOUNT,
   MAX_MEMO_LENGTH,
   MAX_TRANSACTION_NAME_LENGTH,
   escapeHtml,
@@ -20,12 +21,18 @@ import {
   validateMemo,
   validateTransactionName,
 } from '../utils.js';
-import { CAT_FAV_ONLY_KEY, CAT_FAV_PIN_TOP_KEY, CAT_PICKER_HOLD_MS } from '../core/constants.js';
+import {
+  AMOUNT_KEYPAD_MODE_KEY,
+  CAT_FAV_ONLY_KEY,
+  CAT_FAV_PIN_TOP_KEY,
+  CAT_PICKER_HOLD_MS,
+} from '../core/constants.js';
 import { ensureReceiptBlobFromGithub } from '../core/github-sync-controller.js';
 import {
   getCategoriesByType,
   getCategoryMap,
   saveBoolPref,
+  saveStringPref,
   state,
 } from '../core/state.js';
 import {
@@ -46,6 +53,222 @@ export const sheetPagerState = {
   suppressClickUntil: 0,
   lastTouchTime: 0,
 };
+
+/* --- OSキーパッド置き換え：画面下部ポップアップ電卓／テンキーウィンドウ --- */
+let keypadPopupEl = null;
+let activeKeypadController = null;
+let keypadCloseTimer = null;
+
+function ensureAmountKeypadPopupDom() {
+  if (keypadPopupEl && keypadPopupEl.isConnected) return keypadPopupEl;
+  const existing = document.getElementById('amount-keypad-popup');
+  if (existing) {
+    keypadPopupEl = existing;
+    return keypadPopupEl;
+  }
+
+  const mode = state.amountKeypadMode === 'numpad' ? 'numpad' : 'calc';
+  const el = document.createElement('div');
+  el.id = 'amount-keypad-popup';
+  el.className = 'amount-keypad-popup';
+  el.setAttribute('role', 'region');
+  el.setAttribute('aria-label', '金額入力電卓');
+  el.hidden = true;
+  el.innerHTML = `
+    <div class="amount-keypad-popup__panel">
+      <div class="amount-keypad__head amount-keypad-popup__head">
+        <div class="amount-keypad__modes" role="tablist" aria-label="金額入力パッド切替">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${mode === 'calc'}"
+            class="amount-keypad__mode-btn ${mode === 'calc' ? 'is-active' : ''}"
+            data-keypad-mode="calc"
+          >電卓</button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${mode === 'numpad'}"
+            class="amount-keypad__mode-btn ${mode === 'numpad' ? 'is-active' : ''}"
+            data-keypad-mode="numpad"
+          >テンキー</button>
+        </div>
+        <span class="amount-keypad-popup__status tabular-nums" id="amount-keypad-popup-status"></span>
+        <button
+          type="button"
+          class="amount-keypad__done"
+          data-keypad-done="true"
+          aria-label="キーパッドを閉じる"
+        >完了</button>
+      </div>
+
+      <div class="amount-keypad__grid amount-keypad__grid--calc" data-keypad-panel="calc" ${mode === 'calc' ? '' : 'hidden'}>
+        <button type="button" class="calc-key calc-key--util" data-calc-key="clear" aria-label="クリア">C</button>
+        <button type="button" class="calc-key calc-key--tax" data-calc-key="tax8" aria-label="消費税8%を加算">+8%</button>
+        <button type="button" class="calc-key calc-key--tax" data-calc-key="tax10" aria-label="消費税10%を加算">+10%</button>
+        <button type="button" class="calc-key calc-key--util" data-calc-key="back" aria-label="1文字消す">${renderUiIcon('backspace', 'calc-key__svg')}</button>
+
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="7">7</button>
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="8">8</button>
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="9">9</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="÷" aria-label="割る">÷</button>
+
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="4">4</button>
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="5">5</button>
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="6">6</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="×" aria-label="掛ける">×</button>
+
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="1">1</button>
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="2">2</button>
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="3">3</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="-" aria-label="引く">−</button>
+
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="0">0</button>
+        <button type="button" class="calc-key calc-key--num tabular-nums" data-calc-key="00">00</button>
+        <button type="button" class="calc-key calc-key--eq" data-calc-key="=" aria-label="計算を確定">＝</button>
+        <button type="button" class="calc-key calc-key--op" data-calc-key="+" aria-label="足す">＋</button>
+      </div>
+
+      <div class="amount-keypad__grid amount-keypad__grid--numpad" data-keypad-panel="numpad" ${mode === 'numpad' ? '' : 'hidden'}>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="7">7</button>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="8">8</button>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="9">9</button>
+
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="4">4</button>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="5">5</button>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="6">6</button>
+
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="1">1</button>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="2">2</button>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="3">3</button>
+
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="00">00</button>
+        <button type="button" class="calc-key calc-key--num calc-key--numpad tabular-nums" data-calc-key="0">0</button>
+        <button type="button" class="calc-key calc-key--util calc-key--numpad" data-calc-key="back" aria-label="1文字消す">${renderUiIcon('backspace', 'calc-key__svg')}</button>
+      </div>
+    </div>
+  `;
+
+  el.addEventListener('mousedown', (e) => {
+    // テキスト欄への意図しないフォーカス奪取・ちらつきを防ぐ
+    if (e.target.closest('[data-calc-key], [data-keypad-mode], [data-keypad-done]')) {
+      e.preventDefault();
+    }
+  });
+
+  el.addEventListener('click', (e) => {
+    const modeBtn = e.target.closest('[data-keypad-mode]');
+    if (modeBtn) {
+      setAmountKeypadPopupMode(modeBtn.getAttribute('data-keypad-mode'));
+      return;
+    }
+    if (e.target.closest('[data-keypad-done]')) {
+      closeAmountKeypadPopup();
+      return;
+    }
+    const keyBtn = e.target.closest('[data-calc-key]');
+    if (keyBtn && activeKeypadController) {
+      if (!activeKeypadController.isConnected()) {
+        closeAmountKeypadPopup({ immediate: true });
+        return;
+      }
+      activeKeypadController.handleKey(keyBtn.getAttribute('data-calc-key'));
+    }
+  });
+
+  document.body.appendChild(el);
+  keypadPopupEl = el;
+  return el;
+}
+
+function setAmountKeypadPopupMode(nextMode) {
+  const valid = nextMode === 'numpad' ? 'numpad' : 'calc';
+  state.amountKeypadMode = valid;
+  saveStringPref(AMOUNT_KEYPAD_MODE_KEY, valid);
+  const el = ensureAmountKeypadPopupDom();
+  el.querySelectorAll('[data-keypad-mode]').forEach((btn) => {
+    const active = btn.getAttribute('data-keypad-mode') === valid;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  el.querySelectorAll('[data-keypad-panel]').forEach((panel) => {
+    panel.hidden = panel.getAttribute('data-keypad-panel') !== valid;
+  });
+}
+
+function syncAmountKeypadPopupStatus() {
+  if (!keypadPopupEl || keypadPopupEl.hidden || !activeKeypadController) return;
+  const statusEl = keypadPopupEl.querySelector('#amount-keypad-popup-status');
+  if (!statusEl) return;
+  statusEl.textContent = activeKeypadController.getStatusText() || '';
+}
+
+function openAmountKeypadPopup(controller) {
+  if (!controller || !controller.isConnected()) return;
+  if (keypadCloseTimer) {
+    clearTimeout(keypadCloseTimer);
+    keypadCloseTimer = null;
+  }
+
+  const prev = activeKeypadController;
+  if (prev && prev !== controller) {
+    prev.onClosed();
+  }
+  activeKeypadController = controller;
+
+  const el = ensureAmountKeypadPopupDom();
+  setAmountKeypadPopupMode(state.amountKeypadMode);
+  const wasHidden = el.hidden;
+  el.hidden = false;
+  document.body.classList.add('is-amount-keypad-open');
+  syncAmountKeypadPopupStatus();
+
+  if (wasHidden) {
+    requestAnimationFrame(() => {
+      if (activeKeypadController === controller && !el.hidden) {
+        el.classList.add('is-open');
+      }
+    });
+  } else {
+    el.classList.add('is-open');
+  }
+}
+
+export function isAmountKeypadPopupOpen() {
+  return Boolean(keypadPopupEl && !keypadPopupEl.hidden && activeKeypadController);
+}
+
+export function closeAmountKeypadPopup({ immediate = false } = {}) {
+  if (keypadCloseTimer) {
+    clearTimeout(keypadCloseTimer);
+    keypadCloseTimer = null;
+  }
+  const prev = activeKeypadController;
+  activeKeypadController = null;
+  if (prev) {
+    prev.onClosed();
+  }
+  document.body.classList.remove('is-amount-keypad-open');
+  if (!keypadPopupEl || keypadPopupEl.hidden) return;
+
+  keypadPopupEl.classList.remove('is-open');
+  if (immediate) {
+    keypadPopupEl.hidden = true;
+    return;
+  }
+  keypadCloseTimer = window.setTimeout(() => {
+    keypadCloseTimer = null;
+    if (keypadPopupEl && !keypadPopupEl.classList.contains('is-open') && !activeKeypadController) {
+      keypadPopupEl.hidden = true;
+    }
+  }, 220);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('kakeibo:close-amount-keypad', () => {
+    closeAmountKeypadPopup({ immediate: true });
+  });
+}
 
 /**
  * 収支入力・編集のカテゴリ選択向けに表示リストを生成（お気に入り優先／絞り込み対応）
@@ -164,7 +387,8 @@ export function bindCategoryPickerSection(
 }
 
 /**
- * 簡易電卓付き金額入力フィールド（全フォーム共通コンポーネント）
+ * ポップアップ電卓／テンキー連動の金額入力フィールド（全フォーム共通コンポーネント）
+ * - スマホで OS のテキストキーボードを出さず、画面下部の電卓／テンキーポップアップへ置き換える
  */
 export function renderAmountFieldWithCalcHtml({
   key,
@@ -183,14 +407,15 @@ export function renderAmountFieldWithCalcHtml({
 
   return `
     <div class="amount-field-wrap" data-amount-wrap="${escapeHtml(key)}">
-      <div class="amount-box ${type === 'income' ? 'is-income' : 'is-expense'}">
+      <div class="amount-box ${type === 'income' ? 'is-income' : 'is-expense'} ${calcOpen ? 'is-keypad-open' : ''}" data-amount-box="${escapeHtml(key)}">
         <label class="sr-only" for="${inputId}">金額（円）</label>
         <span class="amount-box__yen" aria-hidden="true">¥</span>
         <input
           type="text"
           id="${inputId}"
           class="amount-box__input tabular-nums"
-          inputmode="${calcOpen ? 'decimal' : 'numeric'}"
+          inputmode="none"
+          readonly
           autocomplete="off"
           placeholder="0"
           value="${escapeHtml(formattedVal)}"
@@ -209,23 +434,14 @@ export function renderAmountFieldWithCalcHtml({
           class="amount-calc-toggle ${calcOpen ? 'is-active' : ''}"
           data-calc-toggle="${escapeHtml(key)}"
           aria-expanded="${calcOpen}"
-          aria-label="${calcOpen ? '簡易電卓を閉じる' : '簡易電卓を開く'}"
-          title="簡易電卓（足し算・引き算・割り勘）"
+          aria-label="${calcOpen ? '電卓を閉じる' : '電卓・テンキーを開く'}"
+          title="電卓・テンキーを開閉"
         >
           ${renderUiIcon('calculator', 'amount-calc-toggle__svg')}
         </button>
       </div>
       <div class="amount-calc-preview tabular-nums" id="${previewId}" ${showPreview ? '' : 'hidden'}>
         ${showPreview ? `= ${formatCurrency(av.value)}` : ''}
-      </div>
-      <div class="amount-calc-bar" data-calc-bar="${escapeHtml(key)}" ${calcOpen ? '' : 'hidden'}>
-        <button type="button" class="calc-key calc-key--op" data-calc-key="+" aria-label="足す">＋</button>
-        <button type="button" class="calc-key calc-key--op" data-calc-key="-" aria-label="引く">−</button>
-        <button type="button" class="calc-key calc-key--op" data-calc-key="×" aria-label="掛ける">×</button>
-        <button type="button" class="calc-key calc-key--op" data-calc-key="÷" aria-label="割る">÷</button>
-        <button type="button" class="calc-key calc-key--eq" data-calc-key="=" aria-label="計算を確定">＝</button>
-        <button type="button" class="calc-key calc-key--util" data-calc-key="back" aria-label="1文字消す">${renderUiIcon('backspace', 'calc-key__svg')}</button>
-        <button type="button" class="calc-key calc-key--util" data-calc-key="clear" aria-label="クリア">C</button>
       </div>
       <p id="${errorId}" class="field-error amount-field-error" role="alert">${escapeHtml(showInitialError ? av.error : '')}</p>
     </div>
@@ -239,41 +455,57 @@ export function bindAmountFieldWithCalc(
   const wrapEl = scopeEl.querySelector(`[data-amount-wrap="${key}"]`);
   if (!wrapEl) return;
 
+  const boxEl = wrapEl.querySelector(`[data-amount-box="${key}"]`);
   const inputEl = document.getElementById(`tx-amount-input-${key}`);
   const errorEl = document.getElementById(`tx-amount-error-${key}`);
   const previewEl = document.getElementById(`tx-amount-preview-${key}`);
   const clearBtn = wrapEl.querySelector(`[data-amount-clear="${key}"]`);
   const toggleBtn = wrapEl.querySelector(`[data-calc-toggle="${key}"]`);
-  const barEl = wrapEl.querySelector(`[data-calc-bar="${key}"]`);
 
-  const setDisplayValue = (rawExpr, { preserveCaretFrom = null } = {}) => {
+  let temporaryPreviewNote = '';
+
+  const setDisplayValue = (rawExpr) => {
     if (!inputEl) return;
     const formatted = formatAmountInputDisplay(rawExpr);
     if (inputEl.value !== formatted) {
       inputEl.value = formatted;
     }
-    if (preserveCaretFrom !== null) {
-      let count = 0;
-      let nextPos = formatted.length;
-      if (preserveCaretFrom <= 0) {
-        nextPos = 0;
-      } else {
-        for (let i = 0; i < formatted.length; i += 1) {
-          if (formatted[i] !== ',') {
-            count += 1;
-            if (count === preserveCaretFrom) {
-              nextPos = i + 1;
-              break;
-            }
-          }
-        }
-      }
-      try {
-        inputEl.setSelectionRange(nextPos, nextPos);
-      } catch {
-        // 非対応環境は無視
-      }
+  };
+
+  const getStatusText = () => {
+    if (temporaryPreviewNote) return temporaryPreviewNote;
+    const raw = getValue();
+    const av = validateAmount(raw, { allowEmpty });
+    if (av.isExpression && av.valid) {
+      return `= ${formatCurrency(av.value)}`;
     }
+    return '';
+  };
+
+  const syncPreviewVisibility = (popupIsOpen = Boolean(getCalcOpen())) => {
+    if (!previewEl) return;
+    const statusText = getStatusText();
+    // ポップアップ表示中はポップアップ上部バーへ一本化し、二重表示＆フォーム上下ガタつきを防止
+    if (popupIsOpen || !statusText) {
+      previewEl.textContent = '';
+      previewEl.hidden = true;
+    } else {
+      previewEl.textContent = statusText;
+      previewEl.hidden = false;
+    }
+  };
+
+  const syncOpenIndicator = (isOpen) => {
+    if (boxEl) boxEl.classList.toggle('is-keypad-open', Boolean(isOpen));
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('is-active', Boolean(isOpen));
+      toggleBtn.setAttribute('aria-expanded', String(Boolean(isOpen)));
+      toggleBtn.setAttribute(
+        'aria-label',
+        isOpen ? '電卓を閉じる' : '電卓・テンキーを開く'
+      );
+    }
+    syncPreviewVisibility(Boolean(isOpen));
   };
 
   const syncVisual = (showErrorWhenEmpty = false) => {
@@ -282,146 +514,249 @@ export function bindAmountFieldWithCalc(
     if (clearBtn) {
       clearBtn.hidden = !raw;
     }
-    if (previewEl) {
-      if (av.isExpression && av.valid) {
-        previewEl.textContent = `= ${formatCurrency(av.value)}`;
-        previewEl.hidden = false;
-      } else {
-        previewEl.textContent = '';
-        previewEl.hidden = true;
-      }
-    }
+    syncPreviewVisibility(Boolean(getCalcOpen()));
     if (errorEl) {
       errorEl.textContent = raw || showErrorWhenEmpty ? av.error : '';
     }
     if (inputEl) {
       inputEl.setAttribute('aria-invalid', String(!av.valid));
     }
+    syncAmountKeypadPopupStatus();
     if (onChange) onChange();
   };
 
-  if (inputEl) {
-    inputEl.addEventListener('input', () => {
-      const prevVal = inputEl.value;
-      const selStart =
-        typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : prevVal.length;
-      const validCharsBeforeCaret = normalizeAmountExpression(
-        prevVal.slice(0, selStart)
-      ).length;
-      const cleaned = normalizeAmountExpression(prevVal);
-      setValue(cleaned);
-      setDisplayValue(cleaned, { preserveCaretFrom: validCharsBeforeCaret });
-      syncVisual(false);
-    });
+  const appendDigits = (cur, digits) => {
+    const match = cur.match(/([0-9.]+)$/);
+    const lastToken = match ? match[1] : '';
+    if (!lastToken) {
+      if (digits === '0' || digits === '00') return cur;
+      return cur + digits;
+    }
+    if (lastToken === '0') {
+      if (digits === '0' || digits === '00') return cur;
+      return cur.slice(0, -1) + digits;
+    }
+    const dotIdx = lastToken.indexOf('.');
+    const intDigits = dotIdx >= 0 ? lastToken.slice(0, dotIdx) : lastToken;
+    if (dotIdx < 0) {
+      if (intDigits.length >= 9) return cur;
+      const room = 9 - intDigits.length;
+      return cur + digits.slice(0, room);
+    }
+    if (lastToken.length - dotIdx - 1 >= 2) return cur;
+    return cur + digits.slice(0, 1);
+  };
 
-    inputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && hasAmountOperator(getValue())) {
-        e.preventDefault();
-        const res = evaluateAmountExpression(getValue());
-        if (res.ok && res.value > 0) {
-          const next = String(res.value);
-          setValue(next);
-          setDisplayValue(next);
+  const applyTaxRate = (rate) => {
+    let cur = normalizeAmountExpression(getValue());
+    if (!cur || /[+\-×÷.]$/.test(cur)) return;
+    const res = evaluateAmountExpression(cur);
+    if (!res.ok) {
+      syncVisual(true);
+      return;
+    }
+    if (res.value < 1) {
+      if (errorEl) errorEl.textContent = '1円以上の金額を入力してから税計算してください';
+      return;
+    }
+    const taxed = Math.floor((res.value * (100 + rate)) / 100);
+    if (taxed > MAX_AMOUNT) {
+      if (errorEl) errorEl.textContent = '999,999,999円以下で入力してください';
+      return;
+    }
+    const next = String(Math.max(1, taxed));
+    temporaryPreviewNote = `税込${rate}%（${formatCurrency(res.value)} → ${formatCurrency(taxed)}）`;
+    setValue(next);
+    setDisplayValue(next);
+    syncVisual(false);
+  };
+
+  const handlePadAction = (k) => {
+    temporaryPreviewNote = '';
+    let cur = normalizeAmountExpression(getValue());
+
+    if (k === 'clear') {
+      cur = '';
+      setValue(cur);
+      setDisplayValue(cur);
+      syncVisual(false);
+      return;
+    }
+
+    if (k === 'back') {
+      cur = cur.slice(0, -1);
+      setValue(cur);
+      setDisplayValue(cur);
+      syncVisual(false);
+      return;
+    }
+
+    if (k === 'tax8') {
+      applyTaxRate(8);
+      return;
+    }
+
+    if (k === 'tax10') {
+      applyTaxRate(10);
+      return;
+    }
+
+    if (k === '=') {
+      if (!cur) return;
+      const res = evaluateAmountExpression(cur);
+      if (res.ok) {
+        if (res.value < 1) {
+          if (errorEl) errorEl.textContent = '1円以上の金額になるように計算してください';
+        } else {
+          cur = String(res.value);
+          setValue(cur);
+          setDisplayValue(cur);
+          syncVisual(true);
         }
+      } else {
         syncVisual(true);
+      }
+      return;
+    }
+
+    if (/^[0-9]+$/.test(k)) {
+      const next = appendDigits(cur, k);
+      if (next !== cur) {
+        setValue(next);
+        setDisplayValue(next);
+        syncVisual(false);
+      }
+      return;
+    }
+
+    // 演算子（+ - × ÷）
+    if (k === '+' || k === '-' || k === '×' || k === '÷') {
+      if (!cur) return;
+      if (/[+\-×÷.]$/.test(cur)) {
+        cur = cur.slice(0, -1) + k;
+      } else {
+        cur += k;
+      }
+      setValue(cur);
+      setDisplayValue(cur);
+      syncVisual(false);
+    }
+  };
+
+  const controller = {
+    key,
+    isConnected: () =>
+      wrapEl.isConnected &&
+      Boolean(state.sheet) &&
+      !wrapEl.closest('.sheet-pager__pane[inert]'),
+    handleKey: handlePadAction,
+    getStatusText,
+    onClosed: () => {
+      setCalcOpen(false);
+      syncOpenIndicator(false);
+    },
+  };
+
+  const openForThisField = () => {
+    if (
+      document.activeElement &&
+      document.activeElement !== inputEl &&
+      typeof document.activeElement.blur === 'function'
+    ) {
+      document.activeElement.blur();
+    }
+    setCalcOpen(true);
+    syncOpenIndicator(true);
+    openAmountKeypadPopup(controller);
+  };
+
+  // 金額欄タップで電卓ポップアップを開く（OSキーボードは出さない）
+  if (boxEl) {
+    boxEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-amount-clear], [data-calc-toggle]')) return;
+      openForThisField();
+      focusWithoutScroll(inputEl);
+    });
+  }
+
+  // PC等のハードウェアキーボード入力にも対応
+  if (inputEl) {
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        if (!getCalcOpen() || activeKeypadController !== controller) openForThisField();
+        handlePadAction(e.key);
+      } else if (e.key === '+' || e.key === '-') {
+        e.preventDefault();
+        if (!getCalcOpen() || activeKeypadController !== controller) openForThisField();
+        if (state.amountKeypadMode !== 'calc') setAmountKeypadPopupMode('calc');
+        handlePadAction(e.key);
+      } else if (e.key === '*' || e.key === 'x' || e.key === 'X') {
+        e.preventDefault();
+        if (!getCalcOpen() || activeKeypadController !== controller) openForThisField();
+        if (state.amountKeypadMode !== 'calc') setAmountKeypadPopupMode('calc');
+        handlePadAction('×');
+      } else if (e.key === '/') {
+        e.preventDefault();
+        if (!getCalcOpen() || activeKeypadController !== controller) openForThisField();
+        if (state.amountKeypadMode !== 'calc') setAmountKeypadPopupMode('calc');
+        handlePadAction('÷');
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handlePadAction('back');
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        handlePadAction('clear');
+      } else if (e.key === 'Enter' && hasAmountOperator(getValue())) {
+        e.preventDefault();
+        handlePadAction('=');
       }
     });
   }
 
   if (clearBtn) {
     clearBtn.addEventListener('click', () => {
-      setValue('');
-      setDisplayValue('');
-      syncVisual(false);
-      focusWithoutScroll(inputEl);
+      handlePadAction('clear');
     });
   }
 
-  if (toggleBtn && barEl) {
+  if (toggleBtn) {
     toggleBtn.addEventListener('click', () => {
-      const nextOpen = !getCalcOpen();
-      setCalcOpen(nextOpen);
-      barEl.hidden = !nextOpen;
-      toggleBtn.classList.toggle('is-active', nextOpen);
-      toggleBtn.setAttribute('aria-expanded', String(nextOpen));
-      toggleBtn.setAttribute(
-        'aria-label',
-        nextOpen ? '簡易電卓を閉じる' : '簡易電卓を開く'
-      );
-      if (inputEl) {
-        inputEl.setAttribute('inputmode', nextOpen ? 'decimal' : 'numeric');
-        focusWithoutScroll(inputEl);
+      if (getCalcOpen() && activeKeypadController === controller && isAmountKeypadPopupOpen()) {
+        closeAmountKeypadPopup();
+      } else {
+        openForThisField();
       }
     });
   }
 
-  if (barEl) {
-    barEl.querySelectorAll('[data-calc-key]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const k = btn.getAttribute('data-calc-key');
-        let cur = normalizeAmountExpression(getValue());
+  // シート内の別入力欄（名前・メモ・日付等）にフォーカスが移ったら電卓ポップアップを自動で閉じる
+  const focusHost = scopeEl.closest('.sheet-content') || scopeEl;
+  if (typeof focusHost._amountFocusinHandler === 'function') {
+    focusHost.removeEventListener('focusin', focusHost._amountFocusinHandler);
+  }
+  const onScopeFocusin = (e) => {
+    if (!wrapEl.isConnected) {
+      focusHost.removeEventListener('focusin', onScopeFocusin);
+      return;
+    }
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (wrapEl.contains(target) || target.closest('.amount-box')) return;
+    if (target.matches('input:not([readonly]), textarea, select') && isAmountKeypadPopupOpen()) {
+      closeAmountKeypadPopup();
+    }
+  };
+  focusHost._amountFocusinHandler = onScopeFocusin;
+  focusHost.addEventListener('focusin', onScopeFocusin);
 
-        if (k === 'clear') {
-          cur = '';
-          setValue(cur);
-          setDisplayValue(cur);
-          syncVisual(false);
-          focusWithoutScroll(inputEl);
-          return;
-        }
-
-        if (k === 'back') {
-          cur = cur.slice(0, -1);
-          setValue(cur);
-          setDisplayValue(cur);
-          syncVisual(false);
-          focusWithoutScroll(inputEl);
-          return;
-        }
-
-        if (k === '=') {
-          if (!cur) return;
-          const res = evaluateAmountExpression(cur);
-          if (res.ok) {
-            if (res.value < 1) {
-              if (errorEl) errorEl.textContent = '1円以上の金額になるように計算してください';
-            } else {
-              cur = String(res.value);
-              setValue(cur);
-              setDisplayValue(cur);
-              syncVisual(true);
-            }
-          } else {
-            syncVisual(true);
-          }
-          focusWithoutScroll(inputEl);
-          return;
-        }
-
-        // 演算子（+ - × ÷）
-        if (!cur) {
-          focusWithoutScroll(inputEl);
-          return;
-        }
-        if (/[+\-×÷.]$/.test(cur)) {
-          cur = cur.slice(0, -1) + k;
-        } else {
-          cur += k;
-        }
-        setValue(cur);
-        setDisplayValue(cur);
-        if (inputEl) {
-          focusWithoutScroll(inputEl);
-          const len = inputEl.value.length;
-          try {
-            inputEl.setSelectionRange(len, len);
-          } catch {
-            // 非対応環境は無視
-          }
-        }
-        syncVisual(false);
-      });
-    });
+  // 初期状態で開く指定（＋ボタン新規記録・金額空欄の定型選択・連続入力後など）なら即ポップアップを開く
+  if (getCalcOpen() && controller.isConnected()) {
+    syncOpenIndicator(true);
+    openAmountKeypadPopup(controller);
+  } else {
+    syncOpenIndicator(false);
   }
 }
 
@@ -430,7 +765,7 @@ export function createEmptyAddDraft(type = 'expense') {
   return {
     type,
     amountRaw: '',
-    calcOpen: false,
+    calcOpen: true,
     categoryId: cats[0]?.id || SYSTEM_CATEGORY_IDS[type],
     name: '',
     memo: '',
@@ -563,6 +898,7 @@ function bindCategoryGridSelection(scopeEl, attrName, onSelectId) {
       if (!cat || !state.sheet) return;
       holdTriggeredBtn = activeBtn;
       sheetPagerState.active = null;
+      closeAmountKeypadPopup({ immediate: true });
       if (typeof navigator.vibrate === 'function') {
         try { navigator.vibrate(14); } catch { /* ignore */ }
       }

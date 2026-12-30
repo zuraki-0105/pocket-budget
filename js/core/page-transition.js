@@ -539,7 +539,7 @@ export function setupPageSwipeGesture() {
     if (e.touches.length !== 1 || pageTransition.pendingSwipe) return;
 
     const backMode = isBackSwipeableView();
-    if (e.target.closest('input, textarea, select, .ios-switch')) {
+    if (e.target.closest('input, textarea, select, .ios-switch, .donut-wrap')) {
       return;
     }
 

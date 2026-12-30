@@ -152,6 +152,9 @@ export function syncModalInertState() {
       dom.receiptOverlay.removeAttribute('inert');
     }
   }
+  if (dialogOpen || receiptOpen || !sheetOpen) {
+    window.dispatchEvent(new CustomEvent('kakeibo:close-amount-keypad'));
+  }
 }
 
 function captureDialogPreviousFocus() {
@@ -449,7 +452,7 @@ function dismissToast({ animate = false } = {}) {
   }
   toastEl.classList.remove('is-dragging');
   toastEl.classList.add('is-dismissing');
-  toastEl.style.transform = 'translate3d(0, 68px, 0)';
+  toastEl.style.transform = 'translate3d(0, -68px, 0)';
   toastEl.style.opacity = '0';
   window.setTimeout(() => {
     if (toastEl.isConnected) {
@@ -509,7 +512,7 @@ export function showToast(message, variant = 'info', durationMs = 3000, action =
       const dy = y - startY;
       if (!dragging) {
         if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-        if (dy <= 0 || dy <= Math.abs(dx) * 1.1) {
+        if (dy >= 0 || Math.abs(dy) <= Math.abs(dx) * 1.1) {
           tracking = false;
           return;
         }
@@ -517,9 +520,9 @@ export function showToast(message, variant = 'info', durationMs = 3000, action =
         toastEl.classList.add('is-dragging');
       }
       if (ev && ev.cancelable) ev.preventDefault();
-      currentDy = Math.max(0, dy);
+      currentDy = Math.min(0, dy);
       toastEl.style.transform = `translate3d(0, ${currentDy}px, 0)`;
-      toastEl.style.opacity = String(Math.max(0.2, 1 - currentDy / 90));
+      toastEl.style.opacity = String(Math.max(0.2, 1 + currentDy / 90));
     };
 
     const finish = (cancelled) => {
@@ -531,8 +534,9 @@ export function showToast(message, variant = 'info', durationMs = 3000, action =
 
       suppressActionClickUntil = performance.now() + 350;
       const elapsed = Math.max(1, performance.now() - startTime);
-      const velocity = currentDy / elapsed;
-      if (!cancelled && (currentDy >= 24 || (currentDy >= 10 && velocity >= 0.25))) {
+      const upDist = -currentDy;
+      const velocity = upDist / elapsed;
+      if (!cancelled && (upDist >= 24 || (upDist >= 10 && velocity >= 0.25))) {
         dismissToast({ animate: true });
       } else {
         toastEl.classList.remove('is-dragging');
