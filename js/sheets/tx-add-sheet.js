@@ -340,6 +340,13 @@ function setAddSheetTab(nextTab, { animate = true } = {}) {
   abortCategoryReorder();
   if (sheet.tab !== nextTab) {
     closeAmountKeypadPopup();
+    if (
+      document.activeElement instanceof HTMLElement &&
+      dom.sheetPanel.contains(document.activeElement) &&
+      typeof document.activeElement.blur === 'function'
+    ) {
+      document.activeElement.blur();
+    }
   }
   sheet.tab = nextTab;
   ensureAddSheetPaneRendered(nextTab);
@@ -823,6 +830,12 @@ export function setupSheetPagerGestures() {
     const sheet = state.sheet;
     if (!sheet || sheet.mode !== 'transaction' || sheet.isEdit) return;
     if (!target.closest('.sheet-pager, .sheet-mode-tabs')) return;
+    if (
+      document.body.classList.contains('is-os-keyboard-open') &&
+      target.closest('.sheet-mode-tabs')
+    ) {
+      return;
+    }
     if (target.closest('.swipe-row__actions')) return;
     const thumbStrip = target.closest('.receipt-attach-thumbs');
     if (thumbStrip && thumbStrip.scrollWidth > thumbStrip.clientWidth) return;

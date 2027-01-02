@@ -19,6 +19,204 @@ import {
 } from '../views/categories.js';
 
 let sheetPreviousFocus = null;
+let viewportBaselineWidth =
+  typeof window !== 'undefined' ? window.innerWidth || 390 : 390;
+let viewportBaselineHeight =
+  typeof window !== 'undefined' ? window.innerHeight || 844 : 844;
+let viewportSyncRaf = 0;
+let viewportFocusTimers = [];
+
+function clearViewportFocusTimers() {
+  for (const id of viewportFocusTimers) {
+    clearTimeout(id);
+  }
+  viewportFocusTimers = [];
+}
+
+function isSheetTextInput(el) {
+  if (!(el instanceof HTMLElement)) return false;
+  if (!dom.sheetPanel || !dom.sheetPanel.contains(el)) return false;
+  return el.matches(
+    'input:not([readonly]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):not([type="date"]), textarea'
+  );
+}
+
+function scrollFocusedFieldIntoPane(targetEl) {
+  if (!targetEl || !targetEl.isConnected) return;
+  const scrollEl =
+    targetEl.closest('.sheet-pager__pane') || targetEl.closest('.sheet-content');
+  if (!scrollEl) return;
+
+  const fieldGroup = targetEl.closest('.field-group') || targetEl;
+  const scrollRect = scrollEl.getBoundingClientRect();
+  if (scrollRect.height < 40) return;
+  const targetRect = targetEl.getBoundingClientRect();
+  const groupRect = fieldGroup.getBoundingClientRect();
+
+  const bottomMargin = 16;
+  const topMargin = 8;
+  if (targetRect.bottom > scrollRect.bottom - bottomMargin) {
+    const neededDown = targetRect.bottom - (scrollRect.bottom - bottomMargin);
+    const maxAllowedDown = Math.max(0, groupRect.top - (scrollRect.top + topMargin));
+    const delta =
+      maxAllowedDown > 0 ? Math.min(neededDown, maxAllowedDown) : neededDown;
+    if (delta > 1) {
+      scrollEl.scrollTop += delta;
+    }
+  } else if (groupRect.top < scrollRect.top + topMargin) {
+    const delta = scrollRect.top + topMargin - groupRect.top;
+    if (delta > 1) {
+      scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop - delta);
+    }
+  }
+}
+
+export function resetSheetViewportSync() {
+  if (viewportSyncRaf) {
+    cancelAnimationFrame(viewportSyncRaf);
+    viewportSyncRaf = 0;
+  }
+  clearViewportFocusTimers();
+  document.body.classList.remove('is-os-keyboard-open', 'is-os-keyboard-in-pane');
+  document.documentElement.style.removeProperty('--vv-offset-top');
+  if (dom.sheetOverlay) {
+    dom.sheetOverlay.style.top = '';
+    dom.sheetOverlay.style.height = '';
+    dom.sheetOverlay.style.bottom = '';
+  }
+}
+
+export function syncSheetViewport({ scrollFocused = false } = {}) {
+  const sheetOpen = Boolean(
+    dom.sheetOverlay && !dom.sheetOverlay.hidden && state.sheet
+  );
+  if (!sheetOpen) {
+    resetSheetViewportSync();
+    return;
+  }
+
+  const vv = window.visualViewport;
+  const winW = window.innerWidth || document.documentElement.clientWidth || 390;
+  const winH = window.innerHeight || document.documentElement.clientHeight || 844;
+  const vvW = vv ? vv.width : winW;
+  const vvH = vv ? vv.height : winH;
+  const vvTop = vv ? Math.max(0, vv.offsetTop) : 0;
+
+  const activeEl = document.activeElement;
+  const textFocused = isSheetTextInput(activeEl);
+
+  // 画面回転（幅変化）でベースライン高さを再初期化
+  if (Math.abs(vvW - viewportBaselineWidth) > 40) {
+    viewportBaselineWidth = vvW;
+    viewportBaselineHeight = Math.max(winH, vvH);
+  } else if (!textFocused && Math.max(winH, vvH) > viewportBaselineHeight) {
+    viewportBaselineHeight = Math.max(winH, vvH);
+  }
+
+  const shrinkFromWindow = Math.max(0, winH - vvH);
+  const shrinkFromBaseline = Math.max(0, viewportBaselineHeight - vvH);
+  const isKeyboardOpen = Boolean(
+    shrinkFromWindow >= 100 ||
+      shrinkFromBaseline >= 110 ||
+      (textFocused && vvTop > 4)
+  );
+  const isInPane = Boolean(textFocused && activeEl.closest('.sheet-pager__pane'));
+
+  // iOS Safari / Android Chrome で OS キーボード展開時もシート全体を目に見える Visual Viewport 内へ固定
+  if (isKeyboardOpen || vvTop > 0 || shrinkFromWindow > 2) {
+    dom.sheetOverlay.style.top = `${Math.round(vvTop)}px`;
+    dom.sheetOverlay.style.height = `${Math.round(vvH)}px`;
+    dom.sheetOverlay.style.bottom = 'auto';
+    document.documentElement.style.setProperty('--vv-offset-top', `${Math.round(vvTop)}px`);
+  } else {
+    dom.sheetOverlay.style.top = '';
+    dom.sheetOverlay.style.height = '';
+    dom.sheetOverlay.style.bottom = '';
+    document.documentElement.style.removeProperty('--vv-offset-top');
+  }
+
+  document.body.classList.toggle('is-os-keyboard-open', isKeyboardOpen);
+  document.body.classList.toggle(
+    'is-os-keyboard-in-pane',
+    isKeyboardOpen && isInPane
+  );
+
+  if (textFocused && (scrollFocused || isKeyboardOpen)) {
+    scrollFocusedFieldIntoPane(activeEl);
+  }
+}
+
+export function setupSheetViewportSync() {
+  const scheduleSync = ({ scrollFocused = false } = {}) => {
+    if (viewportSyncRaf) cancelAnimationFrame(viewportSyncRaf);
+    viewportSyncRaf = requestAnimationFrame(() => {
+      viewportSyncRaf = 0;
+      syncSheetViewport({ scrollFocused });
+    });
+  };
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener(
+      'resize',
+      () => scheduleSync({ scrollFocused: true }),
+      { passive: true }
+    );
+    window.visualViewport.addEventListener(
+      'scroll',
+      () => scheduleSync({ scrollFocused: false }),
+      { passive: true }
+    );
+  }
+  window.addEventListener(
+    'resize',
+    () => scheduleSync({ scrollFocused: true }),
+    { passive: true }
+  );
+
+  // シート内のテキスト入力欄フォーカス時はキーボード展開の各タイミングでタブ下層のみスクロール補正
+  dom.sheetPanel.addEventListener('focusin', (e) => {
+    if (!isSheetTextInput(e.target)) return;
+    clearViewportFocusTimers();
+    scheduleSync({ scrollFocused: true });
+    for (const ms of [120, 320]) {
+      viewportFocusTimers.push(
+        window.setTimeout(() => syncSheetViewport({ scrollFocused: true }), ms)
+      );
+    }
+  });
+
+  dom.sheetPanel.addEventListener('focusout', () => {
+    clearViewportFocusTimers();
+    viewportFocusTimers.push(
+      window.setTimeout(() => syncSheetViewport({ scrollFocused: false }), 100)
+    );
+    viewportFocusTimers.push(
+      window.setTimeout(() => syncSheetViewport({ scrollFocused: false }), 320)
+    );
+  });
+
+  // キーボード表示中に上部固定ヘッダー・タブ上で縦ドラッグしてもページ全体（Visual Viewport）がズレないよう抑止
+  dom.sheetPanel.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!document.body.classList.contains('is-os-keyboard-open')) return;
+      if (e.target.closest('.sheet-add-top, .sheet-handle-area')) {
+        if (e.cancelable) e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  // キーボード表示中の連続トグル操作で意図せずフォーカスが外れてキーボードが閉じないようにする
+  dom.sheetContent.addEventListener('mousedown', (e) => {
+    if (
+      document.body.classList.contains('is-os-keyboard-open') &&
+      e.target.closest('.sheet-continuous-toggle')
+    ) {
+      e.preventDefault();
+    }
+  });
+}
 
 function scheduleSheetSettle() {
   if (state.sheetSettleTimer) {
@@ -68,6 +266,7 @@ export function openBottomSheet() {
   dom.sheetPanel.style.transition = '';
   dom.sheetOverlay.hidden = false;
   syncModalInertState();
+  syncSheetViewport();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       if (state.sheet) {
@@ -90,6 +289,7 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
     restoreReturnSheet(state.sheet.returnSheet);
     return;
   }
+  resetSheetViewportSync();
   closeOpenSwipeRow({ immediate: true });
   abortCategoryReorder();
   sheetPagerState.active = null;
@@ -175,16 +375,26 @@ export function closeBottomSheet({ immediate = false, force = false } = {}) {
   state.sheetCloseTimer = window.setTimeout(finalizeClose, 280);
 }
 
-/* --- 旧世代 iOS でのキーボード表示中・保存ボタン 1 回目タップ空振り防止 --- */
+/* --- 旧世代 iOS でのキーボード表示中・保存ボタン／上部操作 1 回目タップ空振り防止 --- */
 export function setupReliableSheetSaveTap() {
   const SAVE_BTN_SELECTOR =
     '#tx-top-save-btn, #tx-save-btn, #tpl-save-btn, #tpl-sheet-save-btn, #rec-save-btn, #cat-save-btn, #tag-save-btn, #filter-popup-done-btn';
+  const KEYBOARD_TOP_BTN_SELECTOR = '#sheet-close-btn, [data-add-tab]';
   const MAX_TAP_MOVE_PX = 16;
 
   let activeTap = null;
   let dispatching = false;
   let lastHandledBtn = null;
   let lastHandledUntil = 0;
+
+  const findReliableButton = (target) => {
+    const btn = target.closest(SAVE_BTN_SELECTOR);
+    if (btn) return btn;
+    if (document.body.classList.contains('is-os-keyboard-open')) {
+      return target.closest(KEYBOARD_TOP_BTN_SELECTOR);
+    }
+    return null;
+  };
 
   dom.sheetContent.addEventListener(
     'touchstart',
@@ -193,7 +403,7 @@ export function setupReliableSheetSaveTap() {
         activeTap = null;
         return;
       }
-      const btn = e.target.closest(SAVE_BTN_SELECTOR);
+      const btn = findReliableButton(e.target);
       if (!btn || btn.disabled) {
         activeTap = null;
         return;
@@ -262,7 +472,7 @@ export function setupReliableSheetSaveTap() {
     'click',
     (e) => {
       if (dispatching) return;
-      const btn = e.target.closest(SAVE_BTN_SELECTOR);
+      const btn = e.target.closest(`${SAVE_BTN_SELECTOR}, ${KEYBOARD_TOP_BTN_SELECTOR}`);
       if (
         btn &&
         btn === lastHandledBtn &&
@@ -318,6 +528,7 @@ export function setupBottomSheetGestures() {
     'touchstart',
     (e) => {
       if (categoryReorderState.dragging) return;
+      if (document.body.classList.contains('is-os-keyboard-open')) return;
       if (state.sheet?.mode === 'monthFilter') return;
       if (e.touches.length !== 1) return;
       const fromHandle = Boolean(e.target.closest('#sheet-handle-area'));

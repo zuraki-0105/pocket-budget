@@ -5072,8 +5072,7 @@ body.is-cat-reordering {
 .sheet-panel {
   width: 100%;
   max-width: var(--max-width);
-  max-height: 92vh;
-  max-height: 92svh;
+  max-height: 92%;
   background: var(--bg-card);
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   box-shadow: var(--shadow-sheet);
@@ -5088,10 +5087,9 @@ body.is-cat-reordering {
   will-change: transform;
 }
 
-/* 新規追加シート：全タブで統一された固定高さ（svhでキーボード開閉時の高さブレを防止） */
+/* 新規追加・編集シート：親オーバーレイ（Visual Viewport同期済み）基準の統一高さ */
 .sheet-panel--add {
-  height: min(88vh, 720px);
-  height: min(88svh, 720px);
+  height: min(88%, 720px);
 }
 
 .sheet-panel--add .sheet-content {
@@ -5226,6 +5224,9 @@ body.is-cat-reordering {
 
 .sheet-add-top {
   flex: 0 0 auto;
+  position: relative;
+  z-index: 4;
+  background: var(--bg-card);
   padding: 0 18px 8px;
 }
 
@@ -5247,7 +5248,43 @@ body.is-cat-reordering {
   min-height: 0;
   overflow: hidden;
   position: relative;
+  z-index: 1;
   touch-action: pan-y;
+}
+
+/* OSキーパッド表示中：上部（タイトル・連続・保存・タブ）を画面最上部に固定し、スクロールをタブ下層にとどめる */
+body.is-os-keyboard-open .sheet-panel:not(.sheet-panel--popup) {
+  max-height: calc(100% - max(4px, env(safe-area-inset-top)));
+  transition: none;
+}
+
+body.is-os-keyboard-open .sheet-panel--add {
+  height: calc(100% - max(4px, env(safe-area-inset-top)));
+}
+
+body.is-os-keyboard-open .sheet-handle-area {
+  padding: 4px 0 2px;
+}
+
+body.is-os-keyboard-open .sheet-add-top {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+body.is-os-keyboard-open .sheet-add-top .sheet-header {
+  margin-bottom: 6px;
+}
+
+body.is-os-keyboard-open .sheet-edit-shell .sheet-add-top .sheet-header {
+  margin-bottom: 0;
+}
+
+body.is-os-keyboard-open.is-os-keyboard-in-pane .sheet-dock {
+  display: none;
+}
+
+body.is-os-keyboard-open .sheet-pager__pane {
+  padding-bottom: 24px;
 }
 
 .sheet-pager__track {
@@ -5922,18 +5959,15 @@ body.is-cat-reordering {
 
 /* 電卓ポップアップ表示中はシートを上端近くまで広げ、入力欄が電卓とかぶらない領域を確保 */
 body.is-amount-keypad-open .sheet-panel:not(.sheet-panel--popup) {
-  max-height: calc(100vh - max(8px, env(safe-area-inset-top)));
-  max-height: calc(100dvh - max(8px, env(safe-area-inset-top)));
+  max-height: calc(100% - max(8px, env(safe-area-inset-top)));
 }
 
 body.is-amount-keypad-open .sheet-panel--add {
-  height: min(calc(100vh - max(8px, env(safe-area-inset-top))), 780px);
-  height: min(calc(100dvh - max(8px, env(safe-area-inset-top))), 780px);
+  height: min(calc(100% - max(8px, env(safe-area-inset-top))), 780px);
 }
 
 body.is-amount-keypad-open .sheet-panel:not(.sheet-panel--add):not(.sheet-panel--popup) {
-  min-height: min(calc(100vh - max(8px, env(safe-area-inset-top))), 680px);
-  min-height: min(calc(100dvh - max(8px, env(safe-area-inset-top))), 680px);
+  min-height: min(calc(100% - max(8px, env(safe-area-inset-top))), 680px);
 }
 
 body.is-amount-keypad-open .sheet-pager__pane,
@@ -6728,12 +6762,12 @@ body.is-amount-keypad-open .sheet-panel:not(.sheet-panel--add) .sheet-content {
   margin-top: 10px;
 }
 
-/* トースト通知（画面上部表示・上フリックで即時消去） */
+/* トースト通知（画面上部表示・上フリックで即時消去・Visual Viewport連動） */
 .toast-region {
   position: fixed;
   left: 16px;
   right: 16px;
-  top: calc(env(safe-area-inset-top) + 12px);
+  top: calc(var(--vv-offset-top, 0px) + env(safe-area-inset-top) + 12px);
   z-index: 100;
   pointer-events: none;
   display: flex;

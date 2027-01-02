@@ -9,6 +9,7 @@ import {
   closeBottomSheet,
   setupBottomSheetGestures,
   setupReliableSheetSaveTap,
+  setupSheetViewportSync,
 } from './core/bottom-sheet.js';
 import {
   checkGithubRemoteUpdate,
@@ -71,6 +72,7 @@ async function bootstrap() {
   setupGlobalErrorBoundary();
   setupStaticInteractions();
   setupInputClearButtons();
+  setupSheetViewportSync();
   setupBottomSheetGestures();
   setupReliableSheetSaveTap();
   setupSwipeRowGestures();
